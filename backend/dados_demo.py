@@ -1,0 +1,165 @@
+"""Monta um banco de demonstração (demandas_demo.db) com pessoas, cards,
+etapas e tempo registrado — pra testar telas sem mexer no demandas.db.
+
+    venv\\Scripts\\python dados_demo.py
+
+Depois, suba o backend apontando pra ele (sem e-mails nem agendador):
+
+    set DATABASE_URL=sqlite:///demandas_demo.db
+    set SUPERADMIN_PASSWORD=admin
+    set SMTP_USER=
+    set KYNDO_AGENDADOR=0
+    venv\\Scripts\\python -m uvicorn main:app --host 0.0.0.0 --port 8095
+
+Login: admin / admin. As outras pessoas entram com a senha "demo1234".
+Rodar de novo apaga e recria o banco de demonstração."""
+import os
+import random
+import uuid
+from datetime import date, datetime, timedelta
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+CAMINHO = os.path.join(AQUI, "demandas_demo.db")
+
+# Antes de importar o app: banco, senha do admin e nada de e-mail de verdade.
+os.environ["DATABASE_URL"] = f"sqlite:///{CAMINHO}"
+os.environ["SUPERADMIN_PASSWORD"] = "admin"
+os.environ["SMTP_USER"] = ""
+os.environ["SMTP_PASSWORD"] = ""
+os.environ["KYNDO_AGENDADOR"] = "0"
+
+if os.path.exists(CAMINHO):
+    os.remove(CAMINHO)
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from database import SessionLocal  # noqa: E402
+from main import app  # noqa: E402
+from models import TimeEntryDB, UserDB, UserRoleDB  # noqa: E402
+
+SENHA = "demo1234"
+PESSOAS = ["Ana Souza", "Bruno Lima", "Carla Dias", "Diego Rocha"]
+
+hoje = date.today()
+dia = lambda n: (hoje + timedelta(days=n)).isoformat()  # noqa: E731
+
+
+def etapa(texto, concluido=False, subetapas=()):
+    return {"id": f"e-{uuid.uuid4().hex[:8]}", "texto": texto, "concluido": concluido,
+            "subetapas": [{"id": f"s-{uuid.uuid4().hex[:8]}", "texto": t, "concluido": c} for t, c in subetapas]}
+
+
+CARDS = [
+    {
+        "titulo": "Instalação CFTV — Condomínio Jardins", "status": "col-3", "prioridade": "Alta",
+        "prazo": dia(6), "responsaveis": ["Ana Souza", "Bruno Lima", "Carla Dias"],
+        "checklist": [
+            etapa("Visita técnica e levantamento", True),
+            etapa("Projeto e lista de materiais", True, [("Planta com posição das câmeras", True), ("Orçamento aprovado pelo síndico", True)]),
+            etapa("Passagem de cabos", False, [("Bloco A", True), ("Bloco B", False), ("Área da piscina e portaria", False)]),
+            etapa("Instalação e configuração do NVR"),
+            etapa("Treinamento do porteiro e entrega"),
+        ],
+        "periodos": 34,
+    },
+    {
+        "titulo": "Manutenção preventiva — alarme Loja Centro", "status": "col-3", "prioridade": "Normal",
+        "prazo": dia(2), "responsaveis": ["Diego Rocha", "Ana Souza"],
+        "checklist": [
+            etapa("Teste dos sensores", True),
+            etapa("Troca de baterias da central"),
+            etapa("Relatório para o cliente"),
+        ],
+        "periodos": 12,
+    },
+    {
+        "titulo": "Atualizar firmware dos DVRs", "status": "col-2", "prioridade": "Baixa",
+        "prazo": dia(15), "responsaveis": ["Carla Dias"], "checklist": [], "periodos": 5,
+    },
+    {
+        "titulo": "Proposta comercial — Clínica Vida", "status": "col-2", "prioridade": "Urgente",
+        "prazo": dia(-1), "responsaveis": ["Bruno Lima"],
+        "checklist": [etapa("Levantar necessidades"), etapa("Montar proposta"), etapa("Enviar e acompanhar")],
+        "periodos": 0,
+    },
+    {
+        "titulo": "Ideia: app para o cliente abrir chamado", "status": "col-1", "prioridade": "Normal",
+        "prazo": "", "responsaveis": [], "checklist": [], "periodos": 0,
+    },
+    {
+        "titulo": "Instalação de cerca elétrica — Residência Moura", "status": "col-4", "prioridade": "Baixa",
+        "prazo": dia(-8), "responsaveis": ["Diego Rocha"],
+        "checklist": [etapa("Instalar hastes", True), etapa("Instalar central e sirene", True)],
+        "periodos": 6,
+    },
+]
+
+
+def auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def ids_das_etapas(checklist):
+    ids = []
+    for item in checklist:
+        ids.append(item["id"])
+        ids += [s["id"] for s in item["subetapas"]]
+    return ids
+
+
+def main():
+    random.seed(42)
+    client = TestClient(app)
+    admin = client.post("/login", json={"nome": "admin", "senha": "admin"}).json()["token"]
+    # Cargo que vê e mexe nas etapas — o cargo padrão de quem é criado não vê.
+    tecnico = client.post("/roles", json={
+        "nome": "Técnico", "permissoes": {"ver_etapas": True, "concluir_etapas": True, "gerenciar_etapas": True},
+    }, headers=auth(admin))
+    assert tecnico.status_code == 200, tecnico.text
+    for nome in PESSOAS:
+        r = client.post("/users", json={"nome": nome, "senha": SENHA}, headers=auth(admin))
+        assert r.status_code == 200, r.text
+
+    db = SessionLocal()
+    usuarios = {u.nome: u for u in db.query(UserDB).all()}
+    for nome in PESSOAS:
+        atuais = [ur.role_id for ur in db.query(UserRoleDB).filter(UserRoleDB.user_id == usuarios[nome].id).all()]
+        r = client.put(f"/users/{usuarios[nome].id}/roles", json={"role_ids": atuais + [tecnico.json()["id"]]},
+                       headers=auth(admin))
+        assert r.status_code == 200, r.text
+    agora = datetime.now().replace(second=0, microsecond=0)
+    for c in CARDS:
+        corpo = {k: v for k, v in c.items() if k != "periodos"}
+        corpo["autor"] = "admin"
+        r = client.post("/cards", json=corpo, headers=auth(admin))
+        assert r.status_code == 200, r.text
+        card_id = r.json()["id"]
+
+        # Períodos nos últimos 10 dias úteis, de quem é responsável (ou do admin),
+        # quase sempre numa etapa, às vezes no card inteiro.
+        quem = c["responsaveis"] or ["admin"]
+        etapas = ids_das_etapas(c["checklist"])
+        for _ in range(c["periodos"]):
+            nome = random.choice(quem)
+            d = agora - timedelta(days=random.randint(1, 12))
+            inicio = d.replace(hour=random.randint(8, 16), minute=random.choice([0, 10, 15, 30, 45]))
+            fim = inicio + timedelta(minutes=random.choice([15, 25, 40, 60, 90, 120, 180]))
+            item = random.choice(etapas) if etapas and random.random() < 0.8 else None
+            db.add(TimeEntryDB(id=f"tempo-{uuid.uuid4().hex[:10]}", card_id=card_id, item_id=item,
+                               user_id=usuarios[nome].id, usuario=nome,
+                               inicio=inicio.isoformat(), fim=fim.isoformat()))
+        if c["periodos"] and etapas:
+            # Tempo numa etapa que depois foi apagada do card.
+            nome = quem[0]
+            inicio = (agora - timedelta(days=13)).replace(hour=9, minute=0)
+            db.add(TimeEntryDB(id=f"tempo-{uuid.uuid4().hex[:10]}", card_id=card_id, item_id="e-apagada",
+                               user_id=usuarios[nome].id, usuario=nome,
+                               inicio=inicio.isoformat(), fim=(inicio + timedelta(minutes=50)).isoformat()))
+    db.commit()
+    db.close()
+    print(f"Banco de demonstração criado em {CAMINHO}")
+    print(f"Login: admin / admin — pessoas: {', '.join(PESSOAS)} (senha {SENHA})")
+
+
+if __name__ == "__main__":
+    main()

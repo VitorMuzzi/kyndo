@@ -18,3 +18,5 @@ uploads/
 
 # Logs
 *.log
+# Banco de demonstração (dados_demo.py)
+demandas_demo.db

@@ -1,37 +1,69 @@
 import React, { useEffect, useState } from 'react';
-import { MoreHorizontal, Play, Square, Timer, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, MoreHorizontal, Play, SlidersHorizontal, Square, Timer, Trash2, X } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 import { userColor } from '../constants.jsx';
 import { buscarCronometroAtual, formatarDuracao, formatarRelogio, iniciarCronometro, pararCronometro, segundosDesde, useAgora, useDecorrido } from '../cronometro.js';
+import { useTarefasOcultas } from '../tarefasOcultas.js';
+import SeletorDeTarefa, { BotaoOcultar, IconeEtapa } from './SeletorDeTarefa.jsx';
 
 const SEM_ETAPA = '';
 const TUDO = '*';  // quem não vê etapas: um grupo só, o card inteiro
+const RECUO = '    ↳ ';  // espaço comum some dentro de <option>
 
-const dataHora = (iso) => {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const hora = (d) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+
+// "qui, 23/10" — com o ano só quando não é o ano corrente.
+const rotuloDoDia = (d) => {
+  const dia = d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
+  const data = d.toLocaleDateString('pt-BR', d.getFullYear() === new Date().getFullYear()
+    ? { day: '2-digit', month: '2-digit' } : { day: '2-digit', month: '2-digit', year: 'numeric' });
+  return `${dia}, ${data}`;
 };
 
-// Fim no mesmo dia do início mostra só a hora: "29/10/2026 08:01 → 08:17".
+// Fim em outro dia leva a data junto: "23:10 → 25/10 01:30".
 const fimDoPeriodo = (inicio, fim) => {
-  const a = new Date(inicio);
   const b = new Date(fim);
   if (Number.isNaN(b.getTime())) return '';
-  return a.toDateString() === b.toDateString()
-    ? b.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-    : dataHora(fim);
+  return new Date(inicio).toDateString() === b.toDateString()
+    ? hora(b)
+    : `${b.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${hora(b)}`;
 };
 
 // Etapas e sub-etapas numa lista só, na ordem do card, pra escolha e pra nome.
 const listarEtapas = (checklist) => {
   const lista = [];
   for (const item of checklist || []) {
-    lista.push({ id: item.id, texto: item.texto, nivel: 0 });
-    for (const sub of item.subetapas || []) lista.push({ id: sub.id, texto: sub.texto, nivel: 1 });
+    lista.push({ id: item.id, texto: item.texto, nivel: 0, concluido: !!item.concluido });
+    for (const sub of item.subetapas || []) lista.push({ id: sub.id, texto: sub.texto, nivel: 1, concluido: !!sub.concluido });
   }
   return lista;
 };
+
+const isoDia = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const diasAtras = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return isoDia(d); };
+
+const PERIODOS = [
+  { val: 'tudo', label: 'Tudo' },
+  { val: 'hoje', label: 'Hoje' },
+  { val: '7', label: '7 dias' },
+  { val: '30', label: '30 dias' },
+  { val: 'datas', label: 'Datas...' },
+];
+
+// [desde, ate] em AAAA-MM-DD; vazio = sem limite daquele lado.
+const intervaloDoPeriodo = (periodo, datas) => {
+  const hoje = isoDia(new Date());
+  if (periodo === 'hoje') return [hoje, hoje];
+  if (periodo === '7') return [diasAtras(6), hoje];
+  if (periodo === '30') return [diasAtras(29), hoje];
+  if (periodo === 'datas') return [datas.desde, datas.ate];
+  return ['', ''];
+};
+
+const CHIP = 'px-2 py-1 rounded-full text-[10px] font-bold border transition-colors';
+const chip = (ativo) => `${CHIP} ${ativo ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200' : 'border-slate-700 text-slate-400 hover:text-slate-200'}`;
+
+const opcaoDeEtapa = (e) => `${e.nivel === 1 ? RECUO : ''}${e.concluido ? '✓ ' : ''}${e.texto}`;
 
 // `checklist` é o da tela, com o que ainda não foi salvo: dá pra ligar o
 // cronômetro numa etapa recém-criada sem antes clicar em "Salvar Tudo".
@@ -40,6 +72,16 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
   const [etapaEscolhida, setEtapaEscolhida] = useState('');
   const [erro, setErro] = useState('');
   const [aberta, setAberta] = useState(null);  // tarefa com o histórico de períodos aberto
+  const [filtrosAbertos, setFiltrosAbertos] = useState(false);
+  const [periodo, setPeriodo] = useState('tudo');
+  const [datas, setDatas] = useState({ desde: '', ate: '' });
+  const [pessoa, setPessoa] = useState('');
+  const [verOcultas, setVerOcultas] = useState(false);
+  const [ocultas, alternarOculta] = useTarefasOcultas(usuario, cardId);
+
+  const [desde, ate] = intervaloDoPeriodo(periodo, datas);
+  const consulta = new URLSearchParams(Object.entries({ desde, ate, usuario: pessoa }).filter(([, v]) => v)).toString();
+  const filtrando = consulta !== '';
 
   const rodandoAqui = cronometro?.card_id === cardId;
   const decorrido = useDecorrido(rodandoAqui ? cronometro : null);
@@ -50,13 +92,13 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
   const etapaValida = etapas.some(e => e.id === etapaEscolhida) ? etapaEscolhida : '';
 
   const carregar = () => {
-    authFetch(`${API}/cards/${cardId}/tempo`)
+    authFetch(`${API}/cards/${cardId}/tempo${consulta ? `?${consulta}` : ''}`)
       .then(r => (r.ok ? r.json() : null))
       .then(d => setDados(d ? { ...d, recebidoEm: Date.now() } : null));
   };
 
-  // Recarrega quando o cronômetro liga, desliga ou troca de card.
-  useEffect(carregar, [cardId, cronometro?.id]);
+  // Recarrega quando o cronômetro liga, desliga ou troca de card, e quando o filtro muda.
+  useEffect(carregar, [cardId, cronometro?.id, consulta]);
 
   const iniciar = async () => {
     setErro('');
@@ -103,8 +145,11 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
   };
 
   // Os totais vêm do servidor na hora da busca; o cronômetro próprio rodando
-  // aqui continua somando na tela até a próxima busca.
-  const extra = rodandoAqui && dados ? segundosDesde(dados, agora) : 0;
+  // aqui continua somando na tela até a próxima busca — se o filtro inclui
+  // hoje e a própria pessoa.
+  const hoje = isoDia(new Date());
+  const contaAoVivo = rodandoAqui && (!desde || desde <= hoje) && (!ate || ate >= hoje) && (!pessoa || pessoa === usuario);
+  const extra = contaAoVivo && dados ? segundosDesde(dados, agora) : 0;
   const total = (dados?.total_segundos || 0) + extra;
   const registros = dados?.registros || [];
 
@@ -112,35 +157,132 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
   const porPessoa = (dados?.por_pessoa || [])
     .map(p => (p.usuario === usuario ? { ...p, segundos: p.segundos + extra } : p))
     .sort((a, b) => b.segundos - a.segundos);
-  if (rodandoAqui && dados && !porPessoa.some(p => p.usuario === usuario)) porPessoa.push({ usuario, segundos: extra });
+  if (contaAoVivo && dados && !porPessoa.some(p => p.usuario === usuario)) porPessoa.push({ usuario, segundos: extra });
   const maxPessoa = Math.max(1, ...porPessoa.map(p => p.segundos));
 
   // Por tarefa: o tempo de todas as vezes que alguém trabalhou nela, somado.
-  // O total por tarefa é de todo mundo; os períodos (horários) seguem a
-  // mesma regra do servidor — os seus, ou de todos com ver_tempo_equipe.
-  let tarefas = [];
+  // Cada etapa é um grupo com as sub-etapas dela; o total do grupo soma as
+  // sub-etapas. O total por tarefa é de todo mundo; os períodos (horários)
+  // seguem a mesma regra do servidor — os seus, ou de todos com ver_tempo_equipe.
+  let grupos = [];
   if (dados && total > 0) {
     if (usaEtapas) {
       const porEtapa = { ...dados.por_etapa };
-      if (rodandoAqui && cronometro.item_id) porEtapa[cronometro.item_id] = (porEtapa[cronometro.item_id] || 0) + extra;
+      if (contaAoVivo && cronometro.item_id) porEtapa[cronometro.item_id] = (porEtapa[cronometro.item_id] || 0) + extra;
       const conhecidas = new Set(etapas.map(e => e.id));
-      tarefas = [
-        ...etapas.filter(e => porEtapa[e.id] > 0).map(e => ({ id: e.id, texto: e.texto, nivel: e.nivel, segundos: porEtapa[e.id] })),
-        ...Object.keys(porEtapa).filter(id => !conhecidas.has(id) && porEtapa[id] > 0)
-          .map(id => ({ id, texto: 'Etapa removida', nivel: 0, segundos: porEtapa[id], removida: true })),
-      ];
+      grupos = (checklist || []).map(item => {
+        const subs = (item.subetapas || []).filter(s => porEtapa[s.id] > 0)
+          .map(s => ({ id: s.id, texto: s.texto, concluido: !!s.concluido, segundos: porEtapa[s.id] }));
+        const proprio = porEtapa[item.id] || 0;
+        return { id: item.id, texto: item.texto, concluido: !!item.concluido, proprio, subs,
+                 segundos: proprio + subs.reduce((s, x) => s + x.segundos, 0) };
+      }).filter(g => g.segundos > 0);
+      for (const id of Object.keys(porEtapa).filter(id => !conhecidas.has(id) && porEtapa[id] > 0)) {
+        grupos.push({ id, texto: 'Etapa removida', removida: true, proprio: porEtapa[id], subs: [], segundos: porEtapa[id] });
+      }
       const semEtapa = total - Object.values(porEtapa).reduce((s, v) => s + v, 0);
-      if (semEtapa > 0) tarefas.push({ id: SEM_ETAPA, texto: 'Card inteiro (sem etapa)', nivel: 0, segundos: semEtapa, semEtapa: true });
+      if (semEtapa > 0) grupos.push({ id: SEM_ETAPA, texto: 'Card inteiro (sem etapa)', semEtapa: true, proprio: semEtapa, subs: [], segundos: semEtapa });
     } else {
-      tarefas = [{ id: TUDO, texto: 'Card inteiro', nivel: 0, segundos: total, semEtapa: true }];
+      grupos = [{ id: TUDO, texto: 'Card inteiro', semEtapa: true, proprio: total, subs: [], segundos: total }];
     }
   }
-  const periodosDe = (tarefa) => registros
-    .filter(r => tarefa.id === TUDO || (r.item_id || SEM_ETAPA) === tarefa.id)
-    .sort((a, b) => a.inicio.localeCompare(b.inicio));
+
+  // Sem ver_tempo_equipe, o servidor só deixa filtrar pela própria pessoa.
+  const pessoasDoFiltro = (dados?.pessoas || []).filter(p => dados.pode_ver_equipe || p === usuario);
+  const dataCurta = (iso) => iso.split('-').reverse().slice(0, 2).join('/');
+  const resumoDoFiltro = [
+    { hoje: 'Hoje', 7: 'Últimos 7 dias', 30: 'Últimos 30 dias' }[periodo]
+      || (desde && ate ? `${dataCurta(desde)} a ${dataCurta(ate)}` : desde ? `Desde ${dataCurta(desde)}` : ate ? `Até ${dataCurta(ate)}` : ''),
+    pessoa,
+  ].filter(Boolean).join(' · ');
+  const limparFiltros = () => { setPeriodo('tudo'); setDatas({ desde: '', ate: '' }); setPessoa(''); };
+
+  // Escondidas por quem olha: somem da lista (a não ser com "mostrar ocultas"),
+  // mas o tempo delas continua nos totais.
+  const qtdOcultas = grupos.reduce((n, g) => n + (ocultas.has(g.id) ? 1 : g.subs.filter(s => ocultas.has(s.id)).length), 0);
+  const gruposVisiveis = verOcultas ? grupos : grupos
+    .filter(g => !ocultas.has(g.id))
+    .map(g => ({ ...g, subs: g.subs.filter(s => !ocultas.has(s.id)) }))
+    .filter(g => g.proprio > 0 || g.subs.length > 0);
+
+  // Períodos de uma tarefa, separados por dia (o mais antigo primeiro).
+  const diasDe = (id) => {
+    const dias = [];
+    for (const r of registros.filter(r => id === TUDO || (r.item_id || SEM_ETAPA) === id).sort((a, b) => a.inicio.localeCompare(b.inicio))) {
+      const rotulo = rotuloDoDia(new Date(r.inicio));
+      if (dias.at(-1)?.rotulo !== rotulo) dias.push({ rotulo, periodos: [] });
+      dias.at(-1).periodos.push(r);
+    }
+    return dias;
+  };
   const tarefaRodando = rodandoAqui ? (usaEtapas ? (cronometro.item_id || SEM_ETAPA) : TUDO) : null;
   // Etapa ainda não salva: o servidor só sabe o nome dela depois do "Salvar Tudo".
   const etapaRodando = rodandoAqui && (etapas.find(e => e.id === cronometro.item_id)?.texto || cronometro.etapa_texto);
+
+  // Uma tarefa (etapa, sub-etapa, card inteiro...) com o "..." que abre os períodos dela.
+  const linhaDeTarefa = ({ id, texto, segundos, concluido, sub, etapa, semEtapa, removida, ocultavel = true }) => {
+    const dias = diasDe(id);
+    const qtd = dias.reduce((s, d) => s + d.periodos.length, 0);
+    const expandida = aberta === id;
+    const apagado = semEtapa || removida;
+    const oculta = ocultavel && ocultas.has(id);
+    return (
+      <div key={id || 'sem-etapa'}>
+        <div className={`group/linha flex items-center gap-2 text-xs px-2 py-1.5 ${expandida ? 'bg-white/5' : ''} ${oculta ? 'opacity-50' : ''}`}>
+          {etapa && <IconeEtapa concluido={concluido}/>}
+          <span className={`flex-1 min-w-0 truncate ${apagado ? 'text-slate-400 italic' : concluido ? 'text-slate-400' : sub ? 'text-slate-300' : 'text-slate-100 font-semibold'}`}>{texto}</span>
+          {tarefaRodando === id && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" title="Cronômetro rodando aqui"/>}
+          {ocultavel && id !== TUDO && <BotaoOcultar oculta={oculta} onClick={() => alternarOculta(id)}/>}
+          <span className={`font-mono shrink-0 ${sub ? 'text-slate-300' : 'text-slate-100 font-bold'}`}>{formatarDuracao(segundos)}</span>
+          <button onClick={() => setAberta(expandida ? null : id)} disabled={qtd === 0}
+            title={qtd ? 'Ver quando foi trabalhado' : 'Sem períodos seus aqui'}
+            className={`shrink-0 p-0.5 rounded transition-colors ${expandida ? 'text-emerald-300 bg-white/10' : 'text-slate-500 hover:text-slate-200 hover:bg-white/10'} disabled:opacity-30 disabled:hover:bg-transparent`}>
+            <MoreHorizontal size={14}/>
+          </button>
+        </div>
+        {expandida && (
+          <div className="px-2.5 pt-1.5 pb-2 space-y-2 bg-slate-950/50 border-y border-slate-800">
+            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+              {dados.pode_ver_equipe ? 'Períodos trabalhados' : 'Seus períodos'} ({qtd})
+            </div>
+            {dias.map(d => (
+              <div key={d.rotulo}>
+                <div className="text-[10px] font-bold text-slate-400 mb-0.5">{d.rotulo}</div>
+                {d.periodos.map(r => (
+                  <div key={r.id} className="flex items-center gap-2 text-[11px] pl-2 py-0.5 group">
+                    <span className="font-mono text-slate-300 shrink-0 tabular-nums">
+                      {hora(new Date(r.inicio))} → {r.fim ? fimDoPeriodo(r.inicio, r.fim) : <span className="text-emerald-300">agora</span>}
+                    </span>
+                    {dados.pode_ver_equipe && <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full truncate min-w-0 ${userColor(r.usuario)}`}>{r.usuario}</span>}
+                    <span className="flex-1"/>
+                    {r.fim && <span className="font-mono text-slate-400 shrink-0">{formatarDuracao(r.segundos)}</span>}
+                    {r.meu && usaEtapas && (
+                      // Ícone com o <select> transparente por cima: o clique abre a lista do navegador.
+                      <label title="Mover para outra tarefa"
+                        className="relative shrink-0 p-0.5 rounded text-slate-500 hover:text-slate-200 hover:bg-white/10 cursor-pointer md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                        <ArrowRightLeft size={12}/>
+                        <select value={r.item_id || ''} onChange={e => moverPeriodo(r.id, e.target.value)}
+                          className="absolute inset-0 w-full opacity-0 cursor-pointer text-xs bg-slate-900 text-slate-100">
+                          <option value="">Card inteiro (sem etapa)</option>
+                          {r.item_id && !etapas.some(e => e.id === r.item_id) && <option value={r.item_id}>Etapa removida</option>}
+                          {etapas.map(e => <option key={e.id} value={e.id}>{opcaoDeEtapa(e)}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    {r.meu && (
+                      <button onClick={() => apagarPeriodo(r.id)} className="shrink-0 p-0.5 text-slate-600 hover:text-red-400 md:opacity-0 md:group-hover:opacity-100 transition-opacity" title="Apagar período">
+                        <Trash2 size={12}/>
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-3">
@@ -148,7 +290,7 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
         <div className="flex items-center gap-2 text-slate-300 font-bold text-sm"><Timer size={16}/> Tempo</div>
         {dados && (
           <div className="text-[11px] text-slate-400">
-            Total <span className="font-bold text-slate-200">{formatarDuracao(total)}</span>
+            {filtrando ? 'No filtro' : 'Total'} <span className="font-bold text-slate-200">{formatarDuracao(total)}</span>
             <span className="mx-1.5 text-slate-600">·</span>
             Seu <span className="font-bold text-slate-200">{formatarDuracao(dados.meu_total_segundos + extra)}</span>
           </div>
@@ -171,17 +313,12 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
         </div>
       ) : (
         <div className="space-y-1.5">
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex flex-col gap-2">
             {usaEtapas && (
-              <select value={etapaValida} onChange={e => setEtapaEscolhida(e.target.value)}
-                className="flex-1 min-w-[160px] text-xs bg-slate-900 text-slate-100 border border-slate-700 rounded-lg px-2 py-2 outline-none focus:border-emerald-400">
-                <option value="">Card inteiro (sem etapa)</option>
-                {etapas.map(e => (
-                  <option key={e.id} value={e.id}>{e.nivel === 1 ? '   ↳ ' : ''}{e.texto}</option>
-                ))}
-              </select>
+              <SeletorDeTarefa checklist={checklist} valor={etapaValida} onEscolher={setEtapaEscolhida}
+                ocultas={ocultas} alternarOculta={alternarOculta}/>
             )}
-            <button onClick={iniciar} className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-bold transition-colors">
+            <button onClick={iniciar} className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-bold transition-colors">
               <Play size={12} fill="currentColor"/> Iniciar cronômetro
             </button>
           </div>
@@ -195,61 +332,86 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
 
       {erro && <div className="text-xs text-red-400">{erro}</div>}
 
-      {tarefas.length > 0 && (
-        <div className="space-y-1">
-          <div className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Por tarefa</div>
-          {tarefas.map(t => {
-            const periodos = periodosDe(t);
-            const expandida = aberta === t.id;
-            return (
-              <div key={t.id || 'sem-etapa'} className={`rounded-lg ${expandida ? 'bg-slate-900/60 border border-slate-700/70' : ''}`}>
-                <div className="flex items-center gap-2 text-xs px-1.5 py-1">
-                  {tarefaRodando === t.id && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" title="Cronômetro rodando aqui"/>}
-                  <span className={`flex-1 min-w-0 truncate ${t.nivel === 1 ? 'pl-3' : ''} ${t.semEtapa || t.removida ? 'text-slate-400 italic' : 'text-slate-200'}`}>
-                    {t.nivel === 1 && <span className="text-slate-600">↳ </span>}{t.texto}
-                  </span>
-                  <span className="font-mono text-slate-200 shrink-0">{formatarDuracao(t.segundos)}</span>
-                  <button onClick={() => setAberta(expandida ? null : t.id)} disabled={periodos.length === 0}
-                    title={periodos.length ? 'Ver quando foi trabalhado' : 'Sem períodos seus aqui'}
-                    className={`shrink-0 p-0.5 rounded transition-colors ${expandida ? 'text-emerald-300 bg-white/10' : 'text-slate-500 hover:text-slate-200 hover:bg-white/10'} disabled:opacity-30 disabled:hover:bg-transparent`}>
-                    <MoreHorizontal size={14}/>
-                  </button>
+      {dados && dados.pessoas?.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <button onClick={() => setFiltrosAbertos(a => !a)}
+              className={`shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-bold border transition-colors ${filtrosAbertos || filtrando ? 'border-emerald-500/50 text-emerald-200 bg-emerald-500/10' : 'border-slate-700 text-slate-400 hover:text-slate-200'}`}>
+              <SlidersHorizontal size={12}/> Filtros
+            </button>
+            {filtrando && <span className="flex-1 min-w-0 truncate text-[11px] text-slate-400">{resumoDoFiltro}</span>}
+            {filtrando && (
+              <button onClick={limparFiltros} title="Limpar filtros"
+                className="shrink-0 flex items-center gap-1 text-[11px] font-bold text-slate-400 hover:text-slate-200">
+                <X size={12}/> Limpar
+              </button>
+            )}
+          </div>
+          {filtrosAbertos && (
+            <div className="p-2.5 rounded-xl border border-slate-800 bg-slate-950/40 space-y-2.5">
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Período</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {PERIODOS.map(p => <button key={p.val} onClick={() => setPeriodo(p.val)} className={chip(periodo === p.val)}>{p.label}</button>)}
                 </div>
-                {expandida && (
-                  <div className="px-2 pb-2 pt-1 space-y-1 border-t border-slate-700/70">
-                    <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                      {dados.pode_ver_equipe ? 'Períodos trabalhados' : 'Seus períodos'} ({periodos.length})
-                    </div>
-                    {periodos.map(r => (
-                      <div key={r.id} className="flex items-center gap-2 text-[11px] group">
-                        <span className="font-mono text-slate-300 shrink-0">
-                          {dataHora(r.inicio)} → {r.fim ? fimDoPeriodo(r.inicio, r.fim) : <span className="text-emerald-300">em andamento</span>}
-                        </span>
-                        {dados.pode_ver_equipe && <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${userColor(r.usuario)}`}>{r.usuario}</span>}
-                        <span className="flex-1"/>
-                        {r.fim && <span className="font-mono text-slate-400 shrink-0">{formatarDuracao(r.segundos)}</span>}
-                        {r.meu && usaEtapas && (
-                          <select value={r.item_id || ''} onChange={e => moverPeriodo(r.id, e.target.value)} title="Mover para outra tarefa"
-                            className="w-24 shrink-0 text-[10px] bg-transparent text-slate-500 border border-slate-700/60 hover:border-slate-500 focus:border-emerald-400 rounded px-1 py-0.5 outline-none cursor-pointer">
-                            <option value="">sem etapa</option>
-                            {r.item_id && !etapas.some(e => e.id === r.item_id) && <option value={r.item_id}>Etapa removida</option>}
-                            {etapas.map(e => (
-                              <option key={e.id} value={e.id}>{e.nivel === 1 ? '   ↳ ' : ''}{e.texto}</option>
-                            ))}
-                          </select>
-                        )}
-                        {r.meu && (
-                          <button onClick={() => apagarPeriodo(r.id)} className="shrink-0 text-slate-600 hover:text-red-400 md:opacity-0 md:group-hover:opacity-100 transition-opacity" title="Apagar período">
-                            <Trash2 size={12}/>
-                          </button>
-                        )}
-                      </div>
+                {periodo === 'datas' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    {[['desde', 'De'], ['ate', 'Até']].map(([campo, rotulo]) => (
+                      <label key={campo} className="text-[10px] font-bold text-slate-500 space-y-1">
+                        <span>{rotulo}</span>
+                        <input type="date" value={datas[campo]} onChange={e => setDatas(d => ({ ...d, [campo]: e.target.value }))}
+                          className="w-full text-xs bg-slate-950 text-slate-100 border border-slate-700 rounded-lg px-2 py-1.5 outline-none focus:border-emerald-400 [color-scheme:dark]"/>
+                      </label>
                     ))}
                   </div>
                 )}
               </div>
-            );
-          })}
+              {pessoasDoFiltro.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Pessoa</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button onClick={() => setPessoa('')} className={chip(!pessoa)}>Todos</button>
+                    {pessoasDoFiltro.map(p => (
+                      <button key={p} onClick={() => setPessoa(p)} className={chip(pessoa === p)}>{p === usuario ? `${p} (você)` : p}</button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {filtrando && total === 0 && <div className="text-xs text-slate-500">Nenhum tempo registrado neste filtro.</div>}
+        </div>
+      )}
+
+      {grupos.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Por tarefa</div>
+            {qtdOcultas > 0 && (
+              <button onClick={() => setVerOcultas(v => !v)} className="text-[10px] font-bold text-slate-500 hover:text-slate-200">
+                {verOcultas ? 'Esconder ocultas' : `${qtdOcultas} oculta${qtdOcultas > 1 ? 's' : ''} · mostrar`}
+              </button>
+            )}
+          </div>
+          {gruposVisiveis.map(g => (
+            <div key={g.id || 'sem-etapa'} className="rounded-lg border border-slate-800 bg-slate-900/40 overflow-hidden">
+              {g.subs.length === 0 ? linhaDeTarefa({ ...g, etapa: !g.semEtapa && !g.removida }) : (
+                <>
+                  <div className={`group/linha flex items-center gap-2 text-xs px-2 py-1.5 ${ocultas.has(g.id) ? 'opacity-50' : ''}`}>
+                    <IconeEtapa concluido={g.concluido}/>
+                    <span className={`flex-1 min-w-0 truncate font-semibold ${g.concluido ? 'text-slate-400' : 'text-slate-100'}`}>{g.texto}</span>
+                    <BotaoOcultar oculta={ocultas.has(g.id)} onClick={() => alternarOculta(g.id)}/>
+                    <span className="font-mono font-bold text-slate-100 shrink-0">{formatarDuracao(g.segundos)}</span>
+                    <span className="w-[18px] shrink-0"/>
+                  </div>
+                  <div className="ml-[13px] mb-1 border-l border-slate-700/70">
+                    {g.proprio > 0 && linhaDeTarefa({ id: g.id, texto: 'Na etapa, sem sub-etapa', segundos: g.proprio, sub: true, semEtapa: true, ocultavel: false })}
+                    {g.subs.map(s => linhaDeTarefa({ ...s, sub: true, etapa: true }))}
+                  </div>
+                </>
+              )}
+            </div>
+          ))}
         </div>
       )}
 

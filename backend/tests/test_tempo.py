@@ -194,3 +194,47 @@ def test_merge_moves_time_entries_to_destination(client, admin_token):
 def test_superadmin_gets_permissions_added_later(client):
     r = client.post("/login", json={"nome": "admin", "senha": "admin"})
     assert "ver_tempo_equipe" in r.json()["permissions"]
+
+
+def _registro(user, card_id, inicio, minutos, item_id=None):
+    from datetime import datetime, timedelta
+    import uuid
+    db = SessionLocal()
+    try:
+        ini = datetime.fromisoformat(inicio)
+        db.add(TimeEntryDB(id=f"tempo-{uuid.uuid4().hex[:10]}", card_id=card_id, item_id=item_id, user_id=user["id"],
+                           usuario=user["nome"], inicio=ini.isoformat(), fim=(ini + timedelta(minutes=minutos)).isoformat()))
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_time_can_be_filtered_by_date_and_person(client, admin_token):
+    ana = create_user(client, admin_token, "crono_filtro_ana")
+    bia = create_user(client, admin_token, "crono_filtro_bia")
+    card = _create_card(client, admin_token, "admin", checklist=[{"id": "f-1", "texto": "Etapa", "concluido": False}])
+    _registro(ana, card["id"], "2026-03-01T09:00:00", 60, "f-1")
+    _registro(ana, card["id"], "2026-03-05T09:00:00", 30)
+    _registro(bia, card["id"], "2026-03-05T14:00:00", 45, "f-1")
+
+    def tempo(token, **filtro):
+        r = client.get(f"/cards/{card['id']}/tempo", params=filtro, headers=auth(token))
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    assert tempo(admin_token)["total_segundos"] == 135 * 60
+    dia5 = tempo(admin_token, desde="2026-03-02", ate="2026-03-05")
+    assert dia5["total_segundos"] == 75 * 60
+    assert dia5["por_etapa"] == {"f-1": 45 * 60}
+    assert {r["usuario"] for r in dia5["registros"]} == {"crono_filtro_ana", "crono_filtro_bia"}
+    # A lista de pessoas do filtro não encolhe com o filtro.
+    assert dia5["pessoas"] == ["crono_filtro_ana", "crono_filtro_bia"]
+
+    so_bia = tempo(admin_token, usuario="crono_filtro_bia")
+    assert so_bia["total_segundos"] == 45 * 60
+    assert [p["usuario"] for p in so_bia["por_pessoa"]] == ["crono_filtro_bia"]
+
+    # Sem ver_tempo_equipe: filtra a si mesma, mas não outra pessoa.
+    assert tempo(ana["token"], usuario="crono_filtro_ana")["total_segundos"] == 90 * 60
+    r = client.get(f"/cards/{card['id']}/tempo", params={"usuario": "crono_filtro_bia"}, headers=auth(ana["token"]))
+    assert r.status_code == 403

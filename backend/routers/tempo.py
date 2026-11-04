@@ -123,7 +123,11 @@ def parar_cronometro(db: Session = Depends(get_db), current_user: UserDB = Depen
 
 
 @router.get("/cards/{card_id}/tempo")
-def tempo_do_card(card_id: str, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
+def tempo_do_card(card_id: str, desde: Optional[str] = None, ate: Optional[str] = None, usuario: Optional[str] = None,
+                  db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
+    """`desde`/`ate` (AAAA-MM-DD, inclusive) e `usuario` filtram tudo — totais
+    e registros. O período conta no dia em que começou. Sem ver_tempo_equipe,
+    só dá pra filtrar pela própria pessoa."""
     db_card = db.query(CardDB).filter(CardDB.id == card_id).first()
     if not db_card:
         raise HTTPException(status_code=404, detail="Card não encontrado")
@@ -131,7 +135,12 @@ def tempo_do_card(card_id: str, db: Session = Depends(get_db), current_user: Use
 
     agora = datetime.now()
     ver_equipe = "ver_tempo_equipe" in get_user_permissions(db, current_user.id)
-    entries = db.query(TimeEntryDB).filter(TimeEntryDB.card_id == card_id).order_by(TimeEntryDB.inicio.desc()).all()
+    if usuario and usuario != current_user.nome and not ver_equipe:
+        raise HTTPException(status_code=403, detail="Sem permissão para ver o tempo de outra pessoa")
+    todas = db.query(TimeEntryDB).filter(TimeEntryDB.card_id == card_id).order_by(TimeEntryDB.inicio.desc()).all()
+    entries = [e for e in todas
+               if (not desde or e.inicio[:10] >= desde) and (not ate or e.inicio[:10] <= ate)
+               and (not usuario or e.usuario == usuario)]
 
     total = 0
     meu_total = 0
@@ -163,6 +172,8 @@ def tempo_do_card(card_id: str, db: Session = Depends(get_db), current_user: Use
         "por_pessoa": sorted(({"usuario": k, "segundos": v} for k, v in por_pessoa.items()), key=lambda p: -p["segundos"]),
         "registros": registros,
         "pode_ver_equipe": ver_equipe,
+        # Quem já registrou tempo no card, sem filtro — pra montar o filtro de pessoa.
+        "pessoas": sorted({e.usuario for e in todas}),
     }
 
 
