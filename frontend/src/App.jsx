@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
-import { Plus, MoreHorizontal, Lock, Unlock, Calendar, RefreshCw, ChevronLeft, ChevronRight, Maximize2, Minimize2, MessageSquare, Search, Menu } from 'lucide-react';
+import { Plus, MoreHorizontal, Lock, Unlock, Calendar, RefreshCw, Maximize2, Minimize2, MessageSquare, Search, Menu } from 'lucide-react';
 
 import { API, authFetch } from './api.js';
 import { APP_VERSION, PRIORIDADES_BADGE, PRIORIDADE_CARD_STYLE, formatarData, hasPermission, userColor, GitHubIcon, TELAS, TELA_CONFIG } from './constants.jsx';
@@ -24,7 +24,6 @@ import RelatoriosView from './components/RelatoriosView.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import SearchModal from './components/SearchModal.jsx';
 
-const SETA_QUADRO = 'w-10 h-10 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white shadow-xl ring-2 ring-slate-950/60 flex items-center justify-center transition-opacity duration-200';
 
 export default function App() {
   const [user, setUser]           = useState(null);
@@ -52,8 +51,6 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [menuRecolhido, setMenuRecolhido] = useState(() => localStorage.getItem('kyndo_menu_recolhido') === 'true');
   const [menuAberto, setMenuAberto] = useState(false);  // gaveta do menu no celular
-  const [showLeftArrow, setShowLeftArrow]   = useState(false);
-  const [showRightArrow, setShowRightArrow] = useState(false);
   const [rolagem, setRolagem] = useState({ esq: false, dir: false });  // há colunas escondidas de cada lado?
   const [activeView, setActiveView] = useState('board');
   const [colOrder, setColOrder] = useState({});   // explicit per-column card order after drag
@@ -137,8 +134,53 @@ export default function App() {
     return () => el.removeEventListener('wheel', handler);
   }, []);
 
-  // As setas do quadro só existem quando há colunas escondidas naquele lado.
-  // O ResizeObserver acompanha a janela, o menu recolhendo e colunas novas.
+  // Arrastar o quadro pro lado segurando o mouse num espaço vazio (fundo, vão
+  // entre colunas, parte vazia da coluna). Card, cabeçalho de coluna e
+  // controles continuam com o clique e o arrasto deles.
+  useEffect(() => {
+    const el = boardRef.current;
+    if (!el) return undefined;
+    const NAO_ARRASTA = 'button, a, input, textarea, select, label, [role="menu"], [data-rfd-drag-handle-draggable-id]';
+    let inicio = null;
+    const descer = (e) => {
+      if (e.button !== 0 || el.scrollWidth <= el.clientWidth) return;
+      const t = e.target;
+      if (t.closest(NAO_ARRASTA)) return;
+      if (e.offsetX > t.clientWidth || e.offsetY > t.clientHeight) return;  // clique na barra de rolagem
+      inicio = { x: e.clientX, scroll: el.scrollLeft, moveu: false };
+      e.preventDefault();  // não seleciona texto pelo caminho
+    };
+    const mover = (e) => {
+      if (!inicio) return;
+      const dx = e.clientX - inicio.x;
+      if (!inicio.moveu && Math.abs(dx) < 4) return;
+      inicio.moveu = true;
+      document.body.style.cursor = 'grabbing';
+      el.scrollLeft = inicio.scroll - dx;
+    };
+    const soltar = () => {
+      if (!inicio) return;
+      if (inicio.moveu) {
+        // O clique que vem junto com o soltar não pode abrir o que estiver embaixo.
+        const engolir = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+        window.addEventListener('click', engolir, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener('click', engolir, { capture: true }), 0);
+      }
+      inicio = null;
+      document.body.style.cursor = '';
+    };
+    el.addEventListener('mousedown', descer);
+    window.addEventListener('mousemove', mover);
+    window.addEventListener('mouseup', soltar);
+    return () => {
+      el.removeEventListener('mousedown', descer);
+      window.removeEventListener('mousemove', mover);
+      window.removeEventListener('mouseup', soltar);
+    };
+  }, [user, currentScreen]);
+
+  // A borda do quadro escurece do lado em que há colunas escondidas. O
+  // ResizeObserver acompanha a janela, o menu recolhendo e colunas novas.
   useEffect(() => {
     const el = boardRef.current;
     if (!el) return;
@@ -468,8 +510,6 @@ export default function App() {
     recolhido: menuRecolhido, onAlternarRecolhido: () => setMenuRecolhido(r => !r),
   };
 
-  const rolarEsquerda = () => boardRef.current?.scrollBy({ left: -320, behavior: 'smooth' });
-  const rolarDireita = () => boardRef.current?.scrollBy({ left: 320, behavior: 'smooth' });
 
   const onNavigateToCard = (cardId) => {
     const card = cardsRef.current[cardId];
@@ -586,23 +626,13 @@ export default function App() {
         </button>
       </header>
 
-      <div className="relative flex-1 min-h-0"
-        onMouseMove={e => { const r = e.currentTarget.getBoundingClientRect(); setShowLeftArrow(e.clientX - r.left < 80); setShowRightArrow(r.right - e.clientX < 80); }}>
-      {/* Colunas escondidas: a borda do quadro escurece daquele lado e, com o
-          mouse perto, aparece um botão redondo para andar pelas colunas. */}
+      <div className="relative flex-1 min-h-0">
+      {/* Colunas escondidas: a borda do quadro escurece daquele lado. */}
       {activeView === 'board' && rolagem.esq && (
-        <div className="hidden md:flex absolute top-0 bottom-0 left-0 w-16 z-[100] items-center justify-start pl-3 pointer-events-none bg-gradient-to-r from-slate-950/80 to-transparent">
-          <button onClick={rolarEsquerda} title="Ver colunas à esquerda" className={`${SETA_QUADRO} ${showLeftArrow ? 'opacity-100 pointer-events-auto' : 'opacity-0'}`}>
-            <ChevronLeft size={22} />
-          </button>
-        </div>
+        <div className="hidden md:block absolute top-0 bottom-0 left-0 w-16 z-[100] pointer-events-none bg-gradient-to-r from-slate-950/80 to-transparent"/>
       )}
       {activeView === 'board' && rolagem.dir && (
-        <div className="hidden md:flex absolute top-0 bottom-0 right-0 w-16 z-[100] items-center justify-end pr-3 pointer-events-none bg-gradient-to-l from-slate-950/80 to-transparent">
-          <button onClick={rolarDireita} title="Ver colunas à direita" className={`${SETA_QUADRO} ${showRightArrow ? 'opacity-100 pointer-events-auto' : 'opacity-0'}`}>
-            <ChevronRight size={22} />
-          </button>
-        </div>
+        <div className="hidden md:block absolute top-0 bottom-0 right-0 w-16 z-[100] pointer-events-none bg-gradient-to-l from-slate-950/80 to-transparent"/>
       )}
 
       {/* Non-board views */}
@@ -651,7 +681,7 @@ export default function App() {
       {/* Board view */}
       <div
         ref={boardRef}
-        className={`h-full overflow-y-auto overflow-x-hidden md:overflow-x-auto md:overflow-y-hidden p-3 md:p-6 custom-scrollbar ${activeView !== 'board' ? 'invisible pointer-events-none absolute' : ''}`}
+        className={`h-full overflow-y-auto overflow-x-hidden md:overflow-x-auto md:overflow-y-hidden p-3 md:p-6 custom-scrollbar ${rolagem.esq || rolagem.dir ? 'md:cursor-grab' : ''} ${activeView !== 'board' ? 'invisible pointer-events-none absolute' : ''}`}
       >
         <DragDropContext onDragStart={onDragStart} onDragEnd={onDragEnd}>
           <div className="relative min-h-full md:h-full w-full md:w-max md:min-w-full">

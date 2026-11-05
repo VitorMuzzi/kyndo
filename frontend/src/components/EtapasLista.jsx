@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AlignLeft, Calendar, Check, CheckCircle2, CheckSquare, ChevronDown, ChevronRight, Circle, Eye, ListTree, Search, SlidersHorizontal, X } from 'lucide-react';
+import { AlignLeft, Calendar, Check, CheckCircle2, CheckSquare, ChevronDown, ChevronRight, ChevronUp, Circle, Eye, ListTree, Search, SlidersHorizontal, X } from 'lucide-react';
 import { renderTextWithLinks, userColor } from '../constants.jsx';
 import { API, authFetch } from '../api.js';
 import { usePreferencia } from '../preferencias.js';
@@ -134,6 +134,29 @@ export default function EtapasLista({
   const [busca, setBusca] = useState('');
   const [filtros, setFiltros] = useState([]);
 
+  // Detalhe aberto fecha com clique fora dele ou Esc — salvando o título que
+  // estava sendo editado, porque o campo some antes de perder o foco.
+  const abertaRef = useRef(null);
+  useEffect(() => {
+    if (!abertaId) return undefined;
+    const fechar = () => {
+      for (const i of checklist) {
+        for (const no of [i, ...(i.subetapas || [])]) {
+          if (no.id === abertaId && titulo.trim() && titulo.trim() !== no.texto) {
+            setChecklist(cl => cl.map(x => (x.id === no.id ? { ...x, texto: titulo.trim() }
+              : { ...x, subetapas: (x.subetapas || []).map(s => (s.id === no.id ? { ...s, texto: titulo.trim() } : s)) })));
+          }
+        }
+      }
+      setAbertaId(null);
+    };
+    const fora = (e) => { if (abertaRef.current && !abertaRef.current.contains(e.target)) fechar(); };
+    const tecla = (e) => { if (e.key === 'Escape') fechar(); };
+    document.addEventListener('mousedown', fora);
+    document.addEventListener('keydown', tecla);
+    return () => { document.removeEventListener('mousedown', fora); document.removeEventListener('keydown', tecla); };
+  }, [abertaId, titulo, checklist, setChecklist]);
+
   const hoje = hojeISO();
   const compacto = exibicao.densidade === 'compacto';
   const temSubetapas = checklist.some(i => (i.subetapas || []).length > 0);
@@ -265,9 +288,15 @@ export default function EtapasLista({
             <button onClick={() => addSub(no)} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold">Add</button>
           </div>
         )}
-        <div className="text-[10px] text-slate-500">
-          {no.criador && <>Criada por {no.criador}</>}
-          {no.concluido && no.concluidoPor && <> · concluída por {no.concluidoPor}</>}
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[10px] text-slate-500">
+            {no.criador && <>Criada por {no.criador}</>}
+            {no.concluido && no.concluidoPor && <> · concluída por {no.concluidoPor}</>}
+          </div>
+          <button onClick={() => setAbertaId(null)}
+            className="shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-slate-400 hover:text-slate-100 hover:bg-white/5">
+            <ChevronUp size={13}/> Fechar
+          </button>
         </div>
       </div>
     );
@@ -280,9 +309,8 @@ export default function EtapasLista({
     const responsavel = no.responsavel || pai?.responsavel;
     const editandoTitulo = aberta && canManage;
     return (
-      <div key={no.id} id={`etapa-${no.id}`}
-        className={`rounded-lg transition-colors ${compacto ? 'px-1.5 py-0.5' : 'px-2 py-1.5'} ${aberta ? 'bg-slate-800/70 ring-1 ring-slate-700' : 'hover:bg-slate-800/40'} ${contexto ? 'opacity-50' : ''}`}
-        onKeyDown={e => { if (e.key === 'Escape' && aberta) setAbertaId(null); }}>
+      <div key={no.id} id={`etapa-${no.id}`} ref={aberta ? abertaRef : undefined}
+        className={`group/linha rounded-lg transition-colors ${compacto ? 'px-1.5 py-0.5' : 'px-2 py-1.5'} ${aberta ? 'bg-slate-800/70 ring-1 ring-slate-700' : 'hover:bg-slate-800/40'} ${contexto ? 'opacity-50' : ''}`}>
         <div className="flex items-start gap-2 cursor-pointer" onClick={() => abrir(no)}>
           {!pai && (subsTotais.length > 0 ? (
             <button onClick={e => { e.stopPropagation(); alternarColapso(no.id); }} disabled={filtrando}
@@ -300,7 +328,11 @@ export default function EtapasLista({
             {editandoTitulo ? (
               <input value={titulo} autoFocus={focarTitulo} onClick={e => e.stopPropagation()}
                 onChange={e => setTitulo(e.target.value)} onBlur={() => salvarTitulo(no)}
-                onKeyDown={e => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') { setTitulo(no.texto); } }}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') e.target.blur();
+                  // Esc no título desfaz a edição e fecha, sem passar pelo fechar-e-salvar de fora.
+                  if (e.key === 'Escape') { e.stopPropagation(); setTitulo(no.texto); setAbertaId(null); }
+                }}
                 className="w-full text-sm font-semibold bg-transparent text-slate-100 border-b border-transparent hover:border-slate-600 focus:border-emerald-400 outline-none py-0"/>
             ) : (
               <span onClick={e => { e.stopPropagation(); abrir(no, { noTitulo: true }); }}
@@ -323,6 +355,11 @@ export default function EtapasLista({
             {no.prazo && <Prazo prazo={no.prazo} concluido={no.concluido} hoje={hoje}/>}
             {responsavel && <Avatar nome={responsavel} herdado={!no.responsavel}/>}
             {exibicao.etiquetas && etiquetas(no)}
+            <button onClick={e => { e.stopPropagation(); abrir(no); }} aria-expanded={aberta}
+              title={aberta ? 'Fechar detalhes' : 'Ver descrição, responsável e prazo'}
+              className={`p-0.5 -mr-0.5 rounded transition-colors ${aberta ? 'text-emerald-400' : 'text-slate-500 group-hover/linha:text-slate-200'}`}>
+              <ChevronDown size={16} className={`transition-transform ${aberta ? '' : '-rotate-90'}`}/>
+            </button>
           </div>
         </div>
         {aberta && <div className={pai ? 'pl-6' : 'pl-[46px]'}>{detalhe(no, pai)}</div>}
