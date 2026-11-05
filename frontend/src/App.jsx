@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
-import { Plus, MoreHorizontal, Lock, Unlock, Calendar, RefreshCw, Filter, ChevronDown, ChevronLeft, ChevronRight, Maximize2, Minimize2, MessageSquare, Search, Menu } from 'lucide-react';
+import { Plus, MoreHorizontal, Lock, Unlock, Calendar, RefreshCw, ChevronLeft, ChevronRight, Maximize2, Minimize2, MessageSquare, Search, Menu } from 'lucide-react';
 
 import { API, authFetch } from './api.js';
-import { APP_VERSION, PRIORIDADES_BADGE, PRIORIDADE_CARD_STYLE, PRIORIDADE_ORDEM, formatarData, hasPermission, userColor, GitHubIcon, TELAS, TELA_CONFIG } from './constants.jsx';
+import { APP_VERSION, PRIORIDADES_BADGE, PRIORIDADE_CARD_STYLE, formatarData, hasPermission, userColor, GitHubIcon, TELAS, TELA_CONFIG } from './constants.jsx';
 
 import LoginScreen from './components/LoginScreen.jsx';
 import ChangePasswordScreen from './components/ChangePasswordScreen.jsx';
@@ -12,6 +12,9 @@ import ListActionsMenu from './components/ListActionsMenu.jsx';
 import CardPage from './components/CardPage.jsx';
 import CronometroFlutuante from './components/CronometroFlutuante.jsx';
 import { buscarCronometroAtual, pararCronometro } from './cronometro.js';
+import { FILTRO_VAZIO, compararCards, passaNoFiltro, pessoasDoCard } from './filtrosQuadro.js';
+import { usePreferencia } from './preferencias.js';
+import FiltrosQuadro from './components/FiltrosQuadro.jsx';
 import CronogramaView from './components/CronogramaView.jsx';
 import NotasView from './components/NotasView.jsx';
 import DesenhoView from './components/DesenhoView.jsx';
@@ -27,9 +30,10 @@ export default function App() {
   const [user, setUser]           = useState(null);
   const [allUsers, setAllUsers]   = useState([]);
   const [currentScreen, setCurrentScreen] = useState('login');
-  const [filtroAtivo, setFiltroAtivo]   = useState('todas');
-  const [filtroAberto, setFiltroAberto] = useState(false);
-  const [ordenacao, setOrdenacao]       = useState('prioridade_desc');
+  // Filtro e ordenação do quadro ficam no navegador, por pessoa.
+  const [filtroSalvo, setFiltro]        = usePreferencia(`kyndo_filtro_quadro:${user?.nome || ''}`, FILTRO_VAZIO);
+  const [ordenacao, setOrdenacaoSalva]  = usePreferencia(`kyndo_ordenacao_quadro:${user?.nome || ''}`, 'prioridade_desc');
+  const filtro = { ...FILTRO_VAZIO, ...filtroSalvo };
   const [cols, setCols]   = useState([]);
   const [cards, setCards] = useState({});
   const [modal, setModal] = useState(null);
@@ -53,6 +57,9 @@ export default function App() {
   const [rolagem, setRolagem] = useState({ esq: false, dir: false });  // há colunas escondidas de cada lado?
   const [activeView, setActiveView] = useState('board');
   const [colOrder, setColOrder] = useState({});   // explicit per-column card order after drag
+  // Trocar a ordenação vale pra todas as colunas, inclusive as que tinham
+  // ordem manual de um arrasto nesta tela.
+  const setOrdenacao = (val) => { setOrdenacaoSalva(val); setColOrder({}); };
   const [showSearch, setShowSearch] = useState(false);
   const [pendingOpenItem, setPendingOpenItem] = useState(null); // { type: 'nota'|'desenho', id }
   const boardRef = useRef(null);
@@ -311,19 +318,13 @@ export default function App() {
     }
     return Object.values(latestCards)
       .filter(c => c.status === colId)
-      .sort((a, b) => {
-        if (ordenacao === 'prioridade_desc') {
-          const d = (PRIORIDADE_ORDEM[b.prioridade] || 0) - (PRIORIDADE_ORDEM[a.prioridade] || 0);
-          return d !== 0 ? d : (a.ordem ?? 0) - (b.ordem ?? 0);
-        }
-        if (ordenacao === 'prioridade_asc') {
-          const d = (PRIORIDADE_ORDEM[a.prioridade] || 0) - (PRIORIDADE_ORDEM[b.prioridade] || 0);
-          return d !== 0 ? d : (a.ordem ?? 0) - (b.ordem ?? 0);
-        }
-        return (a.ordem ?? 0) - (b.ordem ?? 0);
-      })
+      .sort(compararCards(ordenacao))
       .map(c => c.id);
   };
+
+  // O mesmo filtro no quadro desenhado e na tradução de posições do arrasto.
+  const contextoFiltro = { usuario: user?.nome, concluidas: new Set(cols.filter(c => c.auto_concluido).map(c => c.id)) };
+  const cardVisivel = (c) => passaNoFiltro(c, filtro, contextoFiltro);
 
   const onDragEnd = (result) => {
     isDragging.current = false;
@@ -353,14 +354,11 @@ export default function App() {
     const finalPriority = (targetCol?.auto_concluido) ? 'Baixa' : card.prioridade;
 
     // source.index/destination.index são posições na lista RENDERIZADA, que o
-    // filtroAtivo encurta. Aplicar esses índices direto na lista completa move
+    // filtro encurta. Aplicar esses índices direto na lista completa move
     // o card errado — por isso os dois ramos abaixo traduzem via âncora.
     const applyFilter = (id) => {
       const c = latestCards[id];
-      if (!c) return false;
-      if (filtroAtivo === 'minhas') return c.autor === user.nome || (c.responsaveis || []).includes(user.nome);
-      if (['Baixa', 'Normal', 'Alta', 'Urgente'].includes(filtroAtivo)) return c.prioridade === filtroAtivo;
-      return true;
+      return !!c && cardVisivel(c);
     };
 
     if (sameCol) {
@@ -398,7 +396,7 @@ export default function App() {
       const cleanDstIds = (colOrder[destination.droppableId] || getColCardIds(destination.droppableId, latestCards))
         .filter(id => id !== draggableId && latestCards[id]?.status === destination.droppableId);
 
-      // destination.index is a position in the rendered (filtroAtivo-filtered) list.
+      // destination.index is a position in the rendered (filtered) list.
       // Map it to the correct insertion point in cleanDstIds.
       const visibleDstIds = cleanDstIds.filter(applyFilter);
       const anchorId = visibleDstIds[destination.index];
@@ -569,50 +567,16 @@ export default function App() {
           <span className="hidden lg:inline text-xs text-white/50 font-mono">Ctrl K</span>
         </button>
 
-        {/* Filter dropdown — só o Quadro usa */}
-        {activeView === 'board' && (
-          <div className="relative">
-            <div onClick={() => setFiltroAberto(!filtroAberto)} className="flex items-center gap-2 bg-slate-800/90 p-2 md:px-3 rounded-xl text-slate-100 border border-slate-700 cursor-pointer transition-colors hover:bg-slate-800" title="Filtrar e ordenar">
-              <Filter size={16} className="text-emerald-400 shrink-0" />
-              <span className="hidden sm:inline font-bold text-xs md:text-sm truncate">
-                {filtroAtivo === 'todas' ? 'Todas Demandas' : filtroAtivo === 'minhas' ? 'Minhas Demandas' : `Prio: ${filtroAtivo}`}
-                {ordenacao !== 'prioridade_desc' && <span className="ml-1 text-emerald-400">{ordenacao === 'prioridade_asc' ? '↑' : '–'}</span>}
-              </span>
-              {filtroAtivo !== 'todas' && <span className="sm:hidden w-2 h-2 rounded-full bg-emerald-400" />}
-              <ChevronDown size={14} className="text-slate-400 shrink-0" />
-            </div>
-            {filtroAberto && (
-              <>
-                <div className="fixed inset-0 z-40" onClick={() => setFiltroAberto(false)} />
-                <div className="absolute top-full mt-2 right-0 min-w-[220px] bg-slate-800 rounded-xl shadow-2xl border border-slate-700 z-50 overflow-hidden">
-                  <div className="px-3 pt-2 pb-1 text-[10px] font-black text-slate-500 uppercase tracking-widest">Filtrar</div>
-                  {[
-                    { val: 'todas',  label: 'Todas as Demandas' },
-                    { val: 'minhas', label: 'Minhas Demandas' },
-                    { divider: true },
-                    { val: 'Baixa',   label: 'Prioridade: Baixa' },
-                    { val: 'Normal',  label: 'Prioridade: Normal' },
-                    { val: 'Alta',    label: 'Prioridade: Alta' },
-                    { val: 'Urgente', label: 'Prioridade: Urgente' },
-                  ].map((o, i) =>
-                    o.divider
-                      ? <div key={`d${i}`} className="h-px bg-slate-700 my-1 mx-2" />
-                      : <div key={o.val} onClick={() => { setFiltroAtivo(o.val); setFiltroAberto(false); }} className={`p-3 px-4 hover:bg-emerald-500/10 cursor-pointer text-xs md:text-sm font-bold transition-colors ${filtroAtivo === o.val ? 'text-emerald-400 bg-emerald-500/10' : 'text-slate-300'}`}>{o.label}</div>
-                  )}
-                  <div className="h-px bg-slate-700 my-1 mx-2" />
-                  <div className="px-3 pt-2 pb-1 text-[10px] font-black text-slate-500 uppercase tracking-widest">Ordenação</div>
-                  {[
-                    { val: 'prioridade_desc', label: '↓ Maior prioridade primeiro' },
-                    { val: 'prioridade_asc',  label: '↑ Menor prioridade primeiro' },
-                    { val: 'padrao',          label: '– Sem ordenação' },
-                  ].map(o => (
-                    <div key={o.val} onClick={() => { setOrdenacao(o.val); setFiltroAberto(false); }} className={`p-3 px-4 hover:bg-emerald-500/10 cursor-pointer text-xs md:text-sm font-bold transition-colors ${ordenacao === o.val ? 'text-emerald-400 bg-emerald-500/10' : 'text-slate-300'}`}>{o.label}</div>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-        )}
+        {/* Filtros e ordenação — só o Quadro usa */}
+        {activeView === 'board' && (() => {
+          const noQuadro = Object.values(cards).filter(c => cols.some(col => col.id === c.status));
+          const pessoas = [...new Set([...allUsers.map(u => u.nome), ...noQuadro.flatMap(pessoasDoCard)])]
+            .filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+          return (
+            <FiltrosQuadro filtro={filtro} onFiltro={setFiltro} ordenacao={ordenacao} onOrdenacao={setOrdenacao}
+              user={user} pessoas={pessoas} visiveis={noQuadro.filter(cardVisivel).length} total={noQuadro.length}/>
+          );
+        })()}
 
         <button onClick={sync} className="flex items-center justify-center p-2 bg-white/10 hover:bg-white/20 rounded-xl text-white border border-white/10 transition-colors" title="Atualizar">
           <RefreshCw size={16} className={isSyncing ? 'animate-spin' : ''} />
@@ -742,24 +706,9 @@ export default function App() {
                                     } else {
                                       sorted = Object.values(cards)
                                         .filter(k => k.status === col.id)
-                                        .sort((a, b) => {
-                                          if (ordenacao === 'prioridade_desc') {
-                                            const d = (PRIORIDADE_ORDEM[b.prioridade] || 0) - (PRIORIDADE_ORDEM[a.prioridade] || 0);
-                                            return d !== 0 ? d : (a.ordem ?? 0) - (b.ordem ?? 0);
-                                          }
-                                          if (ordenacao === 'prioridade_asc') {
-                                            const d = (PRIORIDADE_ORDEM[a.prioridade] || 0) - (PRIORIDADE_ORDEM[b.prioridade] || 0);
-                                            return d !== 0 ? d : (a.ordem ?? 0) - (b.ordem ?? 0);
-                                          }
-                                          return (a.ordem ?? 0) - (b.ordem ?? 0);
-                                        });
+                                        .sort(compararCards(ordenacao));
                                     }
-                                    return sorted
-                                      .filter(k => {
-                                        if (filtroAtivo === 'minhas') return k.autor === user.nome || (k.responsaveis || []).includes(user.nome);
-                                        if (['Baixa', 'Normal', 'Alta', 'Urgente'].includes(filtroAtivo)) return k.prioridade === filtroAtivo;
-                                        return true;
-                                      })
+                                    return sorted.filter(cardVisivel)
                                   })().map((card, ki) => {
                                     const clCard = card.checklist || [];
                                     const totalEtapas = clCard.length;

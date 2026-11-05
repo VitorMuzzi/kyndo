@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, CheckCircle2, ChevronDown, Circle, Eye, EyeOff, Layers, Search } from 'lucide-react';
-import { gravarPreferencia as gravar, lerPreferencia as ler } from '../tarefasOcultas.js';
+import { gravarPreferencia as gravar, lerPreferencia as ler } from '../preferencias.js';
 
 const normalizar = (t) => (t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 

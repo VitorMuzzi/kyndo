@@ -238,3 +238,18 @@ def test_time_can_be_filtered_by_date_and_person(client, admin_token):
     assert tempo(ana["token"], usuario="crono_filtro_ana")["total_segundos"] == 90 * 60
     r = client.get(f"/cards/{card['id']}/tempo", params={"usuario": "crono_filtro_bia"}, headers=auth(ana["token"]))
     assert r.status_code == 403
+
+
+def test_board_shows_cards_with_a_running_timer(client, admin_token):
+    pessoa = create_user(client, admin_token, "crono_quadro")
+    card = _create_card(client, admin_token, "admin")
+
+    def trabalhando():
+        cards = client.get("/cards", headers=auth(admin_token)).json()
+        return next(c for c in cards if c["id"] == card["id"])["trabalhando_agora"]
+
+    assert trabalhando() is False
+    _iniciar(client, pessoa["token"], card["id"])
+    assert trabalhando() is True
+    client.post("/tempo/parar", headers=auth(pessoa["token"]))
+    assert trabalhando() is False

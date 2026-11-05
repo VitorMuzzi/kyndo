@@ -92,6 +92,32 @@ CARDS = [
         "checklist": [etapa("Instalar hastes", True), etapa("Instalar central e sirene", True)],
         "periodos": 6,
     },
+    {
+        "titulo": "Backup semanal do servidor de imagens", "status": "col-2", "prioridade": "Normal",
+        "prazo": dia(0), "responsaveis": ["Carla Dias"], "checklist": [], "periodos": 3,
+        "recorrente": True, "recorrencia_dias": 7,
+    },
+    {
+        "titulo": "Integração do app de chamados com o Kyndo", "status": "col-3", "prioridade": "Alta",
+        "prazo": dia(4), "responsaveis": ["Bruno Lima"], "checklist": [etapa("API de chamados"), etapa("Tela de abertura")],
+        "periodos": 8, "github_url": "https://github.com/exemplo/app-chamados/pull/12",
+    },
+    {
+        "titulo": "Trocar câmeras queimadas — Portaria Sul", "status": "col-2", "prioridade": "Urgente",
+        "prazo": dia(-3), "responsaveis": ["Diego Rocha", "Ana Souza"], "checklist": [], "periodos": 0,
+    },
+    {
+        "titulo": "Treinamento interno: novo NVR", "status": "col-1", "prioridade": "Baixa",
+        "prazo": dia(20), "responsaveis": [], "checklist": [], "periodos": 0,
+    },
+    {
+        "titulo": "Orçamento de interfone — Edifício Aurora", "status": "col-2", "prioridade": "Normal",
+        "prazo": "", "responsaveis": ["Ana Souza"], "checklist": [], "periodos": 0,
+    },
+    {
+        "titulo": "Vistoria anual dos extintores", "status": "col-4", "prioridade": "Baixa",
+        "prazo": dia(-15), "responsaveis": ["Carla Dias"], "checklist": [], "periodos": 2,
+    },
 ]
 
 
@@ -128,12 +154,13 @@ def main():
                        headers=auth(admin))
         assert r.status_code == 200, r.text
     agora = datetime.now().replace(second=0, microsecond=0)
+    ids = {}
     for c in CARDS:
         corpo = {k: v for k, v in c.items() if k != "periodos"}
         corpo["autor"] = "admin"
         r = client.post("/cards", json=corpo, headers=auth(admin))
         assert r.status_code == 200, r.text
-        card_id = r.json()["id"]
+        card_id = ids[c["titulo"]] = r.json()["id"]
 
         # Períodos nos últimos 10 dias úteis, de quem é responsável (ou do admin),
         # quase sempre numa etapa, às vezes no card inteiro.
@@ -155,8 +182,14 @@ def main():
             db.add(TimeEntryDB(id=f"tempo-{uuid.uuid4().hex[:10]}", card_id=card_id, item_id="e-apagada",
                                user_id=usuarios[nome].id, usuario=nome,
                                inicio=inicio.isoformat(), fim=(inicio + timedelta(minutes=50)).isoformat()))
+    # Alguém trabalhando agora, e um card que o admin segue — pros filtros do quadro.
+    bruno = usuarios["Bruno Lima"]
+    db.add(TimeEntryDB(id=f"tempo-{uuid.uuid4().hex[:10]}", card_id=ids["Integração do app de chamados com o Kyndo"],
+                       user_id=bruno.id, usuario=bruno.nome, inicio=(agora - timedelta(minutes=35)).isoformat()))
     db.commit()
     db.close()
+    r = client.put(f"/cards/{ids['Instalação CFTV — Condomínio Jardins']}/seguir", json={"seguir": True}, headers=auth(admin))
+    assert r.status_code == 200, r.text
     print(f"Banco de demonstração criado em {CAMINHO}")
     print(f"Login: admin / admin — pessoas: {', '.join(PESSOAS)} (senha {SENHA})")
 
