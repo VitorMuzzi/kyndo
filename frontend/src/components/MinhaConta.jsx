@@ -1,13 +1,77 @@
-// Aba "Minha conta" das Configurações: e-mail do usuário e preferências de avisos (sininho e e-mail).
+// Aba "Minha conta" das Configurações: e-mail, troca de senha e preferências de avisos (sininho e e-mail).
 import React, { useEffect, useState } from 'react';
-import { Lock, Mail } from 'lucide-react';
-import { API, authFetch } from '../api.js';
+import { KeyRound, Lock, Mail } from 'lucide-react';
+import { API, authFetch, guardarSessao } from '../api.js';
 
 // classe dos campos de texto
 const CAMPO = 'w-full p-2 bg-slate-900 text-slate-100 border border-slate-700 rounded-lg outline-none focus:border-emerald-500 text-sm';
 
-// Aba "Minha conta" das Configurações — aberta a todos: o próprio e-mail e
-// quais avisos receber por e-mail.
+// Bloco "Minha senha": troca a própria senha pedindo a atual. O servidor
+// derruba as outras sessões e devolve um token novo pra esta continuar aberta.
+function MinhaSenha({ user }) {
+  const [aberto, setAberto] = useState(false);
+  const [atual, setAtual] = useState('');
+  const [nova, setNova] = useState('');
+  const [confirmar, setConfirmar] = useState('');
+  const [erro, setErro] = useState('');
+  const [aviso, setAviso] = useState('');
+
+  // abre/fecha o formulário limpando tudo
+  const alternar = () => { setAberto(a => !a); setAtual(''); setNova(''); setConfirmar(''); setErro(''); setAviso(''); };
+
+  // confere as senhas e manda pro servidor
+  const salvar = async (e) => {
+    e.preventDefault();
+    setErro('');
+    if (nova !== confirmar) { setErro('As senhas novas não coincidem.'); return; }
+    if (nova.length < 8) { setErro('A senha nova deve ter pelo menos 8 caracteres.'); return; }
+    const res = await authFetch(`${API}/users/${user.id}/password`, {
+      method: 'PUT', body: JSON.stringify({ nova_senha: nova, senha_atual: atual }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { setErro(data.detail || 'Não foi possível trocar a senha.'); return; }
+    if (data.token) guardarSessao({ token: data.token });  // a troca invalidou o token antigo
+    alternar();
+    setAviso('Senha trocada. Se você estava logado em outro lugar, vai precisar entrar de novo lá.');
+  };
+
+  return (
+    <div className="bg-slate-800 p-6 rounded-xl border border-slate-700 space-y-4">
+      <h3 className="text-lg font-bold text-slate-100 flex items-center gap-2"><KeyRound size={20}/> Minha senha</h3>
+      {aberto ? (
+        <form onSubmit={salvar} className="space-y-3">
+          <div>
+            <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Senha atual</label>
+            <input type="password" autoFocus autoComplete="current-password" value={atual} onChange={e => setAtual(e.target.value)} className={CAMPO} required/>
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Nova senha</label>
+            <input type="password" autoComplete="new-password" value={nova} onChange={e => setNova(e.target.value)} className={CAMPO} required/>
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Confirmar nova senha</label>
+            <input type="password" autoComplete="new-password" value={confirmar} onChange={e => setConfirmar(e.target.value)} className={CAMPO} required/>
+          </div>
+          {erro && <p className="text-xs font-bold text-red-400">{erro}</p>}
+          <div className="flex items-center gap-3">
+            <button type="submit" className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold">Salvar nova senha</button>
+            <button type="button" onClick={alternar} className="text-xs font-bold text-slate-400 hover:text-slate-200">Cancelar</button>
+          </div>
+          <p className="text-[11px] text-slate-500">Pelo menos 8 caracteres.</p>
+        </form>
+      ) : (
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-sm text-slate-400">Troque a senha que você usa para entrar.</span>
+          <button onClick={alternar} className="shrink-0 text-xs font-bold text-emerald-400 hover:underline">Trocar senha</button>
+        </div>
+      )}
+      {aviso && <p className="text-xs font-bold text-emerald-400">{aviso}</p>}
+    </div>
+  );
+}
+
+// Aba "Minha conta" das Configurações — aberta a todos: o próprio e-mail, a
+// troca de senha e quais avisos receber.
 export default function MinhaConta({ user }) {
   const [conta, setConta] = useState(null);   // { email, preferencias, entrega, ... } vindo do servidor
   const [editandoEmail, setEditandoEmail] = useState(false);  // formulário de e-mail aberto
@@ -97,6 +161,9 @@ export default function MinhaConta({ user }) {
         )}
         {aviso && <p className="text-xs font-bold text-emerald-400">{aviso}</p>}
       </div>
+
+      {/* bloco "Minha senha": ao lado do e-mail */}
+      <MinhaSenha user={user}/>
 
       {/* bloco "Avisos": vale pro sininho e pro e-mail — como receber + alcance de cada aviso */}
       <div className="md:col-span-2 bg-slate-800 p-6 rounded-xl border border-slate-700 space-y-4">
