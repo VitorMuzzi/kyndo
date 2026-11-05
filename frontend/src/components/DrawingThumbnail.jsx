@@ -1,13 +1,15 @@
+// Miniatura de um desenho (usada nas listas de desenhos/itens vinculados).
 import React, { useEffect, useRef } from 'react';
 
-const CANVAS_BG = '#0f172a';
+const CANVAS_BG = '#0f172a'; // mesma cor de fundo do quadro de desenho
 
-// Renders a small preview of a drawing's dataURL, auto-cropped to the actual
-// drawn content instead of the full (mostly empty) 2400x1400 canvas — a plain
-// scaled-down <img> squeezes the artwork into an unrecognizable corner.
+// Mostra uma prévia pequena do dataURL do desenho, recortada só na parte
+// desenhada em vez do quadro inteiro (2400x1400, quase todo vazio) — um <img>
+// só reduzido espreme o desenho num cantinho irreconhecível.
 export default function DrawingThumbnail({ src, size = 56 }) {
   const canvasRef = useRef(null);
 
+  // redesenha a miniatura quando muda a imagem ou o tamanho
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -20,6 +22,7 @@ export default function DrawingThumbnail({ src, size = 56 }) {
     const img = new Image();
     img.onload = () => {
       if (cancelled || !img.width) return;
+      // reduz pra 300px de largura num canvas escondido, só pra achar onde tem traço
       const sampleW = 300;
       const scale = sampleW / img.width;
       const sampleH = Math.round(img.height * scale);
@@ -28,6 +31,7 @@ export default function DrawingThumbnail({ src, size = 56 }) {
       const octx = off.getContext('2d');
       octx.drawImage(img, 0, 0, sampleW, sampleH);
 
+      // acha a caixa dos pixels não transparentes (alpha > 10)
       let minX = sampleW, minY = sampleH, maxX = 0, maxY = 0, found = false;
       const { data } = octx.getImageData(0, 0, sampleW, sampleH);
       for (let y = 0; y < sampleH; y++) {
@@ -41,8 +45,9 @@ export default function DrawingThumbnail({ src, size = 56 }) {
           }
         }
       }
-      if (!found) return; // blank drawing — leave the plain background
+      if (!found) return; // desenho em branco — deixa só o fundo
 
+      // folga em volta + converte de volta pra escala original e centraliza na miniatura
       const pad = 6;
       minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
       maxX = Math.min(sampleW, maxX + pad); maxY = Math.min(sampleH, maxY + pad);
@@ -55,7 +60,7 @@ export default function DrawingThumbnail({ src, size = 56 }) {
       ctx.drawImage(img, origX, origY, origW, origH, (size - drawW) / 2, (size - drawH) / 2, drawW, drawH);
     };
     img.src = src;
-    return () => { cancelled = true; };
+    return () => { cancelled = true; }; // ignora carregamento antigo se o src mudar
   }, [src, size]);
 
   return <canvas ref={canvasRef} width={size} height={size} className="rounded border border-slate-700 shrink-0"/>;

@@ -1,9 +1,13 @@
+"""Auditoria dos cards: compara o card gravado com o que chegou e grava um
+registro por mudança (já com o necessário pra desfazer). Também limpa e
+carimba a autoria do checklist antes de salvar."""
 import re
 import uuid
 from datetime import datetime
 
 from models import AuditLogDB
 
+# campos aceitos do cliente em etapa / sub-etapa (o resto é descartado)
 CHECKLIST_ITEM_FIELDS = ("id", "texto", "concluido", "criador", "concluidoPor", "notas", "responsavel", "prazo")
 SUBETAPA_FIELDS = ("id", "texto", "concluido", "criador", "concluidoPor", "notas", "responsavel", "prazo")
 
@@ -15,8 +19,10 @@ CAMPOS_DA_ETAPA = {
     "prazo_alterado": "prazo",
 }
 
+# prazo de etapa só vale no formato AAAA-MM-DD
 _DATA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
+# campo simples do card -> nome da ação no log
 SIMPLE_CARD_FIELDS = [
     ("titulo", "titulo_alterado"),
     ("descricao", "descricao_alterada"),
@@ -26,14 +32,15 @@ SIMPLE_CARD_FIELDS = [
     ("github_url", "github_url_alterado"),
 ]
 
-# Lookup form of SIMPLE_CARD_FIELDS for callers that just need `campo -> acao`
-# (e.g. applying an accepted suggestion) without re-deriving the mapping.
+# Versão dicionário de SIMPLE_CARD_FIELDS pra quem só precisa de `campo -> acao`
+# (ex.: aplicar sugestão aceita) sem remontar o mapa.
 SIMPLE_CARD_FIELDS_MAP = dict(SIMPLE_CARD_FIELDS)
 
 
 def _mk_log(db, card_id, card_titulo, usuario, acao, valor_antigo=None, valor_novo=None, detalhe=None,
             reversao=None, alvo_tipo=None, alvo_id=None, lixeira_id=None):
-    """`reversao` guarda o necessário pra desfazer (ver reversao.py); para
+    """Grava um registro na auditoria (não faz commit).
+    `reversao` guarda o necessário pra desfazer (ver reversao.py); para
     alvos fora de card, card_titulo carrega o nome do alvo (nota, usuário...)."""
     db.add(AuditLogDB(
         id=f"log-{uuid.uuid4().hex[:10]}",
@@ -62,10 +69,12 @@ def posicao_em(lista, item_id):
     return None, None
 
 
+# só o estado de conclusão — é o que o desfazer de concluir/reabrir compara
 def _estado_conclusao(no):
     return {"concluido": bool(no.get("concluido")), "concluidoPor": no.get("concluidoPor")}
 
 
+# sub-etapas da etapa `pai_id`
 def _filhas(checklist, pai_id):
     for item in checklist or []:
         if isinstance(item, dict) and item.get("id") == pai_id:
@@ -73,6 +82,7 @@ def _filhas(checklist, pai_id):
     return []
 
 
+# lista onde o item mora: a raiz (pai None) ou as sub-etapas do pai
 def _lista_do_pai(checklist, pai_id):
     if pai_id is None:
         return checklist or []
@@ -88,6 +98,10 @@ def _limpar_atribuicao(no):
     prazo = no.pop("prazo", None)
     if isinstance(prazo, str) and _DATA_ISO.match(prazo):
         no["prazo"] = prazo
+    # Texto e descrição também chegam do cliente: sempre texto, com teto.
+    for campo, teto in (("texto", 500), ("notas", 20_000)):
+        if campo in no:
+            no[campo] = str(no[campo] or "")[:teto]
 
 
 def _versionar_notas(no, antigo, sempre):
@@ -101,6 +115,7 @@ def _versionar_notas(no, antigo, sempre):
         no["notas_versao"] = base_versao + 1 if new_notas != old_notas else base_versao
 
 
+# limpa as sub-etapas de uma etapa
 def _sanitize_subetapas(raw_subetapas, antigos):
     out = []
     for s in raw_subetapas or []:
@@ -112,6 +127,7 @@ def _sanitize_subetapas(raw_subetapas, antigos):
     return out
 
 
+# limpa uma etapa (e as sub-etapas dela)
 def _sanitize_item(raw_item, antigos):
     item = {k: raw_item.get(k) for k in CHECKLIST_ITEM_FIELDS if k in raw_item}
     _limpar_atribuicao(item)
@@ -121,9 +137,9 @@ def _sanitize_item(raw_item, antigos):
 
 
 def sanitize_checklist(raw_checklist, old_checklist):
-    """Rebuilds each checklist item from only the known business fields —
-    discards client-computed keys (e.g. notas_nao_vista) and always recomputes
-    notas_versao server-side, never trusting a client-echoed value. O antigo é
+    """Remonta cada etapa só com os campos conhecidos — joga fora chaves
+    calculadas no cliente (ex.: notas_nao_vista) e sempre recalcula
+    notas_versao no servidor, nunca confia no valor que o cliente devolveu. O antigo é
     procurado nos dois níveis: etapa que vira sub-etapa leva a versão junto."""
     antigos = {iid: no for iid, (_, no, _) in _flatten_niveis(old_checklist).items()}
     result = []
@@ -134,6 +150,7 @@ def sanitize_checklist(raw_checklist, old_checklist):
 
 
 
+# define criador/concluidoPor de uma etapa pelo que já estava gravado (ver abaixo)
 def _carimbar_no(no, antigo, usuario):
     no["criador"] = antigo.get("criador") if antigo else usuario
     if no.get("concluido"):
@@ -242,7 +259,8 @@ def _diff_estrutura(db, card_id, titulo, old_flat, new_flat, old_checklist, new_
 
 
 def _diff_campos_da_etapa(db, card_id, titulo, usuario, nivel, detalhe, old, novo):
-    """Descrição, responsável e prazo — um registro por campo que mudou."""
+    """Descrição, responsável e prazo — um registro por campo que mudou.
+    Devolve True se algo mudou."""
     meaningful = False
     for sufixo, campo in CAMPOS_DA_ETAPA.items():
         antes, depois = old.get(campo), novo.get(campo)
@@ -253,6 +271,7 @@ def _diff_campos_da_etapa(db, card_id, titulo, usuario, nivel, detalhe, old, nov
     return meaningful
 
 
+# loga o que mudou nas sub-etapas de uma etapa; devolve True se teve mudança que conta pro "não visto"
 def _diff_subetapas(db, card_id, titulo, item_texto, old_subs, new_subs, usuario, movidos=frozenset(), pai_id=None):
     old_by_id = {s["id"]: s for s in (old_subs or []) if isinstance(s, dict) and "id" in s}
     new_by_id = {s["id"]: s for s in (new_subs or []) if isinstance(s, dict) and "id" in s}
@@ -281,13 +300,14 @@ def _diff_subetapas(db, card_id, titulo, item_texto, old_subs, new_subs, usuario
         if sid not in new_by_id:
             if sid in movidos:
                 continue  # não foi excluída: mudou de nível/pai, já logado em _diff_estrutura
-            # Deleting a sub-step doesn't count toward the home-screen badge — logged only.
+            # Excluir sub-etapa não conta pro aviso de "não visto" da tela inicial — só vai pro log.
             indice, anterior = posicao_em(old_subs, sid)
             _mk_log(db, card_id, titulo, usuario, "subetapa_excluida", detalhe=f"{item_texto} > {old.get('texto')}",
                     reversao={"pai_id": pai_id, "item": old, "indice": indice, "anterior_id": anterior})
     return meaningful
 
 
+# loga tudo que mudou nas etapas do card; devolve True se teve mudança que conta pro "não visto"
 def diff_checklist(db, card_id, titulo, old_checklist, new_checklist, usuario):
     old_by_id = {i["id"]: i for i in (old_checklist or []) if isinstance(i, dict) and "id" in i}
     new_ids = {i["id"] for i in new_checklist}
@@ -324,7 +344,7 @@ def diff_checklist(db, card_id, titulo, old_checklist, new_checklist, usuario):
         if iid not in new_ids:
             if iid in movidos:
                 continue  # indentada, não excluída — já logado em _diff_estrutura
-            # Deleting a step doesn't count toward the home-screen badge — logged only.
+            # Excluir etapa não conta pro aviso de "não visto" da tela inicial — só vai pro log.
             n_subs = len(old.get("subetapas") or [])
             detalhe = old.get("texto") or ""
             if n_subs:
@@ -335,6 +355,7 @@ def diff_checklist(db, card_id, titulo, old_checklist, new_checklist, usuario):
     return meaningful
 
 
+# loga comentários novos e removidos; só comentário novo conta pro "não visto"
 def diff_comentarios(db, card_id, titulo, old_comentarios, new_comentarios, usuario):
     old_by_id = {c["id"]: c for c in (old_comentarios or []) if isinstance(c, dict) and "id" in c}
     new_ids = {c["id"] for c in (new_comentarios or []) if isinstance(c, dict) and "id" in c}
@@ -356,6 +377,7 @@ def diff_comentarios(db, card_id, titulo, old_comentarios, new_comentarios, usua
     return meaningful
 
 
+# loga mudanças nos campos simples do card e nos responsáveis
 def diff_card_fields(db, db_card, new, usuario, titulo_ref):
     meaningful = False
     for field, acao in SIMPLE_CARD_FIELDS:
@@ -366,6 +388,7 @@ def diff_card_fields(db, db_card, new, usuario, titulo_ref):
                     reversao={"campo": field, "antes": getattr(db_card, field), "depois": getattr(new, field)})
             meaningful = True
     old_resp = sorted(db_card.responsaveis or [])
+    # lista vazia/ausente no payload = não mexeu nos responsáveis
     new_resp = sorted(new.responsaveis or []) if new.responsaveis else old_resp
     if old_resp != new_resp:
         _mk_log(db, db_card.id, titulo_ref, usuario, "responsaveis_alterados", valor_antigo=", ".join(old_resp) or None, valor_novo=", ".join(new_resp) or None,
@@ -375,10 +398,10 @@ def diff_card_fields(db, db_card, new, usuario, titulo_ref):
 
 
 def process_card_update(db, db_card, new, usuario):
-    """Diffs the incoming payload against the stored card, logging every atomic
-    change to AuditLogDB. Returns (sanitized_checklist, meaningful) where
-    `meaningful` is False when the only checklist changes were deletions —
-    those are logged but must not trigger the home-screen "unseen" badge."""
+    """Compara o payload com o card gravado e loga cada mudança em AuditLogDB.
+    Devolve (checklist_limpo, meaningful); `meaningful` é False quando as únicas
+    mudanças no checklist foram exclusões — essas vão pro log mas não acendem
+    o aviso de "não visto" da tela inicial."""
     titulo_ref = new.titulo or db_card.titulo
     sanitized_checklist = carimbar_autoria_checklist(
         sanitize_checklist(new.checklist, db_card.checklist), db_card.checklist, usuario
@@ -391,10 +414,12 @@ def process_card_update(db, db_card, new, usuario):
     return sanitized_checklist, meaningful
 
 
+# registra a criação do card
 def log_card_created(db, card, usuario):
     _mk_log(db, card.id, card.titulo, usuario, "card_criado")
 
 
+# registra a exclusão; com lixeira_id dá pra desfazer (recupera da lixeira)
 def log_card_deleted(db, card, usuario, lixeira_id=None):
     _mk_log(db, card.id, card.titulo, usuario, "card_excluido", lixeira_id=lixeira_id,
             reversao={"lixeira_id": lixeira_id} if lixeira_id else None)

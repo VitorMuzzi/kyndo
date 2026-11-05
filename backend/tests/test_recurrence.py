@@ -1,8 +1,10 @@
+"""Cards recorrentes: armar, desligar e reabrir sozinho quando vence."""
 from datetime import datetime, timedelta
 
 from tests.conftest import auth
 
 
+# Cria um card e devolve o JSON.
 def _create_card(client, token, autor, **overrides):
     payload = {"titulo": "Card recorrente teste", "status": "col-1", "autor": autor, **overrides}
     r = client.post("/cards", json=payload, headers=auth(token))
@@ -10,12 +12,14 @@ def _create_card(client, token, autor, **overrides):
     return r.json()
 
 
+# Busca um card na lista, como o usuário do token vê.
 def _get_card(client, token, card_id):
     r = client.get("/cards", headers=auth(token))
     assert r.status_code == 200
     return next(c for c in r.json() if c["id"] == card_id)
 
 
+# Salva o card (com recorrência) e devolve como ficou.
 def _put_card(client, token, card, **overrides):
     payload = {
         "titulo": card["titulo"], "descricao": card.get("descricao") or "",
@@ -32,6 +36,7 @@ def _put_card(client, token, card, **overrides):
     return _get_card(client, token, card["id"])
 
 
+# Log de auditoria do card.
 def _audit_log(client, token, card_id):
     r = client.get(f"/audit-log?card_id={card_id}", headers=auth(token))
     assert r.status_code == 200, r.text
@@ -39,8 +44,8 @@ def _audit_log(client, token, card_id):
 
 
 def _force_due(card_id):
-    """Backdates a card's next-reset date directly in the DB so the lazy
-    on-GET recurrence check treats it as due, without waiting real time."""
+    """Joga o próximo reinício do card pro passado direto no banco, pra checagem
+    de recorrência (que roda no GET) já tratar como vencido, sem esperar."""
     from database import SessionLocal
     from models import CardDB
 
@@ -53,6 +58,7 @@ def _force_due(card_id):
         db.close()
 
 
+# Criar recorrente já agenda o próximo reinício e a coluna de volta.
 def test_creating_card_with_recurrence_arms_it(client, admin_token):
     before = datetime.now()
     card = _create_card(client, admin_token, "admin", recorrente=True, recorrencia_dias=7)
@@ -62,6 +68,7 @@ def test_creating_card_with_recurrence_arms_it(client, admin_token):
     assert datetime.fromisoformat(card["recorrencia_proximo_reset"]) > before + timedelta(days=6)
 
 
+# Card normal fica sem campos de recorrência.
 def test_creating_card_without_recurrence_leaves_fields_empty(client, admin_token):
     card = _create_card(client, admin_token, "admin")
     assert card["recorrente"] is False
@@ -69,6 +76,7 @@ def test_creating_card_without_recurrence_leaves_fields_empty(client, admin_toke
     assert card["recorrencia_proximo_reset"] is None
 
 
+# Só quem gerencia etapas liga a recorrência.
 def test_enabling_recurrence_requires_gerenciar_etapas(client, admin_token, maria):
     card = _create_card(client, maria["token"], maria["nome"])
 
@@ -80,6 +88,7 @@ def test_enabling_recurrence_requires_gerenciar_etapas(client, admin_token, mari
     assert allowed["recorrencia_coluna_reset"] == "col-1"
 
 
+# Desligar a recorrência limpa os campos.
 def test_disabling_recurrence_clears_reset_fields(client, admin_token):
     card = _create_card(client, admin_token, "admin", recorrente=True, recorrencia_dias=3)
     updated = _put_card(client, admin_token, card, recorrente=False, recorrencia_dias=None)
@@ -88,12 +97,13 @@ def test_disabling_recurrence_clears_reset_fields(client, admin_token):
     assert updated["recorrencia_proximo_reset"] is None
 
 
+# Venceu: etapas desmarcadas, volta pra coluna inicial e loga.
 def test_due_recurrence_resets_checklist_and_returns_to_original_column(client, admin_token):
     step = {"id": "rec-step-1", "texto": "Regar as plantas", "concluido": True, "concluidoPor": "admin"}
     card = _create_card(client, admin_token, "admin", checklist=[step])
     card = _put_card(client, admin_token, card, recorrente=True, recorrencia_dias=1)
 
-    # move it forward like the auto_andamento/auto_concluido logic would, then let it come due
+    # anda com o card como o auto_andamento/auto_concluido faria, e depois deixa vencer
     card = _put_card(client, admin_token, card, status="col-4")
     _force_due(card["id"])
 

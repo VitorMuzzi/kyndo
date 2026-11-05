@@ -5,7 +5,9 @@ inclusive) e cada registro de tempo conta só a parte que cai dentro dele — um
 cronômetro ligado às 23h e desligado à 1h soma uma hora em cada dia.
 
 Respeita as colunas visíveis do gestor: card que ele não enxerga no quadro
-não entra nem no andamento nem nas horas."""
+não entra nem no andamento nem nas horas.
+
+Rotas: /gestao/visao-geral e /gestao/funcionario/{id}."""
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Optional
@@ -20,7 +22,7 @@ from routers.tempo import _etapas_por_id
 
 router = APIRouter()
 
-MAX_DIAS_PERIODO = 400
+MAX_DIAS_PERIODO = 400  # trava pra ninguém pedir um período gigante
 
 
 def _periodo(inicio: Optional[str], fim: Optional[str]):
@@ -38,12 +40,14 @@ def _periodo(inicio: Optional[str], fim: Optional[str]):
     return d_ini, d_fim, datetime.combine(d_ini, datetime.min.time()), datetime.combine(d_fim + timedelta(days=1), datetime.min.time())
 
 
+# segundos do registro que caem dentro de [ini, fim); cronômetro ligado conta até agora
 def _sobreposicao(e: TimeEntryDB, ini: datetime, fim: datetime, agora: datetime) -> int:
     e_ini = datetime.fromisoformat(e.inicio)
     e_fim = datetime.fromisoformat(e.fim) if e.fim else agora
     return max(0, int((min(e_fim, fim) - max(e_ini, ini)).total_seconds()))
 
 
+# colunas ativas que o gestor vê, por id
 def _colunas_visiveis(db, user_id):
     visible = get_visible_column_ids(db, user_id)
     cols = db.query(ColumnDB).filter(ColumnDB.arquivado == False).order_by(ColumnDB.ordem).all()  # noqa: E712
@@ -67,11 +71,13 @@ def _progresso(checklist):
     return round(soma / len(itens) * 100)
 
 
+# responsáveis do card; sem nenhum, vale o autor
 def _responsaveis(card):
     nomes = card.responsaveis or ([card.autor] if card.autor else [])
     return [n.strip() for n in nomes if n and n.strip()]
 
 
+# resumo do card pra lista de andamento (coluna, prazo/atraso, progresso)
 def _resumo_card(card, col, hoje):
     concluido = bool(col.auto_concluido)
     atrasado = False
@@ -88,6 +94,7 @@ def _resumo_card(card, col, hoje):
     }
 
 
+# registros de tempo desses cards que encostam no período
 def _entradas_no_periodo(db, card_ids, ini, fim):
     if not card_ids:
         return []
@@ -109,10 +116,13 @@ def _entradas_de_atividades(db, ini, fim):
     ).all()
 
 
+# id -> título de todas as atividades
 def _titulos_atividades(db):
     return {a.id: a.titulo for a in db.query(AtividadeDB).all()}
 
 
+# cronômetros ligados agora (de todos ou de uma pessoa), há mais tempo primeiro;
+# card fora das colunas visíveis fica de fora
 def _em_andamento(db, cards_por_id, agora, user_id=None):
     q = db.query(TimeEntryDB).filter(TimeEntryDB.fim == None)  # noqa: E711
     if user_id:
@@ -121,7 +131,7 @@ def _em_andamento(db, cards_por_id, agora, user_id=None):
     atividades = None
     for e in q.all():
         if e.atividade_id:
-            atividades = atividades if atividades is not None else _titulos_atividades(db)
+            atividades = atividades if atividades is not None else _titulos_atividades(db)  # busca só se precisar
             rodando.append({
                 "user_id": e.user_id, "usuario": e.usuario, "card_id": None, "atividade_id": e.atividade_id,
                 "card_titulo": atividades.get(e.atividade_id, "Atividade"), "etapa_texto": None, "inicio": e.inicio,
@@ -140,6 +150,7 @@ def _em_andamento(db, cards_por_id, agora, user_id=None):
     return sorted(rodando, key=lambda r: -r["decorrido_segundos"])
 
 
+# painel geral: horas por pessoa, quem está trabalhando e andamento dos cards — precisa acessar_gestao
 @router.get("/gestao/visao-geral")
 def visao_geral(inicio: Optional[str] = None, fim: Optional[str] = None, db: Session = Depends(get_db),
                 current_user: UserDB = Depends(require_permission("acessar_gestao"))):
@@ -149,6 +160,7 @@ def visao_geral(inicio: Optional[str] = None, fim: Optional[str] = None, db: Ses
     cards = db.query(CardDB).filter(CardDB.status.in_(list(cols))).all() if cols else []
     cards_por_id = {c.id: c for c in cards}
 
+    # soma o tempo do período por card e por pessoa
     seg_card = defaultdict(int)
     seg_user = defaultdict(int)
     cards_user = defaultdict(set)
@@ -159,7 +171,7 @@ def visao_geral(inicio: Optional[str] = None, fim: Optional[str] = None, db: Ses
         seg_card[e.card_id] += seg
         seg_user[e.user_id] += seg
         cards_user[e.user_id].add(e.card_id)
-    for e in _entradas_de_atividades(db, ini, fim_dt):
+    for e in _entradas_de_atividades(db, ini, fim_dt):  # atividades só somam na pessoa
         seg_user[e.user_id] += _sobreposicao(e, ini, fim_dt, agora)
 
     # Tempo total de cada card, desde sempre — o andamento compara o período com o acumulado.
@@ -198,6 +210,7 @@ def visao_geral(inicio: Optional[str] = None, fim: Optional[str] = None, db: Ses
     }
 
 
+# ficha de uma pessoa: horas por dia/card/atividade, registros e cards dela — precisa acessar_gestao
 @router.get("/gestao/funcionario/{user_id}")
 def ficha_funcionario(user_id: str, inicio: Optional[str] = None, fim: Optional[str] = None, db: Session = Depends(get_db),
                       current_user: UserDB = Depends(require_permission("acessar_gestao"))):
@@ -210,6 +223,7 @@ def ficha_funcionario(user_id: str, inicio: Optional[str] = None, fim: Optional[
     cards = db.query(CardDB).filter(CardDB.status.in_(list(cols))).all() if cols else []
     cards_por_id = {c.id: c for c in cards}
 
+    # registros da pessoa no período: de cards visíveis + atividades, mais novos primeiro
     entradas = [e for e in _entradas_no_periodo(db, list(cards_por_id), ini, fim_dt) if e.user_id == alvo.id]
     entradas += [e for e in _entradas_de_atividades(db, ini, fim_dt) if e.user_id == alvo.id]
     entradas.sort(key=lambda e: e.inicio, reverse=True)
@@ -249,6 +263,7 @@ def ficha_funcionario(user_id: str, inicio: Optional[str] = None, fim: Optional[
             "inicio": e.inicio, "fim": e.fim, "segundos": seg,
         })
 
+    # um item por dia do período, inclusive os zerados (pro gráfico)
     dias = []
     dia = d_ini
     while dia <= d_fim:
@@ -256,6 +271,7 @@ def ficha_funcionario(user_id: str, inicio: Optional[str] = None, fim: Optional[
         dia += timedelta(days=1)
 
     hoje = date.today()
+    # cards em que a pessoa é responsável + etapas que ela concluiu
     responsavel = []
     etapas_concluidas = 0
     for card in cards:
@@ -264,7 +280,7 @@ def ficha_funcionario(user_id: str, inicio: Optional[str] = None, fim: Optional[
         for item in _etapas_por_id(card.checklist).values():
             if item.get("concluido") and item.get("concluidoPor") == alvo.nome:
                 etapas_concluidas += 1
-    responsavel.sort(key=lambda c: (c["concluido"], not c["atrasado"], c["prazo"] or "9999"))
+    responsavel.sort(key=lambda c: (c["concluido"], not c["atrasado"], c["prazo"] or "9999"))  # abertos e atrasados primeiro
 
     rodando = _em_andamento(db, cards_por_id, agora, user_id=alvo.id)
     return {

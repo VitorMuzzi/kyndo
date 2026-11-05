@@ -1,3 +1,6 @@
+# Postgres em container (nome antigo do projeto: demandaflow).
+# O backend usa SQLite por padrão (database.py); isto só entra em jogo se
+# DATABASE_URL apontar pra cá (porta 5433 no host).
 version: '3.8'
 
 services:
@@ -6,13 +9,14 @@ services:
     container_name: demandaflow_postgres
     restart: always
     environment:
+      # credenciais de desenvolvimento — não usar assim em produção
       POSTGRES_USER: admin
       POSTGRES_PASSWORD: adminpassword
       POSTGRES_DB: demandaflow
     ports:
       - "5433:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data  # dados sobrevivem a recriar o container
 
 volumes:
   pgdata:

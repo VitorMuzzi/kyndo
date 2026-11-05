@@ -1,8 +1,10 @@
+"""Juntar cards (merge): permissões, o que vai pro destino e o que fica registrado."""
 import io
 
 from tests.conftest import auth
 
 
+# Cria um card e devolve o JSON.
 def _create_card(client, token, autor, **overrides):
     payload = {"titulo": "Card teste", "status": "col-1", "autor": autor, **overrides}
     r = client.post("/cards", json=payload, headers=auth(token))
@@ -10,12 +12,14 @@ def _create_card(client, token, autor, **overrides):
     return r.json()
 
 
+# Busca um card na lista (None se sumiu).
 def _get_card(client, token, card_id):
     r = client.get("/cards", headers=auth(token))
     assert r.status_code == 200
     return next((c for c in r.json() if c["id"] == card_id), None)
 
 
+# Chama o merge origem -> destino com a palavra de confirmação.
 def _merge(client, token, origem_id, destino_id, confirmacao="CONFIRMO"):
     return client.post(
         f"/cards/{origem_id}/merge",
@@ -24,6 +28,7 @@ def _merge(client, token, origem_id, destino_id, confirmacao="CONFIRMO"):
     )
 
 
+# Monta uma etapa de checklist (com sub-etapas opcionais).
 def _etapa(iid, texto, subetapas=None):
     item = {"id": iid, "texto": texto, "concluido": False, "criador": "admin"}
     if subetapas is not None:
@@ -33,6 +38,7 @@ def _etapa(iid, texto, subetapas=None):
 
 # --- portões de acesso -------------------------------------------------------
 
+# Usuário comum não junta cards.
 def test_merge_requires_admin(client, admin_token, maria):
     origem = _create_card(client, admin_token, "admin")
     destino = _create_card(client, admin_token, "admin")
@@ -42,6 +48,7 @@ def test_merge_requires_admin(client, admin_token, maria):
     assert _get_card(client, admin_token, origem["id"]) is not None
 
 
+# Sem a palavra CONFIRMO, nada acontece.
 def test_merge_requires_exact_confirmation_word(client, admin_token):
     origem = _create_card(client, admin_token, "admin")
     destino = _create_card(client, admin_token, "admin")
@@ -53,6 +60,7 @@ def test_merge_requires_exact_confirmation_word(client, admin_token):
     assert _get_card(client, admin_token, origem["id"]) is not None
 
 
+# CONFIRMO aceita minúscula e espaços.
 def test_confirmation_tolerates_case_and_whitespace(client, admin_token):
     origem = _create_card(client, admin_token, "admin")
     destino = _create_card(client, admin_token, "admin")
@@ -60,6 +68,7 @@ def test_confirmation_tolerates_case_and_whitespace(client, admin_token):
     assert r.status_code == 200, r.text
 
 
+# Não dá pra juntar um card com ele mesmo.
 def test_cannot_merge_card_into_itself(client, admin_token):
     card = _create_card(client, admin_token, "admin")
     r = _merge(client, admin_token, card["id"], card["id"])
@@ -67,6 +76,7 @@ def test_cannot_merge_card_into_itself(client, admin_token):
     assert _get_card(client, admin_token, card["id"]) is not None
 
 
+# Destino inexistente dá 404.
 def test_merge_with_unknown_destination_is_404(client, admin_token):
     origem = _create_card(client, admin_token, "admin")
     r = _merge(client, admin_token, origem["id"], "card-nao-existe")
@@ -76,6 +86,7 @@ def test_merge_with_unknown_destination_is_404(client, admin_token):
 
 # --- conteúdo do próprio card ------------------------------------------------
 
+# Origem some; etapas, comentários, responsáveis e descrição vão pro destino.
 def test_source_card_disappears_and_content_moves(client, admin_token):
     origem = _create_card(
         client, admin_token, "admin",
@@ -107,6 +118,7 @@ def test_source_card_disappears_and_content_moves(client, admin_token):
     assert "Origem" in d["descricao"]  # bloco de proveniência cita o título
 
 
+# Sub-etapas da origem continuam como filhas.
 def test_source_subetapas_survive_at_same_level(client, admin_token):
     origem = _create_card(
         client, admin_token, "admin",
@@ -124,6 +136,7 @@ def test_source_subetapas_survive_at_same_level(client, admin_token):
     assert [s["texto"] for s in pai["subetapas"]] == ["filha"]
 
 
+# Etapas com mesmo id ganham id novo.
 def test_colliding_checklist_ids_are_reidentified(client, admin_token):
     # Dois cards com a mesma id de etapa: sem remapear, ItemSeenDB
     # (chave card_id+item_id) fundiria o "lido" de etapas diferentes.
@@ -139,6 +152,7 @@ def test_colliding_checklist_ids_are_reidentified(client, admin_token):
     assert [i["texto"] for i in d["checklist"]] == ["etapa destino", "etapa origem"]
 
 
+# Comentários com mesmo id ganham id novo.
 def test_colliding_comment_ids_are_reidentified(client, admin_token):
     c = {"id": "msg-igual", "autor": "admin", "texto": "x", "data": "01/01"}
     origem = _create_card(client, admin_token, "admin", comentarios=[{**c, "texto": "da origem"}])
@@ -153,6 +167,7 @@ def test_colliding_comment_ids_are_reidentified(client, admin_token):
 
 # --- campos de vaga única ----------------------------------------------------
 
+# Prazo/GitHub vazios no destino herdam da origem.
 def test_empty_destination_fields_inherit_from_source(client, admin_token):
     origem = _create_card(client, admin_token, "admin", prazo="2026-12-01",
                           github_url="https://github.com/a/b")
@@ -165,6 +180,7 @@ def test_empty_destination_fields_inherit_from_source(client, admin_token):
     assert d["github_url"] == "https://github.com/a/b"
 
 
+# Destino preenchido vence; valor da origem vai pra descrição.
 def test_filled_destination_fields_win_and_source_value_is_recorded(client, admin_token):
     origem = _create_card(client, admin_token, "admin", prazo="2026-12-01",
                           github_url="https://github.com/origem/repo", prioridade="Urgente")
@@ -183,6 +199,7 @@ def test_filled_destination_fields_win_and_source_value_is_recorded(client, admi
     assert "Urgente" in d["descricao"]
 
 
+# Recorrência passa pro destino que não tem.
 def test_recurrence_transfers_only_into_a_non_recurring_destination(client, admin_token):
     origem = _create_card(client, admin_token, "admin", recorrente=True, recorrencia_dias=7)
     destino = _create_card(client, admin_token, "admin")
@@ -194,6 +211,7 @@ def test_recurrence_transfers_only_into_a_non_recurring_destination(client, admi
     assert d["recorrencia_dias"] == 7
 
 
+# Duas recorrências: destino vence e a da origem fica anotada.
 def test_recurrence_conflict_is_recorded_not_silently_dropped(client, admin_token):
     origem = _create_card(client, admin_token, "admin", recorrente=True, recorrencia_dias=3)
     destino = _create_card(client, admin_token, "admin", recorrente=True, recorrencia_dias=30)
@@ -207,6 +225,7 @@ def test_recurrence_conflict_is_recorded_not_silently_dropped(client, admin_toke
 
 # --- itens vinculados --------------------------------------------------------
 
+# Anexos, notas, desenhos e sugestões vão junto.
 def test_attachments_notes_drawings_and_suggestions_follow_the_merge(client, admin_token, maria):
     origem = _create_card(client, admin_token, "admin")
     destino = _create_card(client, admin_token, "admin")
@@ -227,7 +246,7 @@ def test_attachments_notes_drawings_and_suggestions_follow_the_merge(client, adm
                        headers=auth(admin_token))
     assert mapa.status_code == 200, mapa.text
 
-    desenho = client.post("/drawings", json={"titulo": "Desenho", "data": "x",
+    desenho = client.post("/drawings", json={"titulo": "Desenho", "data": "data:image/png;base64,iVBORw0KGgo=",
                                              "card_id": origem["id"]}, headers=auth(admin_token))
     assert desenho.status_code == 200, desenho.text
 
@@ -251,6 +270,7 @@ def test_attachments_notes_drawings_and_suggestions_follow_the_merge(client, adm
     assert [s["texto"] for s in sugestoes] == ["sugestao"]
 
 
+# Resposta traz o resumo do que foi movido.
 def test_merge_response_reports_what_moved(client, admin_token):
     origem = _create_card(client, admin_token, "admin", checklist=[_etapa("sub-r1", "a")])
     destino = _create_card(client, admin_token, "admin")
@@ -268,6 +288,7 @@ def test_merge_response_reports_what_moved(client, admin_token):
 
 # --- badge e auditoria -------------------------------------------------------
 
+# Merge acende badge pros outros, não pra quem fez.
 def test_merge_badges_others_but_not_the_admin_who_merged(client, admin_token, joao):
     origem = _create_card(client, admin_token, "admin")
     destino = _create_card(client, admin_token, "admin")
@@ -279,6 +300,7 @@ def test_merge_badges_others_but_not_the_admin_who_merged(client, admin_token, j
     assert _get_card(client, joao["token"], destino["id"])["nao_visto"] is True
 
 
+# Merge é logado e o histórico da origem vai pro sobrevivente.
 def test_merge_is_logged_and_source_history_follows_the_survivor(client, admin_token):
     origem = _create_card(client, admin_token, "admin", titulo="Vai sumir")
     destino = _create_card(client, admin_token, "admin", titulo="Sobrevivente")

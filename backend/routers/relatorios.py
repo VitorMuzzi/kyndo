@@ -35,8 +35,8 @@ from security import get_current_user
 
 router = APIRouter()
 
-MAX_CARACTERES = 20000
-MAX_MODELOS = 50
+MAX_CARACTERES = 20000   # tamanho máximo do relatório e do modelo
+MAX_MODELOS = 50         # modelos por pessoa
 MAX_NOME_MODELO = 60
 
 # O que do log de auditoria entra como "feito no dia".
@@ -51,12 +51,13 @@ ACOES_DO_DIA = {
 }
 
 
+# corpos das requisições ↓
 class RelatorioUpdate(BaseModel):
     conteudo: str = ""
 
 
 class EnvioRelatorio(BaseModel):
-    para: List[str]
+    para: List[str]  # ids dos gestores
 
 
 class AgendamentoRelatorio(BaseModel):
@@ -66,12 +67,13 @@ class AgendamentoRelatorio(BaseModel):
 
 class EnvioAutomatico(BaseModel):
     ativo: bool
-    dias: List[int] = []
+    dias: List[int] = []   # dias da semana, 0 = segunda
     hora: str = "18:00"
     para: List[str] = []
-    sem_texto: str = "nada"
+    sem_texto: str = "nada"  # dia sem texto escrito: "nada" (não manda) ou "resumo"
 
 
+# mensagem na conversa de um relatório (autor + dia + gestor identificam a conversa)
 class MensagemRelatorio(BaseModel):
     autor_id: str
     data: str
@@ -84,6 +86,7 @@ class ModeloRelatorio(BaseModel):
     conteudo: str = ""
 
 
+# valida "AAAA-MM-DD" e devolve (data, começo do dia, começo do dia seguinte)
 def _dia(data: str):
     try:
         d = date.fromisoformat(data)
@@ -93,6 +96,7 @@ def _dia(data: str):
     return d, ini, ini + timedelta(days=1)
 
 
+# relatório da pessoa naquele dia (ou None)
 def _do_dia(db, user_id, data):
     return db.query(RelatorioDB).filter(RelatorioDB.user_id == user_id, RelatorioDB.data == data).first()
 
@@ -102,6 +106,7 @@ def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
     agora = datetime.now()
     por_card = {}
 
+    # pega/cria o grupo do card no resultado
     def card_de(card_id, titulo):
         if card_id not in por_card:
             por_card[card_id] = {"card_id": card_id, "titulo": titulo, "existe": False, "segundos": 0,
@@ -110,11 +115,13 @@ def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
 
     cards = {}
 
+    # busca o card uma vez só (cache); None se já foi excluído
     def card_atual(card_id):
         if card_id not in cards:
             cards[card_id] = db.query(CardDB).filter(CardDB.id == card_id).first()
         return cards[card_id]
 
+    # 1) tempo cronometrado no dia, por card/etapa e por atividade
     em_andamento = False
     por_atividade = defaultdict(int)
     entradas = db.query(TimeEntryDB).filter(TimeEntryDB.user_id == user.id, TimeEntryDB.inicio < fim.isoformat()).all()
@@ -135,6 +142,7 @@ def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
         if item["_primeiro"] is None or inicio < item["_primeiro"]:
             item["_primeiro"] = inicio
 
+    # 2) ações do log feitas por ela no dia (desfeitas ficam de fora)
     colunas = {c.id: c.titulo for c in db.query(ColumnDB).all()}
     logs = (db.query(AuditLogDB)
             .filter(AuditLogDB.usuario == user.nome, AuditLogDB.card_id != None,  # noqa: E711
@@ -152,6 +160,7 @@ def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
         if item["_primeiro"] is None or log.data < item["_primeiro"]:
             item["_primeiro"] = log.data
 
+    # 3) monta a lista final: mais tempo primeiro, empate pelo que começou antes
     lista = []
     for card_id, item in por_card.items():
         item["existe"] = card_atual(card_id) is not None
@@ -169,10 +178,12 @@ def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
             "em_andamento": em_andamento, "cards": lista, "atividades": atividades}
 
 
+# id -> nome de todos os usuários
 def _nomes(db):
     return {u.id: u.nome for u in db.query(UserDB).all()}
 
 
+# confere os destinatários: pelo menos um, e só gestores (quem tem acesso à Gestão)
 def _validar_para(db, user, para):
     validos = {g.id for g in relatorios_envio.gestores(db, user.id)}
     escolhidos = list(dict.fromkeys(para))
@@ -183,6 +194,7 @@ def _validar_para(db, user, para):
     return escolhidos
 
 
+# relatório do dia pra quem escreveu: texto, envios, conversas com gestores e agendamento
 def _serializar(db, user_id, rel, data, marcar_lidas=False):
     nomes = _nomes(db)
     conteudo = rel.conteudo if rel else ""
@@ -221,13 +233,15 @@ def _serializar(db, user_id, rel, data, marcar_lidas=False):
 
 @router.get("/relatorios")
 def meus_relatorios(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
-    """Os dias em que a pessoa escreveu algo, do mais recente para trás."""
+    """Os dias em que a pessoa escreveu algo, do mais recente para trás.
+    Qualquer logado, só os próprios (últimos 120)."""
     rels = (db.query(RelatorioDB).filter(RelatorioDB.user_id == current_user.id)
             .order_by(RelatorioDB.data.desc()).limit(120).all())
     return [{"data": r.data, "resumo": " ".join((r.conteudo or "").split())[:120], "atualizado_em": r.atualizado_em}
             for r in rels]
 
 
+# abre o próprio relatório do dia + o que fez no dia (marca mensagens como lidas)
 @router.get("/relatorios/dia/{data}")
 def relatorio_do_dia(data: str, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     _, ini, fim = _dia(data)
@@ -235,6 +249,7 @@ def relatorio_do_dia(data: str, db: Session = Depends(get_db), current_user: Use
             "atividade": atividade_do_dia(db, current_user, ini, fim)}
 
 
+# salva o próprio relatório do dia (texto vazio apaga)
 @router.put("/relatorios/dia/{data}")
 def salvar_relatorio(data: str, corpo: RelatorioUpdate, db: Session = Depends(get_db),
                      current_user: UserDB = Depends(get_current_user)):
@@ -264,6 +279,7 @@ def destinatarios(db: Session = Depends(get_db), current_user: UserDB = Depends(
     return [{"id": u.id, "nome": u.nome, "tem_email": bool(u.email)} for u in relatorios_envio.gestores(db, current_user.id)]
 
 
+# envia agora o próprio relatório pros gestores escolhidos
 @router.post("/relatorios/dia/{data}/enviar")
 def enviar_relatorio(data: str, corpo: EnvioRelatorio, db: Session = Depends(get_db),
                      current_user: UserDB = Depends(get_current_user)):
@@ -282,7 +298,7 @@ def enviar_relatorio(data: str, corpo: EnvioRelatorio, db: Session = Depends(get
 def agendar_envio(data: str, corpo: AgendamentoRelatorio, db: Session = Depends(get_db),
                   current_user: UserDB = Depends(get_current_user)):
     """Marca (ou remarca) o envio do relatório deste dia. Sai o texto como
-    estiver na hora marcada."""
+    estiver na hora marcada. Um agendamento por dia: o novo substitui o antigo."""
     _dia(data)
     para = _validar_para(db, current_user, corpo.para)
     try:
@@ -302,6 +318,7 @@ def agendar_envio(data: str, corpo: AgendamentoRelatorio, db: Session = Depends(
     return _serializar(db, current_user.id, _do_dia(db, current_user.id, data), data)
 
 
+# cancela o envio agendado do próprio relatório do dia
 @router.delete("/relatorios/dia/{data}/agendamento")
 def cancelar_agendamento(data: str, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     _dia(data)
@@ -311,6 +328,7 @@ def cancelar_agendamento(data: str, db: Session = Depends(get_db), current_user:
     return _serializar(db, current_user.id, _do_dia(db, current_user.id, data), data)
 
 
+# config do envio automático pra tela; sem config, devolve o padrão (seg–sex 18h, desligado)
 def _serializar_automatico(db, cfg):
     nomes = _nomes(db)
     if not cfg:
@@ -319,16 +337,18 @@ def _serializar_automatico(db, cfg):
             "sem_texto": cfg.sem_texto, "para_nomes": [nomes.get(uid, "?") for uid in (cfg.para or [])]}
 
 
+# mostra a própria config de envio automático
 @router.get("/relatorios/automatico")
 def ver_automatico(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     return _serializar_automatico(db, db.query(RelatorioAutomaticoDB).filter(RelatorioAutomaticoDB.user_id == current_user.id).first())
 
 
+# liga/desliga e configura o próprio envio automático (dias, hora, gestores)
 @router.put("/relatorios/automatico")
 def configurar_automatico(corpo: EnvioAutomatico, db: Session = Depends(get_db),
                           current_user: UserDB = Depends(get_current_user)):
     cfg = db.query(RelatorioAutomaticoDB).filter(RelatorioAutomaticoDB.user_id == current_user.id).first()
-    if corpo.ativo:
+    if corpo.ativo:  # só valida o resto quando está ligando
         dias = sorted({d for d in corpo.dias if 0 <= d <= 6})
         if not dias:
             raise HTTPException(status_code=400, detail="Escolha pelo menos um dia da semana.")
@@ -360,7 +380,8 @@ def configurar_automatico(corpo: EnvioAutomatico, db: Session = Depends(get_db),
 
 @router.get("/relatorios/recebidos")
 def recebidos(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
-    """Relatórios enviados à pessoa, um por (quem escreveu, dia), mais recente primeiro."""
+    """Relatórios enviados à pessoa, um por (quem escreveu, dia), mais recente primeiro.
+    Qualquer logado — na prática só gestor recebe."""
     nomes = _nomes(db)
     grupos = {}
     for e in (db.query(RelatorioEnvioDB).filter(RelatorioEnvioDB.para_user_id == current_user.id)
@@ -378,6 +399,7 @@ def recebidos(db: Session = Depends(get_db), current_user: UserDB = Depends(get_
     return sorted(grupos.values(), key=lambda g: g["enviado_em"], reverse=True)[:200]
 
 
+# abre um relatório recebido (só se foi enviado a quem pede) e marca como lido
 @router.get("/relatorios/recebidos/{autor_id}/{data}")
 def relatorio_recebido(autor_id: str, data: str, db: Session = Depends(get_db),
                        current_user: UserDB = Depends(get_current_user)):
@@ -394,7 +416,7 @@ def relatorio_recebido(autor_id: str, data: str, db: Session = Depends(get_db),
     relatorios_envio.marcar_lidas(db, autor_id, data, current_user.id, current_user.id)
     db.commit()
     nomes = _nomes(db)
-    ultimo = envios[-1]
+    ultimo = envios[-1]  # mostra o texto do envio mais recente
     return {
         "autor_id": autor_id, "autor_nome": nomes.get(autor_id, ultimo.de_nome), "data": data,
         "conteudo": ultimo.conteudo, "enviado_em": ultimo.enviado_em, "origem": ultimo.origem or "manual",
@@ -403,6 +425,7 @@ def relatorio_recebido(autor_id: str, data: str, db: Session = Depends(get_db),
     }
 
 
+# manda mensagem na conversa do relatório — só o autor ou o gestor que recebeu
 @router.post("/relatorios/conversa")
 def mandar_mensagem(corpo: MensagemRelatorio, db: Session = Depends(get_db),
                     current_user: UserDB = Depends(get_current_user)):
@@ -426,6 +449,7 @@ def mandar_mensagem(corpo: MensagemRelatorio, db: Session = Depends(get_db),
 
 # ---------------------------------------------------------------- modelos
 
+# limpa e valida nome/conteúdo do modelo; devolve o nome limpo
 def _validar_modelo(corpo: ModeloRelatorio):
     nome = " ".join(corpo.nome.split())
     if not nome:
@@ -439,6 +463,7 @@ def _validar_modelo(corpo: ModeloRelatorio):
     return nome
 
 
+# busca o modelo só se for da pessoa (senão 404)
 def _modelo_meu(db, user_id, modelo_id):
     m = db.query(RelatorioModeloDB).filter(RelatorioModeloDB.id == modelo_id, RelatorioModeloDB.user_id == user_id).first()
     if not m:
@@ -450,6 +475,7 @@ def _serializar_modelo(m):
     return {"id": m.id, "nome": m.nome, "conteudo": m.conteudo, "atualizado_em": m.atualizado_em}
 
 
+# CRUD dos próprios modelos de relatório — qualquer logado, cada um só os seus ↓
 @router.get("/relatorios/modelos")
 def meus_modelos(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     modelos = (db.query(RelatorioModeloDB).filter(RelatorioModeloDB.user_id == current_user.id)

@@ -1,3 +1,5 @@
+"""Notas pessoais (texto ou canvas): listar, criar, editar e excluir. Rotas /notes.
+Acesso: dono, compartilhado direto, ou público pros responsáveis do card ligado."""
 import uuid
 from datetime import datetime
 from typing import Optional
@@ -16,6 +18,7 @@ from security import get_current_user
 router = APIRouter()
 
 
+# JSON da nota + flags de dono / pode editar pra tela
 def _serialize_note(n: UserNoteDB, perm: str):
     return {
         "id": n.id, "user_id": n.user_id, "titulo": n.titulo, "conteudo": n.conteudo,
@@ -25,6 +28,7 @@ def _serialize_note(n: UserNoteDB, perm: str):
     }
 
 
+# lista as notas que a pessoa acessa (opcional: só de um card) — qualquer logado
 @router.get("/notes")
 def list_notes(card_id: Optional[str] = None, current_user: UserDB = Depends(get_current_user), db: Session = Depends(get_db)):
     cards_by_id = {c.id: c for c in db.query(CardDB).all()}
@@ -38,6 +42,7 @@ def list_notes(card_id: Optional[str] = None, current_user: UserDB = Depends(get
     return result
 
 
+# cria nota, dona é quem está logado — qualquer logado
 @router.post("/notes")
 def create_note(note: UserNoteSchema, current_user: UserDB = Depends(get_current_user), db: Session = Depends(get_db)):
     nova = UserNoteDB(
@@ -58,6 +63,7 @@ def create_note(note: UserNoteSchema, current_user: UserDB = Depends(get_current
     return _serialize_note(nova, 'owner')
 
 
+# salva nota — dono ou quem tem nível "editar"; compartilhamento só o dono
 @router.put("/notes/{note_id}")
 def update_note(note_id: str, note: UserNoteSchema, current_user: UserDB = Depends(get_current_user), db: Session = Depends(get_db)):
     db_note = db.query(UserNoteDB).filter(UserNoteDB.id == note_id).first()
@@ -67,7 +73,7 @@ def update_note(note_id: str, note: UserNoteSchema, current_user: UserDB = Depen
     perm = compute_permission(db_note, current_user, cards_by_id)
     if perm is None:
         raise HTTPException(status_code=403, detail="Sem acesso a esta nota")
-    check_share_fields_change(note, db_note, perm)
+    check_share_fields_change(note, db_note, perm)  # 403 se só pode ver ou mexeu no que é do dono
     db_note.titulo = note.titulo
     db_note.conteudo = note.conteudo
     db_note.tipo = note.tipo
@@ -80,6 +86,7 @@ def update_note(note_id: str, note: UserNoteSchema, current_user: UserDB = Depen
     return {"ok": True}
 
 
+# exclui nota (vai pra lixeira do dono) — só o dono
 @router.delete("/notes/{note_id}")
 def delete_note(note_id: str, current_user: UserDB = Depends(get_current_user), db: Session = Depends(get_db)):
     db_note = db.query(UserNoteDB).filter(UserNoteDB.id == note_id).first()

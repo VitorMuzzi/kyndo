@@ -1,17 +1,21 @@
+// Busca rápida de cards (janela tipo "paleta de comandos"): filtra por título,
+// descrição, autor ou responsável e navega com as setas do teclado.
 import React, { useState, useEffect, useRef } from 'react';
 import { Search, X } from 'lucide-react';
 import { PRIORIDADES_BADGE, userColor } from '../constants.jsx';
 
 export default function SearchModal({ cards, cols, onSelect, onClose }) {
   const [query, setQuery]   = useState('');
-  const [cursor, setCursor] = useState(0);
+  const [cursor, setCursor] = useState(0);  // resultado destacado (setas/Enter)
   const inputRef  = useRef(null);
   const listRef   = useRef(null);
 
+  // já abre com o cursor no campo
   useEffect(() => { inputRef.current?.focus(); }, []);
 
-  const colMap = Object.fromEntries((cols || []).map(c => [c.id, c]));
+  const colMap = Object.fromEntries((cols || []).map(c => [c.id, c]));  // id da coluna → coluna
 
+  // filtra os cards (no máximo 30 resultados)
   const q = query.trim().toLowerCase();
   const results = q.length < 1 ? [] : Object.values(cards).filter(c => {
     return (
@@ -22,10 +26,12 @@ export default function SearchModal({ cards, cols, onSelect, onClose }) {
     );
   }).slice(0, 30);
 
+  // mudou a busca: volta o destaque pro primeiro
   useEffect(() => { setCursor(0); }, [query]);
 
   const select = (card) => { onSelect(card); onClose(); };
 
+  // atalhos: Esc fecha, ↑↓ navegam, Enter abre
   const onKey = (e) => {
     if (e.key === 'Escape') { onClose(); return; }
     if (e.key === 'ArrowDown') { e.preventDefault(); setCursor(c => Math.min(c + 1, results.length - 1)); }
@@ -33,6 +39,7 @@ export default function SearchModal({ cards, cols, onSelect, onClose }) {
     if (e.key === 'Enter' && results[cursor]) select(results[cursor]);
   };
 
+  // rola a lista pra manter o item destacado visível
   useEffect(() => {
     const el = listRef.current?.children[cursor];
     el?.scrollIntoView({ block: 'nearest' });
@@ -43,7 +50,7 @@ export default function SearchModal({ cards, cols, onSelect, onClose }) {
       <div className="w-full max-w-xl bg-slate-900/95 backdrop-blur-xl rounded-2xl shadow-2xl border border-slate-700 overflow-hidden"
         onClick={e => e.stopPropagation()}>
 
-        {/* Input */}
+        {/* campo de busca */}
         <div className="flex items-center gap-3 px-4 py-3 border-b border-white/10">
           <Search size={18} className="text-white/40 shrink-0" />
           <input
@@ -61,7 +68,7 @@ export default function SearchModal({ cards, cols, onSelect, onClose }) {
           )}
         </div>
 
-        {/* Results */}
+        {/* resultados */}
         <div ref={listRef} className="max-h-[60vh] overflow-y-auto custom-scrollbar py-1">
           {q.length < 1 ? (
             <p className="text-white/25 text-xs text-center py-8 font-mono">
@@ -76,7 +83,7 @@ export default function SearchModal({ cards, cols, onSelect, onClose }) {
               <button key={card.id} onClick={() => select(card)} onMouseEnter={() => setCursor(i)}
                 className={`w-full text-left px-4 py-3 flex items-start gap-3 transition-colors ${active ? 'bg-white/10' : 'hover:bg-white/5'}`}>
 
-                {/* Column color dot */}
+                {/* bolinha com a cor da coluna */}
                 <div className="mt-1 w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: col?.cor || '#6b7280' }} />
 
                 <div className="flex-1 min-w-0">
@@ -92,6 +99,7 @@ export default function SearchModal({ cards, cols, onSelect, onClose }) {
                       <span key={nome} className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${userColor(nome)}`}>{nome}</span>
                     ))}
                   </div>
+                  {/* mostra a descrição só se a busca bateu nela */}
                   {card.descricao && q && card.descricao.toLowerCase().includes(q) && (
                     <p className="text-white/30 text-[11px] mt-1 truncate">{card.descricao}</p>
                   )}
@@ -104,7 +112,7 @@ export default function SearchModal({ cards, cols, onSelect, onClose }) {
           )}
         </div>
 
-        {/* Footer hint */}
+        {/* rodapé com os atalhos */}
         <div className="px-4 py-2 border-t border-white/8 flex items-center gap-4 text-white/20 text-[10px] font-mono">
           <span>↑↓ navegar</span>
           <span>Enter abrir</span>

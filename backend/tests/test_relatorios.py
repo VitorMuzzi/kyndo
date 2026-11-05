@@ -1,3 +1,4 @@
+"""Relatório do dia: atividade registrada, texto salvo, envio pro gestor, conversa e agendamento."""
 from datetime import date, datetime, timedelta
 
 from database import SessionLocal
@@ -5,6 +6,7 @@ from models import TimeEntryDB
 from tests.conftest import auth, create_user
 
 
+# Cria um card e devolve o JSON.
 def _create_card(client, token, autor, **overrides):
     payload = {"titulo": "Card do relatorio", "status": "col-1", "autor": autor, **overrides}
     r = client.post("/cards", json=payload, headers=auth(token))
@@ -12,6 +14,7 @@ def _create_card(client, token, autor, **overrides):
     return r.json()
 
 
+# Grava um intervalo de tempo direto no banco.
 def _registrar(user_id, card_id, inicio, fim):
     db = SessionLocal()
     try:
@@ -22,6 +25,7 @@ def _registrar(user_id, card_id, inicio, fim):
         db.close()
 
 
+# Tempo que vira a meia-noite conta só a parte de cada dia.
 def test_day_activity_counts_only_the_part_inside_the_day(client, admin_token):
     pessoa = create_user(client, admin_token, "relata_dia")
     card = _create_card(client, pessoa["token"], pessoa["nome"])
@@ -44,6 +48,7 @@ def test_day_activity_counts_only_the_part_inside_the_day(client, admin_token):
     assert not ontem["atividade"]["cards"][0]["acoes"]
 
 
+# Relatório é por dia e só o dono vê; texto vazio tira da lista.
 def test_report_is_saved_per_day_and_private(client, admin_token):
     pessoa = create_user(client, admin_token, "relata_salva")
     outra = create_user(client, admin_token, "relata_outra")
@@ -64,6 +69,7 @@ def test_report_is_saved_per_day_and_private(client, admin_token):
     assert client.get("/relatorios/dia/ontem", headers=auth(pessoa["token"])).status_code == 400
 
 
+# Envio por e-mail só pra gestor, com texto; guarda o que foi enviado.
 def test_send_report_to_a_manager_by_email(client, admin_token, monkeypatch):
     import email_envio
     from tests.test_emails import _com_email
@@ -103,6 +109,7 @@ def test_send_report_to_a_manager_by_email(client, admin_token, monkeypatch):
     assert client.get(f"/relatorios/dia/{dia}", headers=auth(autor["token"])).json()["envios"][0]["igual_ao_atual"] is False
 
 
+# Modelos de relatório são pessoais (outro usuário nem vê).
 def test_report_templates_are_personal(client, admin_token):
     dono = create_user(client, admin_token, "modelo_dono")
     outro = create_user(client, admin_token, "modelo_outro")
@@ -125,6 +132,7 @@ def test_report_templates_are_personal(client, admin_token):
     assert client.get("/relatorios/modelos", headers=auth(dono["token"])).json() == []
 
 
+# Cria usuário (com e-mail opcional) com cargo de gestão.
 def _gestor_com_cargo(client, admin_token, nome, email=None):
     from tests.test_emails import _com_email
     pessoa = _com_email(client, admin_token, nome, email) if email else create_user(client, admin_token, nome)
@@ -134,6 +142,7 @@ def _gestor_com_cargo(client, admin_token, nome, email=None):
     return pessoa
 
 
+# Roda o processamento de envios agendados/automáticos num horário.
 def _processar(agora):
     import relatorios_envio
     db = SessionLocal()
@@ -143,6 +152,7 @@ def _processar(agora):
         db.close()
 
 
+# Gestor lê e responde dentro do Kyndo; não lidos e intruso barrado.
 def test_manager_reads_and_replies_inside_kyndo(client, admin_token):
     autor = create_user(client, admin_token, "conversa_autor")
     gestor = _gestor_com_cargo(client, admin_token, "conversa_gestor")  # sem e-mail: só no Kyndo
@@ -177,6 +187,7 @@ def test_manager_reads_and_replies_inside_kyndo(client, admin_token):
     assert client.get(f"/relatorios/recebidos/{autor['id']}/{dia}", headers=auth(intruso["token"])).status_code == 404
 
 
+# Agendado envia na hora (se tiver texto); automático não repete no dia.
 def test_scheduled_and_automatic_sends(client, admin_token):
     autor = create_user(client, admin_token, "agenda_autor")
     gestor = _gestor_com_cargo(client, admin_token, "agenda_gestor")

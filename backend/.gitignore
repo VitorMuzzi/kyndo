@@ -1,3 +1,5 @@
+# O que nunca vai pro git no backend: venv, cache, banco, anexos e segredos.
+
 # Ambientes Virtuais
 venv/
 env/
@@ -15,6 +17,7 @@ uploads/
 
 # Variáveis de Ambiente e Segredos
 .env
+.secret_key
 
 # Logs
 *.log

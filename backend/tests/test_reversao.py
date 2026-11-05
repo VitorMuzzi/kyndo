@@ -1,4 +1,4 @@
-"""Lixeira de 30 dias e desfazer pela auditoria."""
+"""Lixeira de 30 dias e desfazer pela auditoria: card, campo, etapa, comentário, merge, nota, usuário e cargo."""
 import io
 import os
 from datetime import datetime, timedelta
@@ -10,6 +10,7 @@ from models import AttachmentDB, AuditLogDB, LixeiraDB, TimeEntryDB
 from tests.conftest import auth, create_user
 
 
+# Cria um card (autor admin) e devolve o JSON.
 def _create_card(client, token, **overrides):
     payload = {"titulo": "Card reversao", "status": "col-1", "autor": "admin", **overrides}
     r = client.post("/cards", json=payload, headers=auth(token))
@@ -17,12 +18,14 @@ def _create_card(client, token, **overrides):
     return r.json()
 
 
+# Busca um card na lista (None se não achar).
 def _get_card(client, token, card_id):
     r = client.get("/cards", headers=auth(token))
     assert r.status_code == 200
     return next((c for c in r.json() if c["id"] == card_id), None)
 
 
+# Salva o card partindo do estado atual, com overrides.
 def _put(client, token, card_id, **overrides):
     card = _get_card(client, token, card_id)
     payload = {
@@ -38,6 +41,7 @@ def _put(client, token, card_id, **overrides):
     assert r.status_code == 200, r.text
 
 
+# Log de auditoria, filtrável por card e por ação.
 def _logs(client, token, card_id=None, acao=None):
     url = "/audit-log" + (f"?card_id={card_id}" if card_id else "")
     r = client.get(url, headers=auth(token))
@@ -45,20 +49,24 @@ def _logs(client, token, card_id=None, acao=None):
     return [l for l in r.json() if acao is None or l["acao"] == acao]
 
 
+# Entrada mais recente do log com essa ação.
 def _ultimo(client, token, acao, card_id=None):
     return _logs(client, token, card_id, acao)[0]
 
 
+# Chama o desfazer de uma entrada do log.
 def _desfazer(client, token, log_id):
     return client.post(f"/audit-log/{log_id}/desfazer", headers=auth(token))
 
 
+# Monta uma etapa (com sub-etapas opcionais).
 def _etapa(iid, texto, subetapas=None, concluido=False):
     return {"id": iid, "texto": texto, "concluido": concluido, "subetapas": subetapas or []}
 
 
 # ------------------------------------------------------------- card inteiro
 
+# Card excluído volta com anexos e tempo; não dá pra desfazer duas vezes.
 def test_deleted_card_comes_back_with_time_and_attachments(client, admin_token):
     card = _create_card(client, admin_token, titulo="Volta inteiro")
     up = client.post(f"/cards/{card['id']}/attachments", files={"file": ("a.txt", io.BytesIO(b"oi"), "text/plain")},
@@ -90,6 +98,7 @@ def test_deleted_card_comes_back_with_time_and_attachments(client, admin_token):
     assert _desfazer(client, admin_token, log["id"]).status_code == 409
 
 
+# Não desfaz a criação se o card já foi mexido depois.
 def test_undo_card_creation_blocked_after_later_changes(client, admin_token):
     card = _create_card(client, admin_token, titulo="Criado e mexido")
     _put(client, admin_token, card["id"], prazo="2030-01-01")
@@ -102,6 +111,7 @@ def test_undo_card_creation_blocked_after_later_changes(client, admin_token):
 
 # ------------------------------------------------------------- campos
 
+# Desfazer campo funciona, e o próprio desfazer pode ser desfeito.
 def test_field_undo_and_redo(client, admin_token):
     card = _create_card(client, admin_token, titulo="Antes")
     _put(client, admin_token, card["id"], titulo="Depois")
@@ -116,6 +126,7 @@ def test_field_undo_and_redo(client, admin_token):
     assert _get_card(client, admin_token, card["id"])["titulo"] == "Depois"
 
 
+# Desfazer não passa por cima de mudança feita depois.
 def test_field_undo_never_overwrites_a_later_change(client, admin_token):
     card = _create_card(client, admin_token, prioridade="Normal")
     _put(client, admin_token, card["id"], prioridade="Alta")
@@ -130,6 +141,7 @@ def test_field_undo_never_overwrites_a_later_change(client, admin_token):
 
 # ------------------------------------------------------------- etapas
 
+# Etapa excluída volta pro lugar sem mexer no resto.
 def test_deleted_step_returns_to_its_place_without_touching_later_steps(client, admin_token):
     card = _create_card(client, admin_token, checklist=[_etapa("e1", "um"), _etapa("e2", "dois"), _etapa("e3", "tres")])
     atual = _get_card(client, admin_token, card["id"])["checklist"]
@@ -146,6 +158,7 @@ def test_deleted_step_returns_to_its_place_without_touching_later_steps(client, 
     assert cl[0]["concluido"] is True  # o que mudou depois continua lá
 
 
+# Sub-etapa só volta depois da etapa-mãe.
 def test_subetapa_needs_parent_back_first(client, admin_token):
     card = _create_card(client, admin_token, checklist=[_etapa("p1", "mae", [{"id": "s1", "texto": "filha", "concluido": False}])])
     cl = _get_card(client, admin_token, card["id"])["checklist"]
@@ -163,6 +176,7 @@ def test_subetapa_needs_parent_back_first(client, admin_token):
     assert cl[0]["id"] == "p1" and [s["id"] for s in cl[0]["subetapas"]] == ["s1"]
 
 
+# Não desfaz criação de etapa que já foi alterada.
 def test_undo_step_creation_blocked_if_step_changed(client, admin_token):
     card = _create_card(client, admin_token)
     _put(client, admin_token, card["id"], checklist=[_etapa("n1", "nova")])
@@ -175,6 +189,7 @@ def test_undo_step_creation_blocked_if_step_changed(client, admin_token):
     assert len(_get_card(client, admin_token, card["id"])["checklist"]) == 1
 
 
+# Desfazer reordenação volta a ordem antiga.
 def test_reorder_undo(client, admin_token):
     card = _create_card(client, admin_token, checklist=[_etapa("a", "A"), _etapa("b", "B"), _etapa("c", "C")])
     cl = _get_card(client, admin_token, card["id"])["checklist"]
@@ -184,6 +199,7 @@ def test_reorder_undo(client, admin_token):
     assert [i["id"] for i in _get_card(client, admin_token, card["id"])["checklist"]] == ["a", "b", "c"]
 
 
+# Desfazer indentação volta a etapa pro nível de cima.
 def test_indent_undo(client, admin_token):
     card = _create_card(client, admin_token, checklist=[_etapa("m", "mae"), _etapa("x", "vai indentar")])
     cl = _get_card(client, admin_token, card["id"])["checklist"]
@@ -197,6 +213,7 @@ def test_indent_undo(client, admin_token):
 
 # ------------------------------------------------------------- comentários
 
+# Comentário removido volta.
 def test_removed_comment_comes_back(client, admin_token):
     card = _create_card(client, admin_token, comentarios=[{"id": "c1", "texto": "oi", "data": "hoje"}])
     _put(client, admin_token, card["id"], comentarios=[])
@@ -207,6 +224,7 @@ def test_removed_comment_comes_back(client, admin_token):
 
 # ------------------------------------------------------------- fusão
 
+# Desfazer merge restaura os dois cards como eram.
 def test_merge_undo_restores_both_cards(client, admin_token):
     origem = _create_card(client, admin_token, titulo="Origem fusao", checklist=[_etapa("o1", "da origem")])
     destino = _create_card(client, admin_token, titulo="Destino fusao", descricao="desc original")
@@ -222,6 +240,7 @@ def test_merge_undo_restores_both_cards(client, admin_token):
     assert d["descricao"] == "desc original" and d["checklist"] == []
 
 
+# Não desfaz o merge se o destino mudou depois.
 def test_merge_undo_blocked_after_destination_changed(client, admin_token):
     origem = _create_card(client, admin_token, titulo="Origem 2")
     destino = _create_card(client, admin_token, titulo="Destino 2")
@@ -235,6 +254,7 @@ def test_merge_undo_blocked_after_destination_changed(client, admin_token):
 
 # ------------------------------------------------------------- notas
 
+# Dono recupera a nota da própria lixeira; outros nem veem.
 def test_note_owner_recovers_from_own_trash(client, admin_token):
     dono = create_user(client, admin_token, "rev_dono_nota")
     outro = create_user(client, admin_token, "rev_outro_nota")
@@ -259,6 +279,7 @@ def test_note_owner_recovers_from_own_trash(client, admin_token):
 
 # ------------------------------------------------------------- usuários e cargos
 
+# Usuário e cargo excluídos voltam; sessão antiga continua inválida.
 def test_deleted_user_and_role_come_back(client, admin_token):
     pessoa = create_user(client, admin_token, "rev_pessoa")
     cargo = client.post("/roles", json={"nome": "Cargo rev", "permissoes": {"editar_card": True}}, headers=auth(admin_token)).json()
@@ -277,6 +298,7 @@ def test_deleted_user_and_role_come_back(client, admin_token):
     assert client.get("/cards", headers=auth(pessoa["token"])).status_code == 401
 
 
+# Desfazer alteração de cargo volta nome e permissões.
 def test_role_change_undo(client, admin_token):
     cargo = client.post("/roles", json={"nome": "Cargo muda", "permissoes": {}}, headers=auth(admin_token)).json()
     client.put(f"/roles/{cargo['id']}", json={"nome": "Cargo mudou", "permissoes": {"editar_card": True}}, headers=auth(admin_token))
@@ -289,6 +311,7 @@ def test_role_change_undo(client, admin_token):
 
 # ------------------------------------------------------------- sugestões
 
+# Desfazer sugestão aceita volta o campo e a sugestão fica pendente.
 def test_accepted_suggestion_undo_reverts_field(client, admin_token):
     card = _create_card(client, admin_token, titulo="Titulo velho")
     sug = client.post(f"/cards/{card['id']}/suggestions", json={
@@ -307,6 +330,7 @@ def test_accepted_suggestion_undo_reverts_field(client, admin_token):
 
 # ------------------------------------------------------------- permissões, prazo e purga
 
+# Quem só lê o log não desfaz.
 def test_undo_requires_permission(client, admin_token):
     leitor = create_user(client, admin_token, "rev_so_le")
     cargo = client.post("/roles", json={"nome": "So le log", "permissoes": {"ver_log_auditoria": True}},
@@ -320,6 +344,7 @@ def test_undo_requires_permission(client, admin_token):
     assert _desfazer(client, leitor["token"], log["id"]).status_code == 403
 
 
+# Depois de 30 dias a lixeira é purgada (com o arquivo) e nada se desfaz.
 def test_after_30_days_nothing_can_be_undone_and_trash_is_purged(client, admin_token):
     card = _create_card(client, admin_token, titulo="Velho")
     client.post(f"/cards/{card['id']}/attachments", files={"file": ("v.txt", io.BytesIO(b"x"), "text/plain")},
@@ -351,6 +376,7 @@ def test_after_30_days_nothing_can_be_undone_and_trash_is_purged(client, admin_t
     assert _desfazer(client, admin_token, log["id"]).status_code == 409
 
 
+# Desfazer alteração de coluna volta o título.
 def test_column_change_undo(client, admin_token):
     col = {"id": "col-rev", "titulo": "Coluna rev", "cor": "#111111", "ordem": 99}
     assert client.post("/columns", json=col, headers=auth(admin_token)).status_code == 200
@@ -389,6 +415,7 @@ def test_undo_dedent_never_drops_an_observation(client, admin_token):
     assert cl[0]["subetapas"][0]["notas"] == "observacao importante"
 
 
+# Responsável, prazo e nota de etapa/sub-etapa podem ser desfeitos.
 def test_undo_step_assignee_and_deadline(client, admin_token):
     sub = {"id": "s1", "texto": "Sub", "concluido": False}
     card = _create_card(client, admin_token, checklist=[_etapa("p1", "Pai", [sub])])
@@ -401,6 +428,7 @@ def test_undo_step_assignee_and_deadline(client, admin_token):
     assert not any(k in item["subetapas"][0] for k in ("responsavel", "prazo")) and not item["subetapas"][0].get("notas")
 
 
+# Não desfaz a criação de card com tempo registrado.
 def test_undo_card_creation_blocked_by_tracked_time(client, admin_token):
     card = _create_card(client, admin_token, titulo="Com cronometro")
     client.post(f"/cards/{card['id']}/tempo/iniciar", json={"item_id": None}, headers=auth(admin_token))
@@ -410,6 +438,7 @@ def test_undo_card_creation_blocked_by_tracked_time(client, admin_token):
     client.post("/tempo/parar", headers=auth(admin_token))
 
 
+# Log que veio da origem num merge não se desfaz no destino.
 def test_logs_brought_by_a_merge_cannot_be_undone_on_the_destination(client, admin_token):
     origem = _create_card(client, admin_token, titulo="Origem log")
     destino = _create_card(client, admin_token, titulo="Destino log")
@@ -425,6 +454,7 @@ def test_logs_brought_by_a_merge_cannot_be_undone_on_the_destination(client, adm
     assert _get_card(client, admin_token, destino["id"])["prioridade"] == "Alta"
 
 
+# Não desfaz a recuperação de nota editada depois.
 def test_undo_restore_blocked_if_note_was_edited(client, admin_token):
     dono = create_user(client, admin_token, "rev_nota_editada")
     nota = client.post("/notes", json={"titulo": "Ed", "conteudo": "v1"}, headers=auth(dono["token"])).json()
@@ -438,6 +468,7 @@ def test_undo_restore_blocked_if_note_was_edited(client, admin_token):
     assert any(n["id"] == nota["id"] for n in client.get("/notes", headers=auth(dono["token"])).json())
 
 
+# Desfazer mudança de cargo exige também a permissão de cargos.
 def test_admin_undo_needs_the_admin_permission_too(client, admin_token):
     so_restaura = create_user(client, admin_token, "rev_so_restaura")
     cargo = client.post("/roles", json={"nome": "So restaura", "permissoes": {

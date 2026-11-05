@@ -1,3 +1,8 @@
+"""Cards do quadro: listar, criar, editar, reordenar, seguir, excluir, fundir
+e marcar como visto (card e etapa). Rotas /cards/*.
+
+Cada campo da edição tem sua permissão (ver _revert_unauthorized_fields), e
+card em coluna escondida pro cargo responde 404."""
 import uuid
 from datetime import datetime, timedelta
 from typing import List
@@ -15,19 +20,20 @@ from card_merge import CONFIRMACAO, confirmacao_valida, fundir_cards
 from lixeira import excluir_card
 import notificacoes
 from rbac import filter_checklist_for_permission, get_user_permissions, get_visible_column_ids, require_permission
+from routers.github import validar_github_url
 
 router = APIRouter()
 
 
 def _assert_card_visible(db, current_user, db_card):
-    """A card whose column is outside the caller's visible set doesn't exist
-    for them — 404, not 403, so a restricted cargo can't even probe for its
-    existence."""
+    """Card numa coluna que a pessoa não vê não existe pra ela — 404, não
+    403, pra um cargo restrito nem conseguir testar se o card existe."""
     visible = get_visible_column_ids(db, current_user.id)
     if visible is not None and db_card.status not in visible:
         raise HTTPException(status_code=404, detail="Card não encontrado")
 
 
+# None e "" contam como iguais na comparação
 def _norm(v):
     return v or ""
 
@@ -58,16 +64,17 @@ def _carimbar_comentarios(old_comentarios, new_comentarios, usuario):
 
 
 def _revert_unauthorized_fields(db, db_card, card, current_user):
-    """Mutates `card` (the incoming payload) in place, reverting any field the
-    current user isn't allowed to change back to the card's current DB value.
-    Silent revert (not a 403) so a stale concurrent edit from someone else
-    never blocks the fields this user genuinely has permission to change —
-    see plan notes on why an all-or-nothing 403 would be a false positive."""
+    """Mexe no `card` (o payload que chegou) no lugar: todo campo que a pessoa
+    não pode mudar volta pro valor que está no banco. Reverte calado (sem 403)
+    pra que uma edição desatualizada/concorrente de outra pessoa nunca bloqueie
+    os campos que ela pode mudar de verdade — um 403 tudo-ou-nada seria falso
+    positivo (ver notas do plano de RBAC)."""
     perms = get_user_permissions(db, current_user.id)
     visible = get_visible_column_ids(db, current_user.id)
     col = db.query(ColumnDB).filter(ColumnDB.id == db_card.status).first()
     is_author = db_card.autor == current_user.nome
 
+    # título/descrição: editar_card, ou o autor se o card está em coluna pública
     if _norm(db_card.titulo) != _norm(card.titulo) or _norm(db_card.descricao) != _norm(card.descricao):
         allowed = "editar_card" in perms or (is_author and col is not None and col.publica)
         if not allowed:
@@ -80,6 +87,7 @@ def _revert_unauthorized_fields(db, db_card, card, current_user):
     if _norm(db_card.prazo) != _norm(card.prazo) and "editar_prazo" not in perms:
         card.prazo = db_card.prazo
 
+    # mudar de coluna: reordenar_cards e só pra coluna que a pessoa vê
     moving_into_hidden_column = visible is not None and card.status not in visible
     if _norm(db_card.status) != _norm(card.status) and ("reordenar_cards" not in perms or moving_into_hidden_column):
         card.status = db_card.status
@@ -92,6 +100,11 @@ def _revert_unauthorized_fields(db, db_card, card, current_user):
     if sorted(db_card.responsaveis or []) != sorted(card.responsaveis or []) and "gerenciar_responsaveis" not in perms:
         card.responsaveis = db_card.responsaveis
 
+    # O link do GitHub vira botão no quadro e é consultado com o token do
+    # servidor: mexer nele é edição do card, não algo que qualquer um faz.
+    if _norm(db_card.github_url) != _norm(card.github_url) and "editar_card" not in perms:
+        card.github_url = db_card.github_url
+
     # Comentários são append-only pra quem não pode editar o card: um modal
     # desatualizado (ou um payload forjado com lista vazia) apagava a conversa
     # inteira, e diff_comentarios só registra adições — sumia sem log nenhum.
@@ -101,11 +114,13 @@ def _revert_unauthorized_fields(db, db_card, card, current_user):
         current_user.nome,
     )
 
+    # etapas: gerenciar_etapas cria/edita/apaga, concluir_etapas só marca feito
     card.checklist = filter_checklist_for_permission(
         db_card.checklist, card.checklist,
         can_manage="gerenciar_etapas" in perms, can_complete="concluir_etapas" in perms,
     )
 
+    # recorrência também é coisa de gerenciar_etapas
     if (bool(db_card.recorrente) != card.recorrente or db_card.recorrencia_dias != card.recorrencia_dias) and "gerenciar_etapas" not in perms:
         card.recorrente = bool(db_card.recorrente)
         card.recorrencia_dias = db_card.recorrencia_dias
@@ -118,6 +133,7 @@ def _nos_do_checklist(checklist):
         yield from item.get("subetapas") or []
 
 
+# marca em cada etapa/sub-etapa se a descrição mudou desde que a pessoa viu
 def _annotate_checklist(checklist, item_seen_map):
     def anotar(no):
         no = dict(no)
@@ -134,6 +150,7 @@ def _annotate_checklist(checklist, item_seen_map):
     return annotated
 
 
+# JSON do card pra pessoa logada (com contagem de alterações não vistas)
 def _serialize_card(c: CardDB, visto_versao, item_seen_map, sugestoes_pendentes=0):
     alteracoes_nao_vistas = max(0, (c.alteracoes or 0) - (visto_versao or 0))
     return {
@@ -153,6 +170,7 @@ def _serialize_card(c: CardDB, visto_versao, item_seen_map, sugestoes_pendentes=
     }
 
 
+# retrato dos campos de recorrência (pro log e pra desfazer)
 def recorrencia_de(card):
     return {
         "recorrente": bool(card.recorrente), "recorrencia_dias": card.recorrencia_dias,
@@ -161,6 +179,7 @@ def recorrencia_de(card):
     }
 
 
+# desmarca todas as etapas e sub-etapas (recomeço da tarefa recorrente)
 def _reset_checklist_progress(checklist):
     reiniciado = []
     for item in checklist or []:
@@ -173,12 +192,11 @@ def _reset_checklist_progress(checklist):
 
 
 def _apply_due_recurrences(db):
-    """Lazily reopens recurring cards whose period has elapsed — checked on
-    every read instead of via a background scheduler, matching this app's
-    no-cron-process architecture. Catches up (advances proximo_reset in a
-    loop) if the server was down across more than one period, so a card
-    never fires its reset more than once per call regardless of how long
-    it's been."""
+    """Reabre os cards recorrentes cujo período venceu. É conferido a cada
+    leitura, não por um agendador em segundo plano (o app não tem cron).
+    Se o servidor ficou parado mais de um período, avança o proximo_reset em
+    loop até alcançar o presente, então o card reinicia no máximo uma vez
+    por chamada, não importa quanto tempo passou."""
     now = datetime.now()
     now_iso = now.isoformat()
     due = db.query(CardDB).filter(
@@ -191,6 +209,7 @@ def _apply_due_recurrences(db):
         antes = {"checklist": card.checklist, "status": card.status}
         card.checklist = _reset_checklist_progress(card.checklist)
         dias = max(1, card.recorrencia_dias or 1)  # linha antiga com valor inválido não pode travar o loop abaixo
+        # volta pra coluna configurada, se ela ainda existir
         if card.recorrencia_coluna_reset and db.query(ColumnDB).filter(ColumnDB.id == card.recorrencia_coluna_reset).first():
             card.status = card.recorrencia_coluna_reset
         proximo = datetime.fromisoformat(card.recorrencia_proximo_reset)
@@ -204,6 +223,7 @@ def _apply_due_recurrences(db):
     db.commit()
 
 
+# lista os cards das colunas que a pessoa vê — qualquer logado
 @router.get("/cards")
 def get_cards(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     _apply_due_recurrences(db)
@@ -211,6 +231,7 @@ def get_cards(db: Session = Depends(get_db), current_user: UserDB = Depends(get_
     visible = get_visible_column_ids(db, current_user.id)
     if visible is not None:
         all_cards = [c for c in all_cards if c.status in visible]
+    # até que versão a pessoa já viu cada card e cada etapa
     seen_map = {s.card_id: s.visto_versao for s in db.query(CardSeenDB).filter(CardSeenDB.user_id == current_user.id).all()}
     item_seen_map = {}
     for r in db.query(ItemSeenDB).filter(ItemSeenDB.user_id == current_user.id).all():
@@ -237,6 +258,7 @@ def get_cards(db: Session = Depends(get_db), current_user: UserDB = Depends(get_
     ]
 
 
+# cria card — qualquer logado em coluna pública; privada pede criar_card_coluna_privada
 @router.post("/cards")
 def create_card(card: CardSchema, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     visible = get_visible_column_ids(db, current_user.id)
@@ -251,26 +273,32 @@ def create_card(card: CardSchema, db: Session = Depends(get_db), current_user: U
     now = datetime.now()
     data_atual = now.strftime("%d/%m/%Y")
     now_iso = now.isoformat()
-    max_ordem = db.query(CardDB).filter(CardDB.status == card.status).count()
+    max_ordem = db.query(CardDB).filter(CardDB.status == card.status).count()  # entra no fim da coluna
     # Mesmas regras da edição: recorrência exige gerenciar_etapas e escolher
     # responsáveis exige gerenciar_responsaveis — criar não pode ser a porta
     # dos fundos do que editar cobra.
     recorrente = bool(card.recorrente and card.recorrencia_dias) and "gerenciar_etapas" in perms
     responsaveis = card.responsaveis if (card.responsaveis and "gerenciar_responsaveis" in perms) else [current_user.nome]
+    # Idem pra prioridade, prazo, etapas e link do GitHub: sem a permissão, o
+    # card nasce com o padrão em vez do que veio no payload.
+    prioridade = card.prioridade if "editar_prioridade" in perms else "Normal"
+    prazo = card.prazo if "editar_prazo" in perms else ""
+    checklist = card.checklist if "gerenciar_etapas" in perms else []
+    github_url = validar_github_url(card.github_url) if "editar_card" in perms else ""
     novo = CardDB(
         id=f"card-{uuid.uuid4().hex[:8]}",
         titulo=card.titulo,
         descricao=card.descricao,
         status=card.status,
-        prioridade=card.prioridade,
+        prioridade=prioridade,
         # Autoria é sempre de quem está logado, nunca do payload.
         autor=current_user.nome,
-        prazo=card.prazo,
+        prazo=prazo,
         data_criacao=data_atual,
-        checklist=carimbar_autoria_checklist(card.checklist, None, current_user.nome),
+        checklist=carimbar_autoria_checklist(checklist, None, current_user.nome),
         comentarios=_carimbar_comentarios(None, card.comentarios, current_user.nome),
         responsaveis=responsaveis,
-        github_url=card.github_url or None,
+        github_url=github_url or None,
         ordem=max_ordem,
         updated_em=now_iso,
         recorrente=recorrente,
@@ -280,25 +308,31 @@ def create_card(card: CardSchema, db: Session = Depends(get_db), current_user: U
     )
     db.add(novo)
     log_card_created(db, novo, current_user.nome)
-    # Badge counts unseen EDITS (alteracoes - visto_versao); a new card has zero edits,
-    # so nobody gets a badge yet. The creator's seen row anchors their baseline at 0.
+    # O badge conta EDIÇÕES não vistas (alteracoes - visto_versao); card novo tem
+    # zero edições, então ninguém ganha badge ainda. A linha de "visto" do
+    # criador ancora a base dele em 0.
     db.add(CardSeenDB(card_id=novo.id, user_id=current_user.id, visto_em=now_iso, visto_versao=0))
     db.commit()
     db.refresh(novo)
     notificacoes.card_criado(db, novo, current_user)
+    db.refresh(novo)  # o aviso faz commit e "esvazia" o objeto; recarrega antes de devolver
     return novo
 
 
+# salva a nova ordem dos cards (arrastar no quadro) — precisa reordenar_cards
 @router.put("/cards/reorder")
 def reorder_cards(reorders: List[CardReorderItem], db: Session = Depends(get_db), current_user: UserDB = Depends(require_permission("reordenar_cards"))):
+    visible = get_visible_column_ids(db, current_user.id)
     for r in reorders:
         card = db.query(CardDB).filter(CardDB.id == r.id).first()
-        if card:
+        # card de coluna que a pessoa não vê é ignorado, como se não existisse
+        if card and (visible is None or card.status in visible):
             card.ordem = r.ordem
     db.commit()
     return {"ok": True}
 
 
+# salva o card (modal) — qualquer logado que veja; cada campo checa a própria permissão
 @router.put("/cards/{card_id}")
 def update_card(card_id: str, card: CardSchema, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     db_card = db.query(CardDB).filter(CardDB.id == card_id).first()
@@ -306,13 +340,15 @@ def update_card(card_id: str, card: CardSchema, db: Session = Depends(get_db), c
         _assert_card_visible(db, current_user, db_card)
         # Pros avisos por e-mail depois do commit: o que mudou neste salvamento.
         foto_antes = notificacoes.foto_card(db_card)
-        # Revert any field the caller isn't allowed to change BEFORE the diff/log
-        # runs, so an unauthorized (or just stale, from a concurrent edit) change
-        # never gets logged or persisted — no 403 here, see rbac plan notes.
+        # Reverte o que a pessoa não pode mudar ANTES do diff/log, pra que uma
+        # mudança não autorizada (ou só desatualizada, de edição concorrente)
+        # nunca seja logada nem salva — sem 403 aqui, ver notas do plano de RBAC.
         _revert_unauthorized_fields(db, db_card, card, current_user)
-        # Diff against the still-unmutated db_card, logging every atomic change
-        # and deciding whether it's "meaningful" (etapa/subetapa deletions alone
-        # are logged but don't count toward the home-screen badge).
+        if _norm(card.github_url) != _norm(db_card.github_url):
+            card.github_url = validar_github_url(card.github_url)
+        # Compara com o db_card ainda intocado, loga cada mudança atômica e diz
+        # se ela é "relevante" (só apagar etapa/sub-etapa é logado mas não conta
+        # pro badge da tela inicial).
         sanitized_checklist, meaningful = process_card_update(db, db_card, card, current_user.nome)
         db_card.titulo = card.titulo
         db_card.descricao = card.descricao
@@ -329,6 +365,8 @@ def update_card(card_id: str, card: CardSchema, db: Session = Depends(get_db), c
         db_card.ordem = card.ordem
         now_iso = datetime.now().isoformat()
 
+        # recorrência: ligou ou mudou o período -> rearma o próximo reinício a
+        # partir de hoje, na coluna atual; desligou -> limpa
         recorrente_novo = bool(card.recorrente and card.recorrencia_dias)
         rearmar = recorrente_novo and (not db_card.recorrente or db_card.recorrencia_dias != card.recorrencia_dias)
         rec_antes = recorrencia_de(db_card)
@@ -350,15 +388,15 @@ def update_card(card_id: str, card: CardSchema, db: Session = Depends(get_db), c
         db_card.updated_em = now_iso
         if meaningful:
             db_card.alteracoes = (db_card.alteracoes or 0) + 1
-        # The editor made this change themselves — it shouldn't show up as "unseen" for them.
+        # Quem editou fez a mudança — não deve aparecer como "não visto" pra ela.
         seen_row = db.query(CardSeenDB).filter(CardSeenDB.card_id == card_id, CardSeenDB.user_id == current_user.id).first()
         if seen_row:
             seen_row.visto_em = now_iso
             seen_row.visto_versao = db_card.alteracoes
         else:
             db.add(CardSeenDB(card_id=card_id, user_id=current_user.id, visto_em=now_iso, visto_versao=db_card.alteracoes))
-        # The editor just reviewed every step's notes in the modal — anchor their
-        # per-item baseline so they don't see a badge for their own edit.
+        # Quem editou acabou de ver as notas de todas as etapas no modal — ancora
+        # a base por etapa pra ela não ver badge da própria edição.
         for item in _nos_do_checklist(sanitized_checklist):
             if "notas_versao" not in item:
                 continue  # sub-etapa que nunca teve descrição
@@ -378,7 +416,7 @@ def update_card(card_id: str, card: CardSchema, db: Session = Depends(get_db), c
 @router.put("/cards/{card_id}/seguir")
 def seguir_card(card_id: str, body: dict, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     """{"seguir": true|false} — seguir faz o card entrar no alcance "Meus e
-    os que sigo" dos avisos por e-mail."""
+    os que sigo" dos avisos por e-mail. Qualquer logado que veja o card."""
     db_card = db.query(CardDB).filter(CardDB.id == card_id).first()
     if not db_card:
         raise HTTPException(status_code=404, detail="Card não encontrado")
@@ -392,6 +430,7 @@ def seguir_card(card_id: str, body: dict, db: Session = Depends(get_db), current
     return {"seguindo": bool(body.get("seguir"))}
 
 
+# exclui card (vai pra lixeira) — excluir_card, ou o autor enquanto está na col-1
 @router.delete("/cards/{card_id}")
 def delete_card(card_id: str, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     db_card = db.query(CardDB).filter(CardDB.id == card_id).first()
@@ -446,6 +485,7 @@ def merge_card(card_id: str, req: CardMergeRequest, db: Session = Depends(get_db
     return {"ok": True, "destino_id": destino.id, "titulo_origem": titulo_origem, "resumo": resumo}
 
 
+# marca o card como visto (zera o badge) — qualquer logado que veja
 @router.post("/cards/{card_id}/seen")
 def mark_card_seen(card_id: str, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     db_card = db.query(CardDB).filter(CardDB.id == card_id).first()
@@ -463,6 +503,7 @@ def mark_card_seen(card_id: str, db: Session = Depends(get_db), current_user: Us
     return {"ok": True}
 
 
+# marca a descrição de uma etapa como vista — qualquer logado que veja o card
 @router.post("/cards/{card_id}/items/{item_id}/seen")
 def mark_item_seen(card_id: str, item_id: str, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     db_card = db.query(CardDB).filter(CardDB.id == card_id).first()

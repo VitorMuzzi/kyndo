@@ -1,7 +1,9 @@
+// Menu lateral do app: lista das telas, Configurações, usuário logado e Sair.
 import React from 'react';
 import { TELA_CONFIG } from '../constants.jsx';
 import { LogOut, User, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 
+// Um botão do menu: ícone + nome (só ícone quando recolhido) e bolinha vermelha de novidade
 function Item({ tela, ativa, recolhido, onClick, ponto, dica }) {
   const Icone = tela.icone;
   return (
@@ -19,7 +21,7 @@ function Item({ tela, ativa, recolhido, onClick, ponto, dica }) {
 // Menu lateral: no computador fica fixo à esquerda e pode ser recolhido só
 // para os ícones; no celular vira uma gaveta aberta pelo botão de menu.
 export default function Sidebar({ telas, ativa, onSelecionar, user, pedidosSenha, pontos = {}, onSair, recolhido, onAlternarRecolhido, gaveta = false, onFecharGaveta }) {
-  const curta = recolhido && !gaveta;
+  const curta = recolhido && !gaveta;  // modo só-ícones (a gaveta do celular é sempre larga)
   return (
     <nav className={`h-full flex flex-col bg-slate-900/95 border-r border-slate-800 transition-[width] duration-200 ${gaveta ? 'w-64' : curta ? 'w-[4.5rem]' : 'w-56'}`}>
       {/* Nome e botão de recolher/expandir na mesma linha, nos dois tamanhos:
@@ -35,6 +37,7 @@ export default function Sidebar({ telas, ativa, onSelecionar, user, pedidosSenha
         )}
       </div>
 
+      {/* telas do app (pontos = contagem de novidades por tela) */}
       <div className={`flex-1 overflow-y-auto custom-scrollbar space-y-1 ${curta ? 'p-2' : 'p-3'}`}>
         {telas.map(t => (
           <Item key={t.key} tela={t} ativa={ativa === t.key} recolhido={curta} onClick={() => onSelecionar(t.key)}
@@ -42,6 +45,7 @@ export default function Sidebar({ telas, ativa, onSelecionar, user, pedidosSenha
         ))}
       </div>
 
+      {/* rodapé: Configurações (bolinha = pedidos de nova senha), usuário e Sair */}
       <div className={`shrink-0 border-t border-slate-800 space-y-1 ${curta ? 'p-2' : 'p-3'}`}>
         <Item tela={TELA_CONFIG} ativa={ativa === TELA_CONFIG.key} recolhido={curta} onClick={() => onSelecionar(TELA_CONFIG.key)}
           ponto={pedidosSenha > 0} dica={pedidosSenha > 0 ? `Configurações — ${pedidosSenha} pedido(s) de nova senha` : undefined}/>

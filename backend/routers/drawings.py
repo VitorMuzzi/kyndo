@@ -1,3 +1,5 @@
+"""Desenhos (quadro branco): listar, criar, editar e excluir. Rotas /drawings.
+Acesso: dono, compartilhado direto, ou público pros responsáveis do card ligado."""
 import uuid
 from datetime import datetime
 from typing import Optional
@@ -16,6 +18,7 @@ from security import get_current_user
 router = APIRouter()
 
 
+# JSON do desenho + flags de dono / pode editar pra tela
 def _serialize_drawing(d: DrawingDB, perm: str):
     return {
         "id": d.id, "user_id": d.user_id, "titulo": d.titulo, "data": d.data, "criado_em": d.criado_em,
@@ -24,6 +27,7 @@ def _serialize_drawing(d: DrawingDB, perm: str):
     }
 
 
+# lista os desenhos que a pessoa acessa (opcional: só de um card) — qualquer logado
 @router.get("/drawings")
 def list_drawings(card_id: Optional[str] = None, current_user: UserDB = Depends(get_current_user), db: Session = Depends(get_db)):
     cards_by_id = {c.id: c for c in db.query(CardDB).all()}
@@ -37,6 +41,7 @@ def list_drawings(card_id: Optional[str] = None, current_user: UserDB = Depends(
     return result
 
 
+# cria desenho, dono é quem está logado — qualquer logado
 @router.post("/drawings")
 def create_drawing(drawing: DrawingSchema, current_user: UserDB = Depends(get_current_user), db: Session = Depends(get_db)):
     novo = DrawingDB(
@@ -55,6 +60,7 @@ def create_drawing(drawing: DrawingSchema, current_user: UserDB = Depends(get_cu
     return _serialize_drawing(novo, 'owner')
 
 
+# salva desenho — dono ou quem tem nível "editar"; compartilhamento só o dono
 @router.put("/drawings/{drawing_id}")
 def update_drawing(drawing_id: str, drawing: DrawingSchema, current_user: UserDB = Depends(get_current_user), db: Session = Depends(get_db)):
     db_drawing = db.query(DrawingDB).filter(DrawingDB.id == drawing_id).first()
@@ -64,7 +70,7 @@ def update_drawing(drawing_id: str, drawing: DrawingSchema, current_user: UserDB
     perm = compute_permission(db_drawing, current_user, cards_by_id)
     if perm is None:
         raise HTTPException(status_code=403, detail="Sem acesso a este desenho")
-    check_share_fields_change(drawing, db_drawing, perm)
+    check_share_fields_change(drawing, db_drawing, perm)  # 403 se só pode ver ou mexeu no que é do dono
     db_drawing.titulo = drawing.titulo
     db_drawing.data = drawing.data
     if perm == 'owner':
@@ -75,6 +81,7 @@ def update_drawing(drawing_id: str, drawing: DrawingSchema, current_user: UserDB
     return {"ok": True}
 
 
+# exclui desenho (vai pra lixeira do dono) — só o dono
 @router.delete("/drawings/{drawing_id}")
 def delete_drawing(drawing_id: str, current_user: UserDB = Depends(get_current_user), db: Session = Depends(get_db)):
     db_drawing = db.query(DrawingDB).filter(DrawingDB.id == drawing_id).first()

@@ -1,6 +1,10 @@
+// Tela cheia de um card: título, descrição, etapas, tempo, comentários,
+// anexos, sugestões e a barra lateral (prioridade, prazo, responsáveis...).
+// Tudo fica em rascunho aqui até o "Salvar Tudo".
+
 import React, { useState, useEffect } from 'react';
 import { AlertTriangle, ArrowLeft, AlignLeft, CheckSquare, Circle, CheckCircle2, MessageSquare, Send, Calendar, ChevronDown, ChevronRight, MoreHorizontal, FileText, PenLine, ExternalLink, Network, Repeat, Merge, ListTree, Minus, Plus, Eye, EyeOff, Trash2, Bell, BellOff } from 'lucide-react';
-import { PRIORIDADES_BADGE, userColor, formatarData, hasPermission, autorRoleChips, renderTextWithLinks, GitHubIcon } from '../constants.jsx';
+import { PRIORIDADES_BADGE, userColor, formatarData, hasPermission, autorRoleChips, renderTextWithLinks, GitHubIcon, ehLinkGithub } from '../constants.jsx';
 import { API, authFetch } from '../api.js';
 import DrawingThumbnail from './DrawingThumbnail.jsx';
 import SuggestionsSection from './SuggestionsSection.jsx';
@@ -23,6 +27,7 @@ function Campo({ rotulo, children }) {
   );
 }
 
+// classes dos painéis (caixas) da tela
 const PAINEL = 'bg-slate-900 border border-slate-800 rounded-2xl p-4 md:p-5';
 
 // Caixa de confirmação por cima da tela do card. Esc ou clique fora fecham.
@@ -43,7 +48,9 @@ function Dialogo({ titulo, children, acoes, onFechar }) {
   );
 }
 
+// `card` sem id = card novo sendo criado.
 export default function CardPage({ card, col, allColumns, user, allUsers, allCards, onClose, onSave, onDelete, onOpenLinkedItem, onNavigateToCard, onMerged, cronometro, onCronometroChange, guardaSaidaRef }) {
+  // ---------------------------------------------------- rascunho do card (vai no "Salvar Tudo")
   const [titulo, setTitulo] = useState(card?.titulo || '');
   const [desc, setDesc] = useState(card?.descricao || '');
   const [checklist, setChecklist] = useState(card?.checklist || []);
@@ -57,12 +64,14 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
     const res = await authFetch(`${API}/cards/${card.id}/seguir`, { method: 'PUT', body: JSON.stringify({ seguir: !seguindo }) });
     if (res.ok) setSeguindo((await res.json()).seguindo);
   };
+  // sem responsável salvo, começa com o autor (ou quem está criando)
   const [responsaveis, setResponsaveis] = useState(
     card?.responsaveis?.length > 0 ? card.responsaveis : (card?.autor ? [card.autor] : [user.nome])
   );
   const [githubUrl, setGithubUrl] = useState(card?.github_url || '');
   const [recorrente, setRecorrente] = useState(card?.recorrente || false);
   const [recorrenciaDias, setRecorrenciaDias] = useState(card?.recorrencia_dias || 7);
+  // botão marcado na recorrência (1/7/15/30 dias ou personalizado)
   const [recorrenciaPreset, setRecorrenciaPreset] = useState(
     [1, 7, 15, 30].includes(card?.recorrencia_dias) ? card.recorrencia_dias : 'custom'
   );
@@ -74,19 +83,20 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
     titulo, desc, prioridade, comentarios, prazo, responsaveis, githubUrl, recorrente, recorrenciaDias,
     checklist: checklist.map(i => ({ ...i, notas_nao_vista: undefined })),
   });
-  const [retratoInicial] = useState(retrato);
+  const [retratoInicial] = useState(retrato);  // tirado só na abertura
   const temAlteracoes = retrato() !== retratoInicial;
   const [saidaPendente, setSaidaPendente] = useState(null);  // o que fazer se a pessoa confirmar a saída
   const [confirmandoExclusao, setConfirmandoExclusao] = useState(false);
   const [salvando, setSalvando] = useState(false);
 
-  const [novaSubtarefa, setNovaSubtarefa] = useState('');
+  // ---------------------------------------------------- estado da tela (campos, menus abertos)
+  const [novaSubtarefa, setNovaSubtarefa] = useState('');  // campo "nova etapa" do layout antigo
   const [novoComentario, setNovoComentario] = useState('');
-  const [prioridadeAberto, setPrioridadeAberto] = useState(false);
-  const [githubMenuAberto, setGithubMenuAberto] = useState(false);
+  const [prioridadeAberto, setPrioridadeAberto] = useState(false);  // menu de prioridade
+  const [githubMenuAberto, setGithubMenuAberto] = useState(false);  // editar link do GitHub
   const [githubUrlTemp, setGithubUrlTemp] = useState('');
-  const [mergeAberto, setMergeAberto] = useState(false);
-  const [organizando, setOrganizando] = useState(false);
+  const [mergeAberto, setMergeAberto] = useState(false);  // diálogo de fundir cards
+  const [organizando, setOrganizando] = useState(false);  // modo EtapasEditor ligado
   // Layout novo das etapas em teste: o antigo continua a um clique.
   const [layoutEtapas, setLayoutEtapas] = usePreferencia('kyndo_etapas_layout', 'novo');
 
@@ -114,6 +124,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
     }
   });
 
+  // liga/desliga e grava no navegador
   const alternarOcultarConcluidas = () => {
     setOcultarConcluidas(prev => {
       const proximo = !prev;
@@ -124,6 +135,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
     });
   };
 
+  // minimiza/expande uma etapa (só guarda as minimizadas)
   const alternarColapso = (itemId) => {
     setColapsadas(prev => {
       const proximo = { ...prev, [itemId]: !prev[itemId] };
@@ -135,6 +147,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
     });
   };
 
+  // "Minimizar todas" / "Expandir todas"
   const definirColapsoDeTodas = (colapsar) => {
     const proximo = colapsar
       ? Object.fromEntries(checklist.filter(i => (i.subetapas || []).length > 0).map(i => [i.id, true]))
@@ -144,21 +157,25 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
       if (chaveColapso) localStorage.setItem(chaveColapso, JSON.stringify(proximo));
     } catch { /* idem */ }
   };
+  // edição inline das etapas no layout antigo
   const [editingItemId, setEditingItemId] = useState(null);
   const [editingItemText, setEditingItemText] = useState('');
-  const [expandedItemId, setExpandedItemId] = useState(null);
+  const [expandedItemId, setExpandedItemId] = useState(null);  // etapa com observações abertas
   const [editingSubItemId, setEditingSubItemId] = useState(null);
   const [editingSubItemText, setEditingSubItemText] = useState('');
   const [novaSubetapa, setNovaSubetapa] = useState('');
+  // notas e desenhos ligados a este card
   const [linkedNotes, setLinkedNotes] = useState([]);
   const [linkedDrawings, setLinkedDrawings] = useState([]);
 
+  // busca notas e desenhos vinculados quando abre outro card
   useEffect(() => {
     if (!card?.id) return;
     authFetch(`${API}/notes?card_id=${card.id}`).then(r => r.ok ? r.json() : []).then(setLinkedNotes);
     authFetch(`${API}/drawings?card_id=${card.id}`).then(r => r.ok ? r.json() : []).then(setLinkedDrawings);
   }, [card?.id]);
 
+  // ---------------------------------------------------- permissões (o que a pessoa pode ver/mexer)
   const canEditCard = hasPermission(user, 'editar_card');
   const canDeleteCard = hasPermission(user, 'excluir_card');
   const canEditPrioridade = hasPermission(user, 'editar_prioridade');
@@ -173,21 +190,26 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
   const isAdmin = user?.role === 'admin' || user?.role === 'superadmin';
   const podeFundir = isAdmin && card?.id && (allCards || []).some(c => c.id !== card.id);
 
-  // Preserved exactly as before RBAC: authors keep self-service editing rights
-  // in public columns / on their own new card, on top of whatever their cargos grant.
+  // Mantido igual a antes dos cargos (RBAC): o autor ainda edita o próprio card
+  // em coluna pública / card novo, além do que os cargos dele permitem.
   const podeEditarDescricao = canEditCard || (col?.publica && (isAuthor || !card?.id));
   const podeDeletar = card?.id && (canDeleteCard || (isAuthor && col?.id === 'col-1'));
   const mostrarPrioridade = canEditPrioridade || prioridade !== 'Normal' || col?.id !== 'col-1';
   const mostrarPrazo = canEditPrazo || prazo;
   const mostrarEtapas = canCompleteEtapas || (checklist.length > 0 && hasPermission(user, 'ver_etapas'));
 
+  // ---------------------------------------------------- ações
+  // põe https:// se a pessoa colou sem
   const normalizeGithubUrl = (url) => {
     const trimmed = url.trim();
     if (!trimmed) return '';
+    if (/^http:\/\//i.test(trimmed)) return `https://${trimmed.slice(7)}`;  // sempre https (o servidor também troca)
     return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   };
 
+  // lista simples na descrição: "- " vira "• "
   const handleDescChange = (e) => { setDesc(e.target.value.replace(/(^|\n)-\s/g, '$1• ')); };
+  // Enter numa linha "• " continua a lista; Enter num "• " vazio encerra
   const handleDescKeyDown = (e) => {
     if (e.key === 'Enter') {
       const pos = e.target.selectionStart;
@@ -198,12 +220,14 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
     }
   };
 
+  // id único gerado no navegador (etapas e comentários novos)
   const novoId = (prefixo) => `${prefixo}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const addSubtarefa = () => { if (!novaSubtarefa.trim() || !canManageEtapas) return; setChecklist([...checklist, { id: novoId('sub'), texto: novaSubtarefa, concluido: false, criador: user.nome }]); setNovaSubtarefa(''); };
   const addComentario = () => { if (!novoComentario.trim()) return; const dataAtual = new Date().toLocaleDateString('pt-BR', { hour: '2-digit', minute: '2-digit' }); setComentarios([...comentarios, { id: novoId('msg'), autor: user.nome, texto: novoComentario, data: dataAtual }]); setNovoComentario(''); };
 
   const temSubetapas = checklist.some(i => (i.subetapas || []).length > 0);
 
+  // ---------------------------------------------------- etapas visíveis e progresso
   // Uma etapa concluída sai inteira; uma etapa em aberto fica, mas perde as
   // sub-etapas já feitas. No modo Editar nada é ocultado — não se organiza o
   // que não está na tela. A porcentagem segue contando tudo, oculto incluído,
@@ -234,6 +258,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
     }
   };
 
+  // % concluído: cada etapa vale 1; com sub-etapas, vale a fração delas feita
   const percentual = checklist.length > 0 ? Math.round(
     checklist.reduce((acc, item) => {
       const subs = item.subetapas || [];
@@ -241,6 +266,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
     }, 0) / checklist.length * 100
   ) : 0;
 
+  // ---------------------------------------------------- salvar e sair
   // Resolve true se o servidor aceitou (o App já fecha o card nesse caso).
   const salvar = async () => {
     setSalvando(true);
@@ -254,6 +280,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
   // Toda saída do card passa por aqui: com alteração pendente, pergunta antes.
   const sairOu = (acao) => (temAlteracoes ? setSaidaPendente(() => acao) : acao());
 
+  // botão "Salvar e sair" do aviso de alterações pendentes
   const salvarESair = async () => {
     const acao = saidaPendente;
     if (await salvar()) { setSaidaPendente(null); acao(); }
@@ -277,6 +304,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
     // em z-110). Voltar do navegador fecha, como antes — o App já põe o card
     // aberto no histórico.
     <div className="fixed inset-0 z-[200] bg-slate-950 flex flex-col">
+      {/* ===== barra do topo: voltar, coluna, seguir, Salvar Tudo ===== */}
       <div className="shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-8 py-3 border-b border-slate-800 bg-slate-900/80 backdrop-blur-md">
         <button onClick={() => sairOu(onClose)} className="flex items-center gap-1.5 px-2.5 md:px-3 py-2 rounded-lg text-xs md:text-sm font-bold text-slate-300 hover:bg-slate-800 transition-colors">
           <ArrowLeft size={16}/> <span className="hidden sm:inline">Voltar</span>
@@ -305,12 +333,15 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
             cronômetro primeiro), depois o conteúdo. Do lg pra cima o grid põe
             a barra lateral à direita do conteúdo. */}
         <div className="max-w-7xl mx-auto px-3 md:px-8 py-5 md:py-8 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] gap-5 lg:gap-x-8 items-start">
+          {/* título do card, ocupando as duas colunas */}
           <input disabled={!podeEditarDescricao} value={titulo} onChange={e => setTitulo(e.target.value)}
             className={`lg:col-span-2 text-2xl md:text-3xl font-black w-full outline-none bg-transparent ${!podeEditarDescricao ? 'text-slate-300' : 'text-slate-100'}`}
             placeholder="Título da demanda..."/>
 
+          {/* ===== barra lateral: detalhes do card + cronômetro ===== */}
           <aside className="lg:col-start-2 lg:row-start-2 space-y-5 min-w-0">
             <div className={`${PAINEL} space-y-4`}>
+              {/* prioridade: menu pra quem pode editar, selo pra quem só vê */}
               {mostrarPrioridade && (
                 <Campo rotulo="Prioridade">
                   {canEditPrioridade ? (
@@ -320,6 +351,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
                       </button>
                       {prioridadeAberto && (
                         <>
+                          {/* fundo invisível: clicar fora fecha o menu */}
                           <div className="fixed inset-0 z-[210]" onClick={() => setPrioridadeAberto(false)}/>
                           <div className="absolute top-full mt-1 left-0 w-32 bg-slate-800 rounded-xl shadow-xl border border-slate-700 z-[220] overflow-hidden animate-in fade-in zoom-in-95">
                             {['Baixa', 'Normal', 'Alta', 'Urgente'].map(prio => (
@@ -350,6 +382,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
                 </Campo>
               )}
 
+              {/* responsáveis: chips com × e select "+ add" (sempre fica pelo menos 1) */}
               <Campo rotulo="Responsáveis">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {responsaveis.map(nome => (
@@ -369,23 +402,27 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
                 </div>
               </Campo>
 
+              {/* GitHub: link + menu "..." pra editar (e, pra admin, fundir cards) */}
               <Campo rotulo="GitHub">
                 <div className="relative flex items-center gap-1.5">
-                  {githubUrl ? (
+                  {ehLinkGithub(githubUrl) ? (
                     <a href={githubUrl} target="_blank" rel="noopener noreferrer" title="Abrir no GitHub" className="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-slate-200 hover:border-slate-500 transition-colors">
                       <GitHubIcon size={16}/> <span className="truncate">{githubUrl.replace(/^https?:\/\/(www\.)?github\.com\//i, '')}</span>
                     </a>
                   ) : (
                     <span className="flex-1 text-xs text-slate-500">Sem link</span>
                   )}
-                  <button onClick={() => { setGithubUrlTemp(githubUrl); setGithubMenuAberto(true); }} title="Configurar link do GitHub" className="flex items-center justify-center w-8 h-8 shrink-0 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-slate-800 transition-colors">
+                  {(canEditCard || podeFundir) && <button onClick={() => { setGithubUrlTemp(githubUrl); setGithubMenuAberto(true); }} title="Configurar link do GitHub" className="flex items-center justify-center w-8 h-8 shrink-0 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-slate-800 transition-colors">
                     <MoreHorizontal size={16}/>
-                  </button>
-                  {githubMenuAberto && (
+                  </button>}
+                  {githubMenuAberto && (canEditCard || podeFundir) && (
                     <>
+                      {/* fundo invisível: clicar fora fecha */}
                       <div className="fixed inset-0 z-[210]" onClick={() => setGithubMenuAberto(false)}/>
                       {/* right-0: o botão fica na borda direita da barra lateral. */}
                       <div className="absolute top-full mt-1 right-0 w-64 bg-slate-800 rounded-xl shadow-xl border border-slate-700 z-[220] p-3 animate-in fade-in zoom-in-95">
+                        {/* editar o link: só quem pode editar o card (o servidor confere de novo) */}
+                        {canEditCard && <>
                         <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Link do GitHub</p>
                         <p className="text-[10px] text-slate-500 leading-relaxed mb-2">
                           Repositório mostra os commits recentes; pull request mostra o estado dela e os commits dela.
@@ -404,9 +441,10 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
                         {githubUrl && (
                           <button onClick={() => { setGithubUrl(''); setGithubUrlTemp(''); setGithubMenuAberto(false); }} className="mt-2 text-[10px] text-red-400 hover:text-red-300 font-bold">Remover link</button>
                         )}
+                        </>}
                         {podeFundir && (
                           <>
-                            <div className="border-t border-slate-700 my-3"/>
+                            {canEditCard && <div className="border-t border-slate-700 my-3"/>}
                             <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2">Administração</p>
                             <button
                               onClick={() => { setGithubMenuAberto(false); setMergeAberto(true); }}
@@ -422,6 +460,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
                 </div>
               </Campo>
 
+              {/* recorrência: o card volta pra uma coluna a cada N dias */}
               {canManageEtapas && (
                 <div className="bg-slate-800 border border-slate-700 rounded-xl p-3 space-y-2">
                   <label className="flex items-center gap-2 text-xs font-bold text-slate-300 cursor-pointer">
@@ -469,6 +508,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
               )}
             </div>
 
+            {/* cronômetro / tempo (só card já salvo) */}
             {card?.id && (
               <div className={PAINEL}>
                 <TempoSection
@@ -482,6 +522,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
               </div>
             )}
 
+            {/* commits/PR do GitHub e anexos */}
             {card?.id && (
               <div className={`${PAINEL} space-y-5`}>
                 <GithubPrSection cardId={card.id}/>
@@ -490,7 +531,9 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
             )}
           </aside>
 
+          {/* ===== conteúdo principal: descrição, etapas, sugestões, vínculos, comentários ===== */}
           <main className="lg:col-start-1 lg:row-start-2 space-y-6 md:space-y-8 min-w-0">
+            {/* descrição (editável ou só leitura com links clicáveis) */}
             <div className="space-y-2">
               <div className="flex items-center gap-2 text-slate-300 font-bold text-sm"><AlignLeft size={16}/> Descrição</div>
               {podeEditarDescricao ? (
@@ -502,6 +545,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
               )}
             </div>
 
+            {/* ----- etapas: layout novo (EtapasLista) ----- */}
             {mostrarEtapas && layoutEtapas === 'novo' && !organizando && (
               <div className={PAINEL}>
                 <EtapasLista
@@ -515,8 +559,10 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
               </div>
             )}
 
+            {/* ----- etapas: layout antigo, ou o modo Organizar (EtapasEditor) ----- */}
             {mostrarEtapas && (layoutEtapas !== 'novo' || organizando) && (
               <div className={`${PAINEL} space-y-4`}>
+                {/* cabeçalho: botões de exibição, Editar e % */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-slate-300 font-bold text-sm shrink-0"><CheckSquare size={16}/> Etapas</div>
                   <div className="flex items-center gap-1 min-w-0">
@@ -555,6 +601,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
                   </div>
                 </div>
                 {checklist.length > 0 && <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div className={`h-full transition-all duration-300 ${percentual === 100 ? 'bg-emerald-500' : 'bg-teal-500'}`} style={{ width: `${percentual}%` }}/></div>}
+                {/* modo Organizar, ou a lista antiga de etapas */}
                 {organizando ? (
                   <EtapasEditor
                     checklist={checklist}
@@ -592,9 +639,11 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
                           ) : (
                             <span className="shrink-0 -ml-1 w-[21px]"/>
                           )}
+                          {/* concluir a etapa conclui as sub-etapas junto */}
                           <button disabled={!canCompleteEtapas} onClick={() => { const nowDone = !item.concluido; setChecklist(checklist.map(i => i.id === item.id ? { ...i, concluido: nowDone, concluidoPor: nowDone ? user.nome : null, subetapas: nowDone ? (i.subetapas||[]).map(s => ({...s, concluido: true, concluidoPor: user.nome})) : (i.subetapas||[]) } : i)); }} className={`${!canCompleteEtapas ? 'cursor-default' : 'cursor-pointer hover:scale-110 transition-transform'} shrink-0`}>
                             {item.concluido ? <CheckCircle2 size={16} className="text-emerald-500"/> : <Circle size={16} className="text-slate-600"/>}
                           </button>
+                          {/* texto: clicar renomeia (quem gerencia etapas) */}
                           {canManageEtapas && editingItemId === item.id ? (
                             <input value={editingItemText} onChange={e => setEditingItemText(e.target.value)} onBlur={() => { if (editingItemText.trim()) setChecklist(checklist.map(i => i.id === item.id ? {...i, texto: editingItemText.trim()} : i)); setEditingItemId(null); }} onKeyDown={e => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') setEditingItemId(null); }} className="flex-1 min-w-0 text-sm border-b-2 border-emerald-400 outline-none bg-transparent text-slate-200 py-0.5" autoFocus/>
                           ) : (
@@ -630,6 +679,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
                             </button>
                           </div>
                         </div>
+                        {/* painel de observações da etapa + nova sub-etapa */}
                         {isExpanded && (
                           <div className="ml-7 mt-1 mb-2 pl-3 border-l-2 border-emerald-700 space-y-2">
                             <textarea value={item.notas || ''} onChange={e => setChecklist(checklist.map(i => i.id === item.id ? {...i, notas: e.target.value} : i))} disabled={!canManageEtapas} placeholder={canManageEtapas ? 'Observações...' : 'Sem observações.'} className="w-full h-20 p-2 bg-slate-800 text-slate-100 rounded-lg border border-slate-700 outline-none focus:border-emerald-500 text-sm resize-none"/>
@@ -641,6 +691,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
                             )}
                           </div>
                         )}
+                        {/* sub-etapas (escondidas se a etapa está minimizada) */}
                         {subetapas.length > 0 && !colapsada && (
                           <div className="ml-7 pl-3 mt-1 border-l-2 border-slate-700 space-y-1">
                             {subetapas.map(sub => (
@@ -680,6 +731,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
                   )}
                 </div>
                 )}
+                {/* adicionar etapa (layout antigo) */}
                 {canManageEtapas && !organizando && (
                   <div className="flex flex-row items-center gap-2 pt-2 w-full">
                     <input value={novaSubtarefa} onChange={e => setNovaSubtarefa(e.target.value)} onKeyDown={e => e.key === 'Enter' && addSubtarefa()} className="flex-grow min-w-0 p-2 bg-slate-800 text-slate-100 border border-slate-700 rounded-lg text-sm outline-none focus:border-emerald-400" placeholder="Adicionar etapa..."/>
@@ -689,6 +741,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
               </div>
             )}
 
+            {/* ----- notas e desenhos vinculados (clicar abre, perguntando se há alteração) ----- */}
             {(linkedNotes.length > 0 || linkedDrawings.length > 0) && (
               <div className="space-y-2">
                 <div className="flex items-center gap-2 text-slate-300 font-bold text-sm"><FileText size={16}/> Notas e Desenhos vinculados</div>
@@ -731,6 +784,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
               </div>
             )}
 
+            {/* ----- sugestões ----- */}
             {card?.id && (
               <>
                 <SuggestionsSection
@@ -741,6 +795,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
                   user={user}
                   canDecide={canDecideSugestoes}
                   onNavigateToCard={(id) => sairOu(() => onNavigateToCard(id))}
+                  // abre a etapa citada e rola até ela
                   onNavigateToEtapa={(itemId) => {
                     setExpandedItemId(itemId);
                     setTimeout(() => document.getElementById(`etapa-${itemId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
@@ -750,10 +805,12 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
               </>
             )}
 
+            {/* ----- comentários (só gravam no Salvar Tudo) ----- */}
             <div className="space-y-4">
               <div className="flex items-center gap-2 text-slate-300 font-bold text-sm"><MessageSquare size={16}/> Comentários</div>
               <div className="space-y-3">
                 {comentarios.map(msg => {
+                  // cor da caixa: laranja = tem cargo, verde = quem pediu o card
                   const roleChips = autorRoleChips(msg.autor, allUsers);
                   const isAuthorComment = msg.autor === (card?.autor || user.nome);
                   let boxClass = 'bg-slate-800 border-slate-700';
@@ -797,6 +854,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
         )}
       </div>
 
+      {/* ===== diálogos: sair sem salvar, excluir, fundir ===== */}
       {saidaPendente && (
         <Dialogo titulo={<><AlertTriangle size={18} className="text-amber-400"/> Sair sem salvar?</>} onFechar={() => setSaidaPendente(null)}
           acoes={<>

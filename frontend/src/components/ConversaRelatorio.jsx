@@ -1,16 +1,20 @@
+// Chat de um relatório entre quem escreveu e o gestor.
+// Usado tanto em "Meu relatório" quanto em "Recebidos".
 import React, { useState } from 'react';
 import { Send } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 
+// data/hora curta das mensagens (dd/mm hh:mm)
 const dataHora = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 
 // Conversa sobre um relatório (pessoa + dia) com um gestor — a mesma para os
 // dois lados. As mensagens de quem está olhando ficam à direita.
 export default function ConversaRelatorio({ autorId, data, gestorId, mensagens, onMensagens, vazio }) {
-  const [texto, setTexto] = useState('');
+  const [texto, setTexto] = useState('');  // o que está sendo digitado
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState('');
 
+  // manda a mensagem e devolve a conversa atualizada pro pai
   const mandar = async (e) => {
     e.preventDefault();
     if (!texto.trim()) return;
@@ -28,6 +32,7 @@ export default function ConversaRelatorio({ autorId, data, gestorId, mensagens, 
 
   return (
     <div className="space-y-2">
+      {/* mensagens (ou o texto de "vazio") */}
       {mensagens.length === 0 ? (
         <p className="text-xs text-slate-500">{vazio}</p>
       ) : (
@@ -42,6 +47,7 @@ export default function ConversaRelatorio({ autorId, data, gestorId, mensagens, 
           ))}
         </ul>
       )}
+      {/* caixa de resposta — Ctrl+Enter envia */}
       <form onSubmit={mandar} className="flex items-end gap-2">
         <textarea value={texto} onChange={e => setTexto(e.target.value)} rows={2} placeholder="Escreva uma resposta…"
           onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) mandar(e); }}

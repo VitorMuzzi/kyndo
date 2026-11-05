@@ -1,3 +1,5 @@
+"""Integração com o GitHub: mostra no card a PR ou os commits do repo ligado.
+Rota GET /cards/{id}/github (usa o GITHUB_TOKEN do servidor)."""
 import os
 import re
 
@@ -17,24 +19,45 @@ GITHUB_API = "https://api.github.com"
 
 # Dois formatos aceitos, e a ordem importa: PR primeiro, senão a de repo
 # poderia engolir o começo de uma URL de pull request.
-PR_URL_RE = re.compile(r"^https?://github\.com/([^/]+)/([^/]+)/pull/(\d+)/?$", re.I)
-REPO_URL_RE = re.compile(r"^https?://github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$", re.I)
+# Dono e repositório só com os caracteres que o GitHub aceita: antes `[^/]+`
+# deixava passar "..", "?" e "#", que mudavam o caminho chamado na API com o
+# token do servidor.
+PR_URL_RE = re.compile(r"^https?://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/(\d+)/?$", re.I)
+REPO_URL_RE = re.compile(r"^https?://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$", re.I)
+
+
+def validar_github_url(url):
+    """Link de GitHub que pode ser gravado num card: vazio, repositório ou PR
+    em https://github.com. Qualquer outra coisa é 400 — o link vira botão no
+    quadro e a URL é usada com o token do servidor."""
+    url = (url or "").strip()
+    if not url:
+        return ""
+    if url.lower().startswith("http://"):
+        url = "https://" + url[len("http://"):]  # mesmo endereço, sempre por https
+    m = PR_URL_RE.match(url) or REPO_URL_RE.match(url)
+    if not m or m.group(2) in (".", ".."):
+        raise HTTPException(status_code=400, detail="Link do GitHub inválido. Use https://github.com/dono/repositorio "
+                                                    "ou o link de um pull request.")
+    return url
 
 COMMITS_NO_REPO = 20  # o suficiente pra ver o movimento recente sem virar scroll infinito
 
-# No CI/checks status here on purpose — the Checks API (what GitHub Actions
-# reports to) is only readable by GitHub Apps, never by a personal access
-# token (fine-grained or classic). The older Commit Statuses API a PAT *can*
-# read doesn't reflect Actions results, so it would just show nothing for
-# most repos — worse than not having the field at all.
+# Sem status de CI/checks de propósito: a Checks API (onde o GitHub Actions
+# reporta) só é legível por GitHub Apps, nunca por token pessoal (fine-grained
+# ou clássico). A Commit Statuses API antiga, que o PAT *consegue* ler, não
+# reflete o Actions, então ficaria vazia na maioria dos repos — pior que não
+# ter o campo.
 
 
+# card em coluna que a pessoa não vê -> 404 (mesma trava do cards.py)
 def _assert_card_visible(db, current_user, db_card):
     visible = get_visible_column_ids(db, current_user.id)
     if visible is not None and db_card.status not in visible:
         raise HTTPException(status_code=404, detail="Card não encontrado")
 
 
+# cabeçalhos da API do GitHub (com o token, se tiver)
 def _headers():
     headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
     if GITHUB_TOKEN:
@@ -42,6 +65,7 @@ def _headers():
     return headers
 
 
+# reduz os commits da API ao que a tela mostra, sempre do mais novo pro mais velho
 def _serializa_commits(commits_raw, mais_recente_primeiro=True):
     itens = list(commits_raw)
     if mais_recente_primeiro is False:
@@ -119,6 +143,7 @@ def _info_do_repo(owner, repo):
                 "erro": "Não foi possível conectar ao GitHub"}
 
 
+# dados do GitHub do link do card (PR ou repo) — qualquer logado que veja o card
 @router.get("/cards/{card_id}/github")
 def get_github_info(card_id: str, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     db_card = db.query(CardDB).filter(CardDB.id == card_id).first()
@@ -140,12 +165,13 @@ def get_github_info(card_id: str, db: Session = Depends(get_db), current_user: U
             "erro": "Link do GitHub não reconhecido. Use github.com/dono/repo "
                     "ou github.com/dono/repo/pull/123",
         }
-    if not GITHUB_TOKEN:
+    if not GITHUB_TOKEN:  # servidor sem token: a tela avisa que falta configurar
         return {"linked": True, "configurado": False}
 
     if match_repo:
         return _info_do_repo(match_repo.group(1), match_repo.group(2))
 
+    # link de PR: busca a PR e os commits dela
     owner, repo, numero = match.group(1), match.group(2), int(match.group(3))
     try:
         with httpx.Client(timeout=10, follow_redirects=True) as client:

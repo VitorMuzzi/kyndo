@@ -1,7 +1,9 @@
 @echo off
+REM Para o Kyndo: mata os processos escutando nas portas do backend (8095) e do frontend (5176).
 setlocal
 echo Parando Kyndo...
 
+REM found vira 1 se achar algum servidor rodando
 set "found="
 
 REM Encerra quem estiver escutando na porta do backend (8095)

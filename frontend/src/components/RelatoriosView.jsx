@@ -1,3 +1,5 @@
+// Tela de Relatórios: cada um escreve o relatório do dia e manda pros gestores.
+// Quem tem acesso à Gestão também vê a aba "Recebidos".
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Clock, ClipboardPaste, RefreshCw, Timer, History, Send, Check, Mail, LayoutTemplate, ChevronDown, Settings2, Save, CalendarClock, Repeat, X, Inbox, FileText, MessageSquare } from 'lucide-react';
 import { API, authFetch } from '../api.js';
@@ -11,9 +13,10 @@ import RelatoriosRecebidos from './RelatoriosRecebidos.jsx';
 // Datas no fuso de quem olha, no formato que o backend espera (AAAA-MM-DD).
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const somarDias = (dataIso, n) => { const d = new Date(`${dataIso}T12:00:00`); d.setDate(d.getDate() + n); return iso(d); };
-const hora = (dataHoraIso) => (dataHoraIso || '').slice(11, 16);
+const hora = (dataHoraIso) => (dataHoraIso || '').slice(11, 16);  // "HH:MM" de um ISO
 const DIAS_SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 
+// "Hoje", "Ontem" ou o dia da semana
 const rotuloDoDia = (dataIso) => {
   const hoje = iso(new Date());
   if (dataIso === hoje) return 'Hoje';
@@ -53,9 +56,10 @@ function preencherModelo(conteudo, dataIso, atividade, nome) {
   return conteudo.replace(/\{(data|dia_da_semana|nome|tempo_total|resumo)\}/g, (_, campo) => valores[campo]);
 }
 
-const DIAS_CURTOS = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
-const ORIGEM = { agendado: 'agendado', automatico: 'automático' };
+const DIAS_CURTOS = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];  // 0 = segunda, como no servidor
+const ORIGEM = { agendado: 'agendado', automatico: 'automático' };  // como o envio saiu
 const dataHora = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
+// Date -> valor do <input type="datetime-local">
 const paraCampo = (d) => `${iso(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
 // "seg a sex às 18:00 para Fulano" — o resumo do envio automático na tela.
@@ -67,35 +71,38 @@ function descreverAutomatico(a) {
   return `${quando} às ${a.hora} para ${a.para_nomes.join(', ')}`;
 }
 
+// gestores marcados da última vez (ficam no navegador)
 const lerParaSalvos = () => { try { return JSON.parse(localStorage.getItem('kyndo_relatorio_para') || '[]'); } catch { return []; } };
 
 // Tela "Relatórios": escrever o relatório de cada dia, com o que a pessoa fez
 // naquele dia ao lado para lembrar. Salva sozinho enquanto digita e manda
 // por e-mail aos gestores escolhidos (a escolha fica lembrada).
 export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado, onLido }) {
+  // `abrir` vem de um aviso/link e já abre na aba e no dia certos
   const [aba, setAba] = useState(abrir?.tipo === 'recebido' ? 'recebidos' : 'meus');
   const [data, setData] = useState(() => (abrir?.tipo === 'meu' ? abrir.data : iso(new Date())));
   const [dia, setDia] = useState(null);          // resposta do servidor para `data`
-  const [texto, setTexto] = useState('');
-  const [salvo, setSalvo] = useState({ texto: '', em: null });
+  const [texto, setTexto] = useState('');        // texto no editor
+  const [salvo, setSalvo] = useState({ texto: '', em: null });  // última versão gravada
   const [estado, setEstado] = useState('ok');   // ok | salvando | erro
-  const [anteriores, setAnteriores] = useState([]);
-  const [gestores, setGestores] = useState(null);
-  const [para, setPara] = useState(lerParaSalvos);
+  const [anteriores, setAnteriores] = useState([]);  // lista de relatórios já escritos
+  const [gestores, setGestores] = useState(null);  // quem pode receber (null = carregando)
+  const [para, setPara] = useState(lerParaSalvos);  // ids dos gestores marcados
   const [envio, setEnvio] = useState({ enviando: false, erro: '' });
   const [modelos, setModelos] = useState([]);
   const [menuModelos, setMenuModelos] = useState(false);
   const [janelaModelos, setJanelaModelos] = useState(null);  // null | { inicial?: texto }
   const [agendando, setAgendando] = useState(null);           // null | 'AAAA-MM-DDTHH:MM' em edição
-  const [automatico, setAutomatico] = useState(null);
+  const [automatico, setAutomatico] = useState(null);  // config do envio automático
   const [janelaAutomatico, setJanelaAutomatico] = useState(false);
   const pendente = useRef(null);                // { data, texto } ainda não gravado
-  const timer = useRef(null);
+  const timer = useRef(null);                   // espera de 800ms do salvar automático
   const dataAtual = useRef(data);               // respostas atrasadas de outro dia são ignoradas
 
   const carregarModelos = () => authFetch(`${API}/relatorios/modelos`).then(r => (r.ok ? r.json() : [])).then(setModelos);
   const carregarLista = () => authFetch(`${API}/relatorios`).then(r => (r.ok ? r.json() : [])).then(setAnteriores);
 
+  // grava o texto de um dia no servidor (salvar automático)
   const gravar = async (dataAlvo, conteudo) => {
     setEstado('salvando');
     const res = await authFetch(`${API}/relatorios/dia/${dataAlvo}`, { method: 'PUT', body: JSON.stringify({ conteudo }) }).catch(() => null);
@@ -115,6 +122,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
     ? { ...d, envios: r.envios, conversas: r.conversas, agendamento: r.agendamento } : d));
 
   // Troca de dia: grava o que ficou pendente do dia anterior antes de buscar o novo.
+  // (carregarDia busca o dia; o efeito abaixo faz a gravação antes)
   const carregarDia = async (dataAlvo) => {
     const res = await authFetch(`${API}/relatorios/dia/${dataAlvo}`);
     if (!res.ok) return;
@@ -125,6 +133,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
     setSalvo({ texto: r.conteudo, em: r.atualizado_em });
   };
 
+  // ao trocar de dia: salva o pendente, carrega o novo e fica de olho nas respostas
   useEffect(() => {
     dataAtual.current = data;
     clearTimeout(timer.current);
@@ -141,6 +150,8 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
     return () => clearInterval(t);
   }, [data]);
 
+  // ao abrir a tela: consome o `abrir`, carrega lista, modelos, envio automático
+  // e gestores (tirando dos marcados quem não pode mais receber)
   useEffect(() => {
     onAbrirUsado();
     carregarLista();
@@ -155,12 +166,14 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
   // Abrir o dia já marca as respostas como lidas: o pontinho do menu some.
   useEffect(() => { if (dia?.conversas?.some(c => c.nao_lidas)) onLido(); }, [dia?.data]);
 
+  // marca/desmarca um gestor e lembra a escolha no navegador
   const alternarPara = (id) => setPara(p => {
     const novo = p.includes(id) ? p.filter(x => x !== id) : [...p, id];
     try { localStorage.setItem('kyndo_relatorio_para', JSON.stringify(novo)); } catch { /* sem storage: só não lembra */ }
     return novo;
   });
 
+  // envia agora pros gestores marcados
   const enviar = async () => {
     setEnvio({ enviando: true, erro: '' });
     // O servidor envia o texto salvo: grava antes o que ainda está pendente.
@@ -173,6 +186,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
     atualizarEnvio(r);
   };
 
+  // abre o campo de agendar sugerindo hoje 18h (ou daqui 1h, se já passou)
   const abrirAgendamento = () => {
     const sugestao = new Date(); sugestao.setHours(18, 0, 0, 0);
     if (sugestao <= new Date()) sugestao.setTime(Date.now() + 3600000);
@@ -180,6 +194,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
     setEnvio({ enviando: false, erro: '' });
   };
 
+  // grava o agendamento (salvando antes o texto pendente)
   const agendar = async () => {
     clearTimeout(timer.current);
     if (pendente.current) await gravar(pendente.current.data, pendente.current.texto);
@@ -192,6 +207,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
     atualizarEnvio(r);
   };
 
+  // cancela o agendamento (ou dispensa o aviso de "não saiu")
   const cancelarAgendamento = async () => {
     const res = await authFetch(`${API}/relatorios/dia/${data}/agendamento`, { method: 'DELETE' }).catch(() => null);
     if (res?.ok) atualizarEnvio(await res.json());
@@ -203,6 +219,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
     if (pendente.current) gravar(pendente.current.data, pendente.current.texto);
   }, []);
 
+  // atualiza o texto e agenda a gravação 800ms depois da última tecla
   const digitar = (novo) => {
     setTexto(novo);
     pendente.current = { data, texto: novo };
@@ -210,6 +227,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
     timer.current = setTimeout(() => gravar(data, novo), 800);
   };
 
+  // cola o resumo do dia no fim do texto
   const inserirResumo = () => {
     if (!dia) return;
     const resumo = resumoEmTexto(data, dia.atividade);
@@ -226,10 +244,11 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
 
   const ativ = dia?.atividade;
   const hoje = iso(new Date());
-  const alterado = texto !== salvo.texto;
+  const alterado = texto !== salvo.texto;  // tem coisa ainda não gravada
 
   return (
     <div className="h-full overflow-y-auto custom-scrollbar p-3 md:p-6">
+      {/* modais de modelos e de envio automático */}
       {janelaModelos && (
         <ModelosRelatorioModal modelos={modelos} inicial={janelaModelos.inicial}
           onMudou={carregarModelos} onFechar={() => setJanelaModelos(null)}/>
@@ -239,6 +258,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
           onSalvo={a => { setAutomatico(a); setJanelaAutomatico(false); }}/>
       )}
       <div className="max-w-6xl mx-auto space-y-4">
+        {/* abas Meus / Recebidos (só pra quem acessa a Gestão) */}
         {(hasPermission(user, 'acessar_gestao') || aba === 'recebidos') && (
           <div className="flex rounded-xl overflow-hidden border border-slate-700 w-fit">
             {[{ val: 'meus', label: 'Meus relatórios', Icone: FileText }, { val: 'recebidos', label: 'Recebidos', Icone: Inbox }].map(t => (
@@ -277,6 +297,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
           <section className="lg:col-span-3 bg-slate-900 border border-slate-800 rounded-2xl p-4 md:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-black text-white">Relatório do dia</h2>
+              {/* status do salvar + menu de modelos */}
               <div className="flex items-center gap-3">
                 <span className={`text-[11px] font-bold ${estado === 'erro' ? 'text-red-400' : 'text-slate-500'}`}>
                   {estado === 'erro' ? 'Não foi possível salvar — tente de novo'
@@ -290,6 +311,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
                   </button>
                   {menuModelos && (
                     <>
+                      {/* fundo invisível: clicar fora fecha o menu */}
                       <div className="fixed inset-0 z-40" onClick={() => setMenuModelos(false)}/>
                       <div className="absolute right-0 top-full mt-1 w-64 z-50 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl overflow-hidden">
                         {modelos.length > 0 ? (
@@ -331,6 +353,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
             <div className="pt-3 border-t border-slate-800 space-y-2">
               <div className="flex items-center gap-2 text-xs font-bold text-slate-400 uppercase"><Mail size={13}/> Enviar para</div>
               <p className="text-[11px] text-slate-500 -mt-1">O gestor recebe na aba Recebidos do Kyndo e, se tiver e-mail, também por e-mail.</p>
+              {/* chips dos gestores */}
               {gestores === null ? null : gestores.length === 0 ? (
                 <p className="text-xs text-slate-500">Ninguém tem acesso à Gestão para receber relatórios. Fale com o administrador.</p>
               ) : (
@@ -349,6 +372,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
                   })}
                 </div>
               )}
+              {/* enviar agora / agendar */}
               <div className="flex flex-wrap items-center gap-2">
                 <button onClick={enviar} disabled={envio.enviando || !texto.trim() || para.length === 0}
                   className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold disabled:opacity-40 disabled:cursor-not-allowed">
@@ -360,6 +384,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
                 </button>
                 {envio.erro && <span className="text-xs font-bold text-red-400">{envio.erro}</span>}
               </div>
+              {/* campo de data/hora do agendamento */}
               {agendando !== null && (
                 <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl border border-slate-700 bg-slate-950">
                   <span className="text-xs font-bold text-slate-400">Enviar em</span>
@@ -370,6 +395,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
                   <span className="w-full text-[11px] text-slate-500">Sai o texto como estiver na hora marcada, para os gestores marcados acima.</span>
                 </div>
               )}
+              {/* agendamento já marcado (ou que falhou por estar vazio) */}
               {dia?.agendamento && (
                 <div className={`flex flex-wrap items-center gap-2 text-xs ${dia.agendamento.status === 'vazio' ? 'text-amber-300' : 'text-slate-300'}`}>
                   <CalendarClock size={13}/>
@@ -381,10 +407,12 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
                   </button>
                 </div>
               )}
+              {/* resumo do envio automático */}
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                 <Repeat size={13}/> Envio automático: <span className={automatico?.ativo ? 'font-bold text-slate-200' : ''}>{descreverAutomatico(automatico)}</span>
                 <button onClick={() => setJanelaAutomatico(true)} className="font-bold text-emerald-400 hover:underline">Configurar</button>
               </div>
+              {/* histórico de envios deste dia */}
               {dia?.envios?.length > 0 && (
                 <ul className="space-y-0.5">
                   {dia.envios.map(e => (
@@ -400,6 +428,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
               )}
             </div>
 
+            {/* uma conversa por gestor que recebeu */}
             {dia?.conversas?.length > 0 && (
               <div className="pt-3 border-t border-slate-800 space-y-4">
                 {dia.conversas.map(c => (
@@ -437,6 +466,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
                   {ativ.em_andamento && (
                     <p className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-300"><Timer size={12}/> Cronômetro ligado — o total ainda está crescendo.</p>
                   )}
+                  {/* atividades fora de card (roxo) */}
                   {ativ.atividades?.length > 0 && (
                     <ul className="space-y-1.5">
                       {ativ.atividades.map(a => (
@@ -450,6 +480,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
                       ))}
                     </ul>
                   )}
+                  {/* cards mexidos no dia: tempo por etapa e ações */}
                   {ativ.cards.length === 0 ? (
                     !ativ.atividades?.length && <p className="text-sm text-slate-500">Nada registrado neste dia.</p>
                   ) : (
@@ -516,6 +547,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
             )}
           </div>
         </div>
+        {/* fim da aba "Meus relatórios" */}
         </>)}
       </div>
     </div>

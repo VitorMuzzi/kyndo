@@ -1,3 +1,5 @@
+// Cronograma (Gantt): uma linha por pessoa com as barras dos cards (criação
+// até o prazo) e as atividades fora de card em roxo por cima.
 import React, { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Calendar, Plus } from 'lucide-react';
 import { API, authFetch } from '../api.js';
@@ -5,6 +7,7 @@ import { userColor, formatarData } from '../constants.jsx';
 import { formatarDuracao } from '../cronometro.js';
 import { NovaAtividadeModal, AtividadeDetalheModal } from './AtividadesCronograma.jsx';
 
+// Date -> "AAAA-MM-DD" no fuso local
 const isoDia = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const ALTURA_ATIVIDADE = 34;  // cada faixa de atividades no topo da linha da pessoa
 
@@ -30,16 +33,19 @@ function emFaixas(atividades) {
   return { itens: comFaixa, total: faixas.length };
 }
 
+// Tela do cronograma; clicar numa barra abre o card ou a atividade.
 export default function CronogramaView({ cards, allUsers, setModal, onCronometroChange }) {
-  const [offsetDays, setOffsetDays] = useState(0);
-  const [windowDays, setWindowDays] = useState(28);
+  const [offsetDays, setOffsetDays] = useState(0);  // deslocamento a partir de hoje (Anterior/Próximo)
+  const [windowDays, setWindowDays] = useState(28);  // quantos dias aparecem
   const [atividades, setAtividades] = useState([]);
-  const [recarregar, setRecarregar] = useState(0);
+  const [recarregar, setRecarregar] = useState(0);  // muda pra forçar recarregar as atividades
   const [janela, setJanela] = useState(null);  // null | { nova: true } | { atividade }
 
+  // datas do prazo (ISO) e da criação do card (dd/mm/aaaa)
   const parseISO = (str) => { if (!str) return null; const [y, m, d] = str.split('-').map(Number); return new Date(y, m - 1, d); };
   const parseBR  = (str) => { if (!str) return null; const [d, m, y] = str.split('/').map(Number); return new Date(y, m - 1, d); };
 
+  // janela de datas visível e a posição da linha de hoje (em %)
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const windowStart = new Date(today); windowStart.setDate(windowStart.getDate() + offsetDays);
   const windowEnd   = new Date(windowStart); windowEnd.setDate(windowEnd.getDate() + windowDays);
@@ -61,6 +67,7 @@ export default function CronogramaView({ cards, allUsers, setModal, onCronometro
   }, [janelaIni, janelaFim, recarregar]);
   const atualizar = () => setRecarregar(n => n + 1);
 
+  // cor da barra por prioridade (progress = parte já feita)
   const BAR_COLORS = {
     'Urgente': { bar: '#ef4444', progress: '#991b1b', text: '#fff' },
     'Alta':    { bar: '#f97316', progress: '#9a3412', text: '#fff' },
@@ -68,6 +75,7 @@ export default function CronogramaView({ cards, allUsers, setModal, onCronometro
     'Baixa':   { bar: '#34d399', progress: '#065f46', text: '#fff' },
   };
 
+  // % concluído do card pelas etapas (etapa com sub-etapas conta proporcional)
   const calcProgress = (card) => {
     const cl = card.checklist || [];
     if (!cl.length) return 0;
@@ -77,6 +85,7 @@ export default function CronogramaView({ cards, allUsers, setModal, onCronometro
     }, 0) / cl.length * 100);
   };
 
+  // cards com prazo agrupados por responsável (sem responsável = autor), por prazo
   const allCards = Object.values(cards);
   const cardsByUser = {};
   (allUsers || []).forEach(u => { cardsByUser[u.nome] = []; });
@@ -90,6 +99,7 @@ export default function CronogramaView({ cards, allUsers, setModal, onCronometro
   });
   Object.keys(cardsByUser).forEach(nome => { cardsByUser[nome].sort((a, b) => (a.prazo || '') < (b.prazo || '') ? -1 : 1); });
 
+  // atividades por pessoa; quem só tem atividade também ganha linha
   const atividadesPorUsuario = {};
   atividades.forEach(a => {
     const intervalo = intervaloDaAtividade(a);
@@ -103,6 +113,7 @@ export default function CronogramaView({ cards, allUsers, setModal, onCronometro
   const DAY_SHORT  = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
   const MONTHS_BR  = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 
+  // bloco roxo da atividade (tracejado se só agendada, pulsando se rodando)
   const renderAtividade = (a) => {
     const [ini, fim] = a.intervalo;
     const clampIni = ini < windowStart ? windowStart : ini;
@@ -127,6 +138,7 @@ export default function CronogramaView({ cards, allUsers, setModal, onCronometro
     );
   };
 
+  // barra do card, cortada nas bordas da janela; `topo` pula as faixas de atividade
   const renderBar = (card, rowIndex, topo = 0) => {
     const start = parseBR(card.data_criacao) || today;
     const end   = parseISO(card.prazo);
@@ -154,6 +166,7 @@ export default function CronogramaView({ cards, allUsers, setModal, onCronometro
 
   return (
     <div className="absolute inset-0 flex flex-col overflow-hidden">
+      {/* modais de atividade (nova / detalhe) */}
       {janela?.nova && (
         <NovaAtividadeModal onFechar={() => setJanela(null)} onCronometroChange={onCronometroChange}
           onCriada={() => { setJanela(null); atualizar(); }}/>
@@ -162,6 +175,7 @@ export default function CronogramaView({ cards, allUsers, setModal, onCronometro
         <AtividadeDetalheModal key={janela.atividade.id} atividade={janela.atividade} onCronometroChange={onCronometroChange}
           onMudou={atualizar} onFechar={() => setJanela(null)}/>
       )}
+      {/* barra de cima: tamanho da janela, nova atividade, período e navegação */}
       <div className="shrink-0 flex items-center justify-between px-6 py-2 bg-black/30 backdrop-blur-sm border-b border-white/10">
         <div className="flex items-center gap-1.5">
           {[{ label: '2 semanas', days: 14 }, { label: '1 mês', days: 30 }, { label: '3 meses', days: 90 }].map(opt => (
@@ -186,6 +200,7 @@ export default function CronogramaView({ cards, allUsers, setModal, onCronometro
         </div>
       </div>
       <div className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar">
+        {/* cabeçalho fixo com os dias */}
         <div className="flex sticky top-0 z-20 bg-slate-900/95 backdrop-blur-sm shadow-lg">
           <div className="shrink-0 w-44 border-r border-white/10 px-3 py-2 flex items-end">
             <span className="text-[10px] font-black text-white/30 uppercase tracking-widest">Responsável</span>
@@ -205,6 +220,7 @@ export default function CronogramaView({ cards, allUsers, setModal, onCronometro
             })}
           </div>
         </div>
+        {/* uma linha por pessoa: atividades no topo, cards embaixo */}
         {usersWithCards.length === 0 ? (
           <div className="flex items-center justify-center h-48 text-white/40 text-sm font-bold">Nenhum card com prazo nem atividade neste período</div>
         ) : usersWithCards.map(([nome, userCards], rowI) => {
@@ -226,6 +242,7 @@ export default function CronogramaView({ cards, allUsers, setModal, onCronometro
             </div>
           );
         })}
+        {/* cards sem prazo ficam soltos no fim */}
         {semPrazo.length > 0 && (
           <div className="px-6 py-4 border-t border-white/10">
             <p className="text-[10px] font-black text-white/30 uppercase tracking-widest mb-3">Sem prazo definido</p>

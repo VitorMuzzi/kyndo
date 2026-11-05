@@ -1,4 +1,6 @@
-"""E-mail do usuário, preferências de aviso e configuração dos e-mails automáticos."""
+"""E-mail do usuário, preferências de aviso e configuração dos e-mails automáticos.
+
+Rotas: /me/conta, /me/preferencias, /users/{id}/email e /config/emails (+ /teste)."""
 import re
 from typing import Dict, Optional
 
@@ -17,14 +19,16 @@ from security import get_current_user, verify_password
 
 router = APIRouter()
 
-_FORMATO_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_FORMATO_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")  # checagem básica: algo@algo.algo
 
 
+# corpo do PUT /users/{id}/email
 class EmailUpdate(BaseModel):
     email: Optional[str] = None  # vazio/nulo = tirar o e-mail
     senha_atual: Optional[str] = None  # obrigatória ao trocar o próprio
 
 
+# corpo do PUT /config/emails: tipo de aviso -> modo
 class ModosUpdate(BaseModel):
     modos: Dict[str, str]
 
@@ -57,6 +61,7 @@ def trocar_email(db, user, novo, ator, detalhe=None):
 
 # ------------------------------------------------------------- minha conta
 
+# dados da tela "Minha conta" — qualquer logado (só os próprios)
 @router.get("/me/conta")
 def minha_conta(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     return {
@@ -69,11 +74,13 @@ def minha_conta(db: Session = Depends(get_db), current_user: UserDB = Depends(ge
     }
 
 
+# corpo do PUT /me/preferencias
 class PreferenciasUpdate(BaseModel):
     avisos: Dict[str, str] = {}  # tipo -> alcance (nenhum/meus/seguidos/todos)
     entrega: Optional[str] = None  # imediato | resumo
 
 
+# salva quais avisos a pessoa quer e como recebe — qualquer logado (só os próprios)
 @router.put("/me/preferencias")
 def minhas_preferencias(body: PreferenciasUpdate, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     notificacoes.gravar_preferencias(db, current_user, body.avisos, body.entrega)
@@ -81,6 +88,7 @@ def minhas_preferencias(body: PreferenciasUpdate, db: Session = Depends(get_db),
     return {"entrega": notificacoes.entrega(current_user), "preferencias": notificacoes.preferencias(db, current_user)}
 
 
+# troca e-mail: o próprio (com senha atual) ou de outro (trocar_senha_outros)
 @router.put("/users/{user_id}/email")
 def alterar_email(user_id: str, body: EmailUpdate, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     user = db.query(UserDB).filter(UserDB.id == user_id).first()
@@ -109,6 +117,7 @@ def alterar_email(user_id: str, body: EmailUpdate, db: Session = Depends(get_db)
 
 # ------------------------------------------------------- configuração geral
 
+# estado da config de e-mails pra tela (servidor, horários e modo de cada tipo)
 def _visao_config(db):
     atuais = notificacoes.modos(db)
     return {
@@ -121,11 +130,13 @@ def _visao_config(db):
     }
 
 
+# mostra a config dos e-mails automáticos — precisa configurar_emails
 @router.get("/config/emails")
 def config_emails(db: Session = Depends(get_db), current_user: UserDB = Depends(require_permission("configurar_emails"))):
     return _visao_config(db)
 
 
+# muda o modo de cada tipo de aviso — precisa configurar_emails
 @router.put("/config/emails")
 def alterar_config_emails(body: ModosUpdate, db: Session = Depends(get_db), current_user: UserDB = Depends(require_permission("configurar_emails"))):
     antes = notificacoes.modos(db)
@@ -144,6 +155,7 @@ def alterar_config_emails(body: ModosUpdate, db: Session = Depends(get_db), curr
     return _visao_config(db)
 
 
+# manda um e-mail de teste pro próprio e-mail — precisa configurar_emails
 @router.post("/config/emails/teste")
 def testar_email(db: Session = Depends(get_db), current_user: UserDB = Depends(require_permission("configurar_emails"))):
     if not current_user.email:

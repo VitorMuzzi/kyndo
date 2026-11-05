@@ -1,4 +1,4 @@
-"""E-mails automáticos do Kyndo.
+"""Avisos automáticos do Kyndo: sininho (dentro do sistema) e e-mail.
 
 Dois tipos:
 - de segurança (link de redefinição, "sua senha/seu e-mail mudou"): sempre
@@ -12,6 +12,9 @@ Dois tipos:
   e a ENTREGA: na hora (um e-mail por acontecimento) ou num resumo diário.
   Obrigatório garante no mínimo "meus"; a pessoa pode ampliar.
 
+Todo aviso vai pro sininho da pessoa (NotificacaoDB), com ou sem e-mail
+configurado; o e-mail sai junto quando há SMTP e a pessoa tem endereço.
+
 Tudo aqui é chamado DEPOIS do commit de quem disparou. Quem fez a ação nunca
 recebe aviso dela, e ninguém recebe aviso de card que não enxerga. Várias
 mudanças no mesmo salvamento viram um e-mail só."""
@@ -23,17 +26,18 @@ from datetime import date, datetime, timedelta
 
 import email_envio
 from models import (
-    AtividadeDB, AuditLogDB, CardDB, CardSeguidorDB, ColumnDB, ConfigDB, FilaAvisoDB, TimeEntryDB, UserDB,
+    AtividadeDB, AuditLogDB, CardDB, CardSeguidorDB, ColumnDB, ConfigDB, FilaAvisoDB, NotificacaoDB, TimeEntryDB, UserDB,
 )
 from rbac import get_user_permissions, get_visible_column_ids
 
 log = logging.getLogger("kyndo.email")
 
 ALCANCES = ("nenhum", "meus", "seguidos", "todos")
-NIVEL = {a: i for i, a in enumerate(ALCANCES)}
-DE_CARD = ALCANCES
-PESSOAL = ("nenhum", "meus")
-SO_TODOS = ("nenhum", "todos")
+NIVEL = {a: i for i, a in enumerate(ALCANCES)}  # alcance → número; quanto maior, mais cards cobre
+# Alcances que cada tipo de aviso aceita:
+DE_CARD = ALCANCES  # aviso de card: todas as opções
+PESSOAL = ("nenhum", "meus")  # só faz sentido pra própria pessoa (liga/desliga)
+SO_TODOS = ("nenhum", "todos")  # card novo não tem dono nem seguidor ainda
 
 # tipo: (rótulo, grupo, alcances possíveis, padrão, permissão necessária)
 TIPOS = {
@@ -58,7 +62,8 @@ TIPOS = {
 ROTULO_ALCANCE = {"nenhum": "Não receber", "meus": "Meus cards", "seguidos": "Meus e os que sigo", "todos": "Todos que vejo"}
 ENTREGAS = ("imediato", "resumo")
 
-MODOS = ("opcional", "obrigatorio", "desligado")
+MODOS = ("opcional", "obrigatorio", "desligado")  # o que o admin define por tipo
+# Chaves na tabela config: modos por tipo e "já enviei hoje" de cada resumo.
 CHAVE_MODOS = "email_tipos"
 CHAVE_PRAZO = "email_prazo_enviado_em"
 CHAVE_FILA = "email_fila_enviada_em"
@@ -68,8 +73,8 @@ CHAVE_PARADOS_AVISADOS = "email_parados_avisados"  # card_id → última ativida
 DIAS_PARADO = 3
 CHAVE_CRONOMETROS_AVISADOS = "email_cronometros_avisados"  # registros de tempo já avisados
 HORAS_CRONOMETRO_LONGO = 12
-HORA_DO_RESUMO = 8
-HORA_DO_RESUMO_DE_AVISOS = 18
+HORA_DO_RESUMO = 8  # prazos, parados e semanal saem a partir das 8h
+HORA_DO_RESUMO_DE_AVISOS = 18  # fila de quem escolheu "resumo" sai a partir das 18h
 
 RODAPE_AVISO = ("Você recebe este aviso do Kyndo pelas suas preferências. Para mudar o que recebe, "
                 "abra o Kyndo → engrenagem → Minha conta.")
@@ -78,11 +83,13 @@ RODAPE_AVISO = ("Você recebe este aviso do Kyndo pelas suas preferências. Para
 # ------------------------------------------------------------ configuração
 
 def _config(db, chave):
+    """Lê um valor da tabela config (None se não existe)."""
     linha = db.query(ConfigDB).filter(ConfigDB.chave == chave).first()
     return linha.valor if linha else None
 
 
 def _gravar_config(db, chave, valor):
+    """Grava/atualiza um valor na config (sem commit)."""
     linha = db.query(ConfigDB).filter(ConfigDB.chave == chave).first()
     if linha:
         linha.valor = valor
@@ -91,11 +98,13 @@ def _gravar_config(db, chave, valor):
 
 
 def modos(db):
+    """Modo de cada tipo de aviso (opcional/obrigatório/desligado); padrão = opcional."""
     gravado = _config(db, CHAVE_MODOS) or {}
     return {t: (gravado.get(t) if gravado.get(t) in MODOS else "opcional") for t in TIPOS}
 
 
 def gravar_modos(db, novos):
+    """Salva os modos (tela de configurar e-mails; `novos` precisa ter todos os tipos)."""
     _gravar_config(db, CHAVE_MODOS, {t: novos[t] for t in TIPOS})
 
 
@@ -110,16 +119,20 @@ def _prefs(user):
 
 
 def entrega(user):
+    """Como a pessoa quer receber: "imediato" ou "resumo" (do dia)."""
     e = _prefs(user)["entrega"]
     return e if e in ENTREGAS else "imediato"
 
 
 def pode_receber(db, user, tipo):
+    """Alguns avisos exigem permissão (ex.: sugestão só pra quem decide)."""
     permissao = TIPOS[tipo][4]
     return permissao is None or permissao in get_user_permissions(db, user.id)
 
 
 def alcance(db, user, tipo, _modos=None):
+    """Alcance que vale de verdade pra pessoa neste tipo: junta a escolha dela
+    com o modo do admin e a permissão. `_modos` evita reler a config no laço."""
     _, _, possiveis, padrao, _ = TIPOS[tipo]
     modo = (_modos or modos(db))[tipo]
     if modo == "desligado" or not pode_receber(db, user, tipo):
@@ -128,11 +141,13 @@ def alcance(db, user, tipo, _modos=None):
     if escolhido not in possiveis:
         escolhido = padrao
     if modo == "obrigatorio" and escolhido == "nenhum":
-        escolhido = possiveis[1]
+        escolhido = possiveis[1]  # o mínimo depois de "nenhum"
     return escolhido
 
 
 def preferencias(db, user):
+    """Lista pra tela "Minha conta": cada aviso que a pessoa pode receber,
+    as opções e o que está valendo. Tipo PESSOAL vira só Receber/Não receber."""
     atuais = modos(db)
     return [
         {"tipo": t, "rotulo": rotulo, "grupo": grupo, "modo": atuais[t],
@@ -145,6 +160,7 @@ def preferencias(db, user):
 
 
 def gravar_preferencias(db, user, avisos=None, entrega_nova=None):
+    """Salva as escolhas da pessoa; ignora valor inválido e tipo desligado pelo admin."""
     atuais = modos(db)
     prefs = _prefs(user)
     for tipo, valor in (avisos or {}).items():
@@ -158,11 +174,13 @@ def gravar_preferencias(db, user, avisos=None, entrega_nova=None):
 # ----------------------------------------------------------- quem recebe
 
 def _ve_card(db, user, card):
+    """A pessoa enxerga a coluna do card? (cargos com colunas restritas)"""
     visiveis = get_visible_column_ids(db, user.id)
     return visiveis is None or card.status in visiveis
 
 
 def _responsaveis(card):
+    """Nomes dos responsáveis; sem nenhum, conta o autor."""
     return [n for n in (card.responsaveis or []) if n] or ([card.autor] if card.autor else [])
 
 
@@ -176,18 +194,30 @@ def _relacao(user, card, seguidores):
 
 
 def seguidores(db, card_id):
+    """ids de quem segue o card."""
     return {s.user_id for s in db.query(CardSeguidorDB).filter(CardSeguidorDB.card_id == card_id).all()}
 
 
 def _link_card(card):
+    """Link que abre o card direto no Kyndo."""
     return email_envio.link(f"/?card={card.id}")
 
 
 def _data_br(iso):
+    """AAAA-MM-DD → DD/MM/AAAA (se não for data, devolve como veio)."""
     try:
         return datetime.strptime(iso, "%Y-%m-%d").strftime("%d/%m/%Y")
     except (TypeError, ValueError):
         return iso or ""
+
+
+def registrar(db, user, tipo, titulo, linhas, card=None, destino=None, ator=None):
+    """Põe o aviso no sininho da pessoa (sem commit)."""
+    db.add(NotificacaoDB(
+        id=uuid.uuid4().hex, user_id=user.id, tipo=tipo, titulo=(titulo or "")[:300],
+        texto="\n".join(linhas)[:4000], card_id=card.id if card else None, destino=destino,
+        ator=ator.nome if ator else None, criado_em=datetime.now().isoformat(), vista=False, lida=False,
+    ))
 
 
 def _entregar(db, user, card, ator, linhas, assunto):
@@ -210,29 +240,40 @@ def _entregar(db, user, card, ator, linhas, assunto):
 def avisar_card(db, card, ator, mudancas, candidatos=None):
     """`mudancas` = [(tipo, linha)]. Cada pessoa recebe, num e-mail só, as
     linhas dos tipos que ela quer no alcance em que está deste card."""
-    if not email_envio.configurado() or not mudancas:
+    if not mudancas:
         return
     atuais = modos(db)
     if all(atuais[t] == "desligado" for t, _ in mudancas):
         return
+    por_email = email_envio.configurado()
     segs = seguidores(db, card.id)
     for u in candidatos if candidatos is not None else db.query(UserDB).all():
-        if not u.email or (ator and u.id == ator.id) or not _ve_card(db, u, card):
+        if (ator and u.id == ator.id) or not _ve_card(db, u, card):
             continue
+        # Recebe a linha se o alcance escolhido cobre a relação dela com o card
+        # (ex.: escolheu "seguidos" e é responsável → recebe; é só "todos" → não).
         nivel = NIVEL[_relacao(u, card, segs)]
-        linhas = [linha for tipo, linha in mudancas if NIVEL[alcance(db, u, tipo, atuais)] >= nivel]
-        if linhas:
-            assunto = (f'{TIPOS[mudancas[0][0]][0]}: "{card.titulo}"' if len(linhas) == 1
+        minhas = [(tipo, linha) for tipo, linha in mudancas if NIVEL[alcance(db, u, tipo, atuais)] >= nivel]
+        if minhas:
+            linhas = [linha for _, linha in minhas]
+            # o assunto fala do tipo que ESTA pessoa recebeu, não do primeiro da lista
+            assunto = (f'{TIPOS[minhas[0][0]][0]}: "{card.titulo}"' if len(minhas) == 1
                        else f'Novidades no card "{card.titulo}"')
-            _entregar(db, u, card, ator, linhas, assunto)
+            registrar(db, u, minhas[0][0] if len(minhas) == 1 else "card", assunto, linhas, card=card, ator=ator)
+            if por_email and u.email:
+                _entregar(db, u, card, ator, linhas, assunto)
+    db.commit()
 
 
 def avisar_pessoa(db, user, tipo, card, ator, linha, assunto):
     """Aviso que é de uma pessoa específica (virou responsável, sugestão dela)."""
-    if (not email_envio.configurado() or not user or not user.email or (ator and user.id == ator.id)
+    if (not user or (ator and user.id == ator.id)
             or (card and not _ve_card(db, user, card)) or alcance(db, user, tipo) == "nenhum"):
         return
-    _entregar(db, user, card, ator, [linha], assunto)
+    registrar(db, user, tipo, assunto, [linha], card=card, ator=ator)
+    db.commit()
+    if email_envio.configurado() and user.email:
+        _entregar(db, user, card, ator, [linha], assunto)
 
 
 # ------------------------------------------------- eventos (ganchos)
@@ -256,11 +297,13 @@ def foto_card(card):
 
 
 def _nome_coluna(db, col_id):
+    """(título da coluna, é coluna de concluído?)"""
     col = db.query(ColumnDB).filter(ColumnDB.id == col_id).first()
     return (col.titulo if col else col_id), bool(col and col.auto_concluido)
 
 
 def _etapas(card):
+    """Percorre etapas e sub-etapas do checklist, tudo numa lista só."""
     for item in card.checklist or []:
         if isinstance(item, dict):
             yield item
@@ -271,8 +314,6 @@ def _etapas(card):
 
 def card_salvo(db, card, ator, antes):
     """Depois de editar um card; `antes` = foto_card() tirada antes de salvar."""
-    if not email_envio.configurado():
-        return
     depois = foto_card(card)
     mudancas = []
     if antes.get("novo"):
@@ -297,6 +338,7 @@ def card_salvo(db, card, ator, antes):
             mudancas.append(("comentario", f"Comentário: “{(c.get('texto') or '')[:600]}”"))
     avisar_card(db, card, ator, mudancas)
 
+    # Responsável novo é aviso pessoal (e-mail separado, só pra quem entrou).
     novos = [n for n in card.responsaveis or [] if n not in antes["responsaveis"]]
     for u in db.query(UserDB).filter(UserDB.nome.in_(novos)).all() if novos else []:
         avisar_pessoa(db, u, "responsavel", card, ator,
@@ -305,20 +347,21 @@ def card_salvo(db, card, ator, antes):
 
 
 def card_criado(db, card, ator):
+    """Card novo: finge um "antes" vazio, então tudo que veio nele conta como novidade."""
     antes = foto_card(card)
     antes.update({"responsaveis": set(), "comentarios": set(), "concluidas": set(), "novo": True})
     card_salvo(db, card, ator, antes)
 
 
 def sugestao_nova(db, card, ator, sugestao):
-    if not email_envio.configurado():
-        return
+    """Avisa só quem pode decidir sugestões."""
     decisores = [u for u in db.query(UserDB).all() if "decidir_sugestoes" in get_user_permissions(db, u.id)]
     quem = sugestao.identificacao or ator.nome
     avisar_card(db, card, ator, [("sugestao", f"{quem} sugeriu: “{(sugestao.texto or '')[:600]}”")], candidatos=decisores)
 
 
 def sugestao_decidida(db, card, ator, sugestao):
+    """Avisa quem enviou a sugestão que ela foi aceita (com prazo) ou recusada (com motivo)."""
     autor = db.query(UserDB).filter(UserDB.nome == sugestao.autor).first()
     if sugestao.status == "aceita":
         linha = f"{ator.nome} aceitou sua sugestão “{(sugestao.texto or '')[:300]}”. Prazo de entrega: {_data_br(sugestao.prazo_entrega)}."
@@ -328,6 +371,7 @@ def sugestao_decidida(db, card, ator, sugestao):
 
 
 def anexo_adicionado(db, card, ator, nome_arquivo):
+    """Arquivo novo anexado ao card."""
     avisar_card(db, card, ator, [("anexo", f"{ator.nome} anexou o arquivo {nome_arquivo}")])
 
 
@@ -335,15 +379,15 @@ def anexo_adicionado(db, card, ator, nome_arquivo):
 
 def enviar_resumo_de_prazos(db, hoje=None):
     """Um e-mail por pessoa com os cards que vencem até amanhã ou já venceram,
-    fora das colunas de concluído e das arquivadas, no alcance que ela escolheu."""
-    if not email_envio.configurado():
-        return 0
+    fora das colunas de concluído e das arquivadas, no alcance que ela escolheu.
+    Vai pro sininho sempre; por e-mail quando há SMTP. Devolve quantos e-mails saíram."""
     hoje = hoje or date.today()
     atuais = modos(db)
     if atuais["prazo"] == "desligado":
         return 0
     limite = (hoje + timedelta(days=1)).isoformat()
     encerradas = {c.id for c in db.query(ColumnDB).all() if c.auto_concluido or c.arquivado}
+    # Comparar texto funciona porque o prazo é AAAA-MM-DD.
     cards = [c for c in db.query(CardDB).filter(CardDB.prazo != None, CardDB.prazo != "").all()  # noqa: E711
              if c.prazo <= limite and c.status not in encerradas]
     if not cards:
@@ -353,7 +397,7 @@ def enviar_resumo_de_prazos(db, hoje=None):
     enviados = 0
     for u in db.query(UserDB).all():
         quero = NIVEL[alcance(db, u, "prazo", atuais)]
-        if not u.email or quero == 0:
+        if quero == 0:
             continue
         meus = sorted((c for c in cards if NIVEL[_relacao(u, c, segs[c.id])] <= quero and _ve_card(db, u, c)),
                       key=lambda c: c.prazo)
@@ -368,7 +412,12 @@ def enviar_resumo_de_prazos(db, hoje=None):
             else:
                 situacao = "vence amanhã"
             quem = ", ".join(_responsaveis(c))
+            # Nomes dos responsáveis só quando a lista inclui cards de outros.
             linhas.append(f"• {c.titulo} — {situacao}" + (f" ({quem})" if quero > 1 and quem else ""))
+        registrar(db, u, "prazo", f"{len(meus)} card(s) com prazo vencendo", linhas)
+        db.commit()
+        if not (email_envio.configurado() and u.email):
+            continue
         email_envio.enviar(
             u.email, f"Kyndo: {len(meus)} card(s) com prazo vencendo",
             [f"Olá, {u.nome}.", "Estes cards estão com o prazo vencendo ou vencido:"] + linhas,
@@ -385,6 +434,7 @@ def _ultima_atividade(db, cards, agora):
     ultima = {}
 
     def marcar(card_id, quando):
+        # fica com o horário mais recente de cada card
         if card_id in cards and quando and quando > ultima.get(card_id, ""):
             ultima[card_id] = quando
 
@@ -392,7 +442,7 @@ def _ultima_atividade(db, cards, agora):
                           .filter(AuditLogDB.card_id != None, AuditLogDB.usuario != "sistema").all()):  # noqa: E711
         marcar(card_id, data)
     for e in db.query(TimeEntryDB).all():
-        marcar(e.card_id, e.fim or agora.isoformat())
+        marcar(e.card_id, e.fim or agora.isoformat())  # cronômetro rodando = ativo agora
     for card_id, card in cards.items():
         if card_id not in ultima:
             try:
@@ -412,9 +462,8 @@ def _relacao_parado(user, card, seguidores):
 def enviar_cards_parados(db, agora=None):
     """Um e-mail por pessoa com os cards abertos sem nenhuma alteração há
     DIAS_PARADO dias. Cada parada é avisada uma vez só: se alguém mexer no
-    card e ele parar de novo, avisa de novo depois de mais DIAS_PARADO dias."""
-    if not email_envio.configurado():
-        return 0
+    card e ele parar de novo, avisa de novo depois de mais DIAS_PARADO dias.
+    Sininho sempre; e-mail quando há SMTP (devolve quantos e-mails saíram)."""
     agora = agora or datetime.now()
     atuais = modos(db)
     if atuais["parado"] == "desligado":
@@ -424,6 +473,7 @@ def enviar_cards_parados(db, agora=None):
     ultima = _ultima_atividade(db, abertos, agora)
     limite = (agora - timedelta(days=DIAS_PARADO)).isoformat()
     ja_avisados = _config(db, CHAVE_PARADOS_AVISADOS) or {}
+    # Parada nova = parado e ainda não avisado com essa mesma "última atividade".
     novos = {cid: quando for cid, quando in ultima.items() if quando <= limite and ja_avisados.get(cid) != quando}
     # Guarda só as paradas que continuam valendo, pra lista não crescer à toa.
     _gravar_config(db, CHAVE_PARADOS_AVISADOS, {cid: q for cid, q in ultima.items() if q <= limite})
@@ -436,7 +486,7 @@ def enviar_cards_parados(db, agora=None):
     enviados = 0
     for u in db.query(UserDB).all():
         quero = NIVEL[alcance(db, u, "parado", atuais)]
-        if not u.email or quero == 0:
+        if quero == 0:
             continue
         meus = [c for c in cards if NIVEL[_relacao_parado(u, c, segs[c.id])] <= quero and _ve_card(db, u, c)]
         if not meus:
@@ -448,6 +498,10 @@ def enviar_cards_parados(db, agora=None):
             quem = ", ".join(_responsaveis(c))
             linhas.append(f"• {c.titulo} — parado desde {desde.strftime('%d/%m/%Y')} ({dias} dias)"
                           + (f" — responsável: {quem}" if quem else ""))
+        registrar(db, u, "parado", f"{len(meus)} card(s) parado(s) há {DIAS_PARADO} dias ou mais", linhas)
+        db.commit()
+        if not (email_envio.configurado() and u.email):
+            continue
         email_envio.enviar(
             u.email, f"Kyndo: {len(meus)} card(s) parado(s) há {DIAS_PARADO} dias ou mais",
             [f"Olá, {u.nome}.", f"Estes cards estão há {DIAS_PARADO} dias ou mais sem nenhuma alteração:"] + linhas,
@@ -460,9 +514,7 @@ def enviar_cards_parados(db, agora=None):
 def avisar_cronometros_longos(db, agora=None):
     """Cronômetro ligado há HORAS_CRONOMETRO_LONGO horas seguidas: avisa o
     dono uma vez, na hora (não espera o resumo do dia), pra ele conferir se
-    não esqueceu ligado."""
-    if not email_envio.configurado():
-        return 0
+    não esqueceu ligado. Sininho sempre; e-mail quando há SMTP."""
     agora = agora or datetime.now()
     atuais = modos(db)
     limite = (agora - timedelta(hours=HORAS_CRONOMETRO_LONGO)).isoformat()
@@ -476,7 +528,7 @@ def avisar_cronometros_longos(db, agora=None):
     enviados = 0
     for e in longos:
         u = db.query(UserDB).filter(UserDB.id == e.user_id).first()
-        if not u or not u.email or alcance(db, u, "cronometro", atuais) == "nenhum":
+        if not u or alcance(db, u, "cronometro", atuais) == "nenhum":
             continue
         inicio = datetime.fromisoformat(e.inicio)
         horas = int((agora - inicio).total_seconds() // 3600)
@@ -493,6 +545,11 @@ def avisar_cronometros_longos(db, agora=None):
                      "Se você esqueceu ligado, abra o card e pare o cronômetro. Depois, no histórico de tempo do card "
                      "(botão \"...\" da tarefa), dá para apagar o período que não foi trabalho de verdade."]
             botao = ("Abrir o card", _link_card(card)) if card else None
+        registrar(db, u, "cronometro", f"Cronômetro ligado há {horas} horas — foi esquecido?", texto[:1],
+                  card=None if e.atividade_id else card)
+        db.commit()
+        if not (email_envio.configurado() and u.email):
+            continue
         email_envio.enviar(
             u.email, f"Kyndo: cronômetro ligado há {horas} horas — foi esquecido?",
             [f"Olá, {u.nome}."] + texto, botao=botao, rodape=RODAPE_AVISO,
@@ -529,12 +586,14 @@ def enviar_fila_de_avisos(db):
 
 
 def _segundos_no_periodo(e, inicio, fim):
+    """Quanto do registro de tempo `e` cai dentro de [inicio, fim) (rodando = até agora)."""
     a = max(datetime.fromisoformat(e.inicio), inicio)
     b = min(datetime.fromisoformat(e.fim) if e.fim else datetime.now(), fim)
     return max(0, int((b - a).total_seconds()))
 
 
 def _horas(segundos):
+    """Segundos → "3h05"."""
     return f"{segundos // 3600}h{segundos % 3600 // 60:02d}"
 
 
@@ -546,7 +605,7 @@ def enviar_resumo_semanal(db, hoje=None):
         return 0
     hoje = hoje or date.today()
     atuais = modos(db)
-    fim = datetime.combine(hoje, datetime.min.time())
+    fim = datetime.combine(hoje, datetime.min.time())  # meia-noite de hoje (hoje não entra)
     inicio = fim - timedelta(days=7)
     colunas = {c.id: c for c in db.query(ColumnDB).all()}
     concluidas = {cid for cid, c in colunas.items() if c.auto_concluido}
@@ -560,11 +619,13 @@ def enviar_resumo_semanal(db, hoje=None):
         if not u.email or alcance(db, u, "resumo_semanal", atuais) == "nenhum":
             continue
         visiveis = get_visible_column_ids(db, u.id)
-        ve = (lambda c: c is not None and (visiveis is None or c.status in visiveis))
+        ve = (lambda c: c is not None and (visiveis is None or c.status in visiveis))  # mesmo filtro de _ve_card
         horas = {}
         for e in entradas:
+            # Tempo em atividade fora de card sempre entra; em card, só se ela vê o card.
             if e.atividade_id or ve(cards.get(e.card_id)):
                 horas[e.usuario] = horas.get(e.usuario, 0) + _segundos_no_periodo(e, inicio, fim)
+        # Concluído na semana = mudou de coluna na semana e hoje está numa de concluído.
         feitos = sorted({cards[l.card_id].titulo for l in movidos
                          if l.card_id in cards and ve(cards[l.card_id]) and cards[l.card_id].status in concluidas})
         atrasados = sorted((c for c in cards.values() if ve(c) and c.prazo and c.prazo < hoje.isoformat()
@@ -586,6 +647,7 @@ def enviar_resumo_semanal(db, hoje=None):
 
 
 def _uma_vez(db, chave, marca, funcao):
+    """Roda `funcao` só se a config `chave` ainda não tem `marca` (ex.: o dia de hoje)."""
     if _config(db, chave) == marca:
         return
     # Marca antes de enviar: se cair no meio, melhor faltar um resumo do que
@@ -596,9 +658,11 @@ def _uma_vez(db, chave, marca, funcao):
 
 
 def rodar_agendados(fabrica_sessao, agora=None):
+    """Uma passada do agendador de e-mails: cronômetros longos sempre; os
+    resumos só depois da hora deles e uma vez por dia (semanal: segunda)."""
     agora = agora or datetime.now()
-    if not email_envio.configurado():
-        return
+    # Sem SMTP continua rodando: prazos, parados e cronômetro vão pro sininho.
+    # Fila do resumo diário e resumo semanal são só e-mail (eles mesmos conferem).
     db = fabrica_sessao()
     try:
         hoje = agora.date().isoformat()
@@ -623,6 +687,7 @@ def iniciar_agendador(fabrica_sessao, intervalo=60):
     import relatorios_envio  # import tardio: relatorios_envio importa este módulo
 
     def laco():
+        # thread daemon: morre junto com o servidor
         while True:
             relatorios_envio.processar_com_log(fabrica_sessao)
             rodar_agendados(fabrica_sessao)
@@ -633,6 +698,7 @@ def iniciar_agendador(fabrica_sessao, intervalo=60):
 # ------------------------------------------------------------- segurança
 
 def avisar_senha_alterada(user, por_outra_pessoa=False):
+    """Aviso de segurança: a senha mudou (pela pessoa ou por um admin)."""
     if not user.email:
         return
     texto = ("Um administrador definiu uma senha temporária para a sua conta. Você vai criar uma nova no próximo login."
@@ -645,6 +711,7 @@ def avisar_senha_alterada(user, por_outra_pessoa=False):
 
 
 def enviar_link_de_redefinicao(user, url):
+    """E-mail do "esqueci a senha" com o link (devolve False se não deu pra enviar)."""
     return email_envio.enviar(
         user.email, "Redefinir sua senha do Kyndo",
         [f"Olá, {user.nome}.", "Recebemos um pedido para redefinir a senha da sua conta no Kyndo.",
@@ -655,6 +722,7 @@ def enviar_link_de_redefinicao(user, url):
 
 
 def avisar_email_alterado(user, antigo, novo):
+    """Avisa o endereço antigo (pra notar troca indevida) e o novo."""
     if antigo:
         email_envio.enviar(
             antigo, "O e-mail da sua conta Kyndo foi alterado",

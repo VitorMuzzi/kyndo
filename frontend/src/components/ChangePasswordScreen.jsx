@@ -1,16 +1,19 @@
+// Tela obrigatória de trocar a senha: aparece logo depois do login quando o
+// usuário ainda está com senha temporária (criada/resetada pelo admin).
 import React, { useState } from 'react';
 import { KeyRound } from 'lucide-react';
-import { API, authFetch } from '../api.js';
+import { API, authFetch, guardarSessao } from '../api.js';
 
 export default function ChangePasswordScreen({ user, onPasswordChanged }) {
   const [novaSenha, setNovaSenha] = useState('');
   const [confirmarSenha, setConfirmarSenha] = useState('');
   const [erro, setErro] = useState('');
 
+  // confere as senhas e salva; dando certo, libera a entrada no app
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (novaSenha !== confirmarSenha) { setErro('As senhas digitadas não coincidem.'); return; }
-    if (novaSenha.length < 4) { setErro('A senha deve ter pelo menos 4 caracteres.'); return; }
+    if (novaSenha.length < 8) { setErro('A senha deve ter pelo menos 8 caracteres.'); return; }
 
     try {
       const res = await authFetch(`${API}/users/${user.id}/password`, {
@@ -20,10 +23,10 @@ export default function ChangePasswordScreen({ user, onPasswordChanged }) {
       if (res.ok) {
         // Trocar a senha invalida o token antigo — o servidor devolve um novo.
         const data = await res.json();
-        if (data.token) sessionStorage.setItem('demandaflow_token', data.token);
+        if (data.token) guardarSessao({ token: data.token });
         onPasswordChanged();
       }
-      else { setErro('Erro ao alterar a senha.'); }
+      else { setErro((await res.json().catch(() => ({}))).detail || 'Erro ao alterar a senha.'); }
     } catch {
       setErro('Erro de conexão.');
     }
@@ -38,6 +41,7 @@ export default function ChangePasswordScreen({ user, onPasswordChanged }) {
 
         {erro && <div className="bg-red-500/10 text-red-400 border border-red-500/20 p-3 rounded-lg mb-4 text-sm font-bold text-center">{erro}</div>}
 
+        {/* nova senha + confirmação */}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Nova Senha</label>

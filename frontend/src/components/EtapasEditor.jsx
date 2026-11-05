@@ -1,3 +1,6 @@
+// Editor de etapas do card: reordenar (arrastar/setas), indentar, renomear,
+// excluir e adicionar. Devolve a árvore nova pro card via onAplicar.
+
 import React, { useState, useMemo } from 'react';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
 import { GripVertical, ChevronUp, ChevronDown, IndentIncrease, IndentDecrease, Check, Trash2, RotateCcw } from 'lucide-react';
@@ -15,12 +18,13 @@ import {
 // do React — aqui só tem UI e estado.
 
 export default function EtapasEditor({ checklist, onAplicar, onCancelar, novoId, usuario }) {
-  const original = useMemo(() => achatar(checklist), [checklist]);
-  const [linhas, setLinhas] = useState(original);
-  const [editandoId, setEditandoId] = useState(null);
+  const original = useMemo(() => achatar(checklist), [checklist]);  // como estava ao abrir (pro Desfazer)
+  const [linhas, setLinhas] = useState(original);  // rascunho achatado que vai sendo mexido
+  const [editandoId, setEditandoId] = useState(null);  // linha sendo renomeada
   const [textoEdicao, setTextoEdicao] = useState('');
-  const [novoTexto, setNovoTexto] = useState('');
+  const [novoTexto, setNovoTexto] = useState('');  // campo "Adicionar etapa"
 
+  // tem mudança? (mostra o Desfazer)
   const mudou = JSON.stringify(linhas) !== JSON.stringify(original);
 
   const renomear = (i, texto) =>
@@ -28,6 +32,7 @@ export default function EtapasEditor({ checklist, onAplicar, onCancelar, novoId,
 
   const aoIndentar = (i) => setLinhas(prev => indentar(prev, i));
 
+  // confirma listando as sub-etapas e a descrição que vão junto
   const aoRemover = (i) => {
     const linha = linhas[i];
     const tam = tamanhoDoBloco(linhas, i);
@@ -47,6 +52,7 @@ export default function EtapasEditor({ checklist, onAplicar, onCancelar, novoId,
     setLinhas(prev => removerBloco(prev, i));
   };
 
+  // etapa nova entra no fim, como nível 0
   const adicionar = () => {
     const texto = novoTexto.trim();
     if (!texto) return;
@@ -54,6 +60,7 @@ export default function EtapasEditor({ checklist, onAplicar, onCancelar, novoId,
     setNovoTexto('');
   };
 
+  // soltou o arrasto: move o bloco (etapa + filhas)
   const onDragEnd = (r) => {
     if (!r.destination || r.destination.index === r.source.index) return;
     setLinhas(prev => moverBloco(prev, r.source.index, r.destination.index));
@@ -63,6 +70,7 @@ export default function EtapasEditor({ checklist, onAplicar, onCancelar, novoId,
 
   return (
     <div className="border border-emerald-700/50 bg-slate-950/60 rounded-xl p-3 space-y-3">
+      {/* topo: contagem + Desfazer / Cancelar / Concluir */}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-[10px] font-black text-emerald-400 uppercase tracking-widest">Editando etapas</p>
@@ -88,6 +96,7 @@ export default function EtapasEditor({ checklist, onAplicar, onCancelar, novoId,
         </div>
       </div>
 
+      {/* lista arrastável das linhas */}
       {linhas.length === 0 ? (
         <p className="text-xs text-slate-500 text-center py-3">Nenhuma etapa ainda. Adicione abaixo.</p>
       ) : (
@@ -117,6 +126,7 @@ export default function EtapasEditor({ checklist, onAplicar, onCancelar, novoId,
 
                           {linha.nivel === 1 && <span className="shrink-0 text-slate-600 text-xs select-none">└</span>}
 
+                          {/* texto: clicar vira campo de renomear */}
                           {editandoId === linha.id ? (
                             <input
                               autoFocus value={textoEdicao}
@@ -149,6 +159,7 @@ export default function EtapasEditor({ checklist, onAplicar, onCancelar, novoId,
                           {linha.concluido && <span className="shrink-0 text-[10px] font-bold text-emerald-500" title="Concluída">✓</span>}
                           {(linha.notas || '').trim() && <span className="shrink-0 text-[10px] text-amber-400" title="Tem descrição">◆</span>}
 
+                          {/* botões: subir, descer, desindentar, indentar, remover */}
                           <div className="flex items-center shrink-0 opacity-50 group-hover/linha:opacity-100 transition-opacity">
                             <button onClick={() => setLinhas(prev => moverParaCima(prev, i))} disabled={i === 0}
                               title="Mover pra cima"
@@ -187,6 +198,7 @@ export default function EtapasEditor({ checklist, onAplicar, onCancelar, novoId,
         </DragDropContext>
       )}
 
+      {/* adicionar etapa nova */}
       <div className="flex gap-1.5 pt-1">
         <input
           value={novoTexto}

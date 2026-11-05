@@ -1,3 +1,5 @@
+"""Log de auditoria (listar e desfazer alterações) e lixeira pessoal de
+notas/desenhos. Rotas: /audit-log, /audit-log/{id}/desfazer, /lixeira."""
 from datetime import datetime
 from typing import Optional
 
@@ -14,6 +16,7 @@ from security import get_current_user
 router = APIRouter()
 
 
+# lista o histórico (filtra por card ou só exclusões) — precisa ver_log_auditoria
 @router.get("/audit-log")
 def get_audit_log(
     card_id: Optional[str] = None,
@@ -22,7 +25,7 @@ def get_audit_log(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(require_permission("ver_log_auditoria")),
 ):
-    purgar_lixeira(db)
+    purgar_lixeira(db)  # limpa o que já venceu antes de montar a lista
     q = db.query(AuditLogDB).order_by(AuditLogDB.data.desc())
     if card_id:
         q = q.filter(AuditLogDB.card_id == card_id)
@@ -41,12 +44,13 @@ def get_audit_log(
         ]
         q = q.filter(AuditLogDB.card_id.in_(visiveis))
 
-    rows = q.limit(limit).all()
+    rows = q.limit(max(1, min(limit, 2000))).all()  # teto: o cliente não pede a tabela inteira
     permissoes = get_user_permissions(db, current_user.id)
     pode_restaurar = "restaurar_alteracoes" in permissoes
-    lixeira_viva = {i for (i,) in db.query(LixeiraDB.id).all()}
+    lixeira_viva = {i for (i,) in db.query(LixeiraDB.id).all()}  # itens que ainda dá pra recuperar
     agora = datetime.now()
 
+    # diz se a pessoa pode desfazer esse registro e, se não, por quê
     def estado(r):
         motivo = disponibilidade(r, agora, lixeira_viva)
         return {
@@ -70,6 +74,7 @@ def get_audit_log(
     ]
 
 
+# desfaz uma alteração do log — precisa restaurar_alteracoes
 @router.post("/audit-log/{log_id}/desfazer")
 def desfazer_registro(log_id: str, db: Session = Depends(get_db),
                       current_user: UserDB = Depends(require_permission("restaurar_alteracoes"))):
@@ -85,7 +90,7 @@ def desfazer_registro(log_id: str, db: Session = Depends(get_db),
             raise HTTPException(status_code=404, detail="Registro não encontrado")
     try:
         mensagem = desfazer(db, log, current_user)
-    except Conflito as e:
+    except Conflito as e:  # não dá pra desfazer: devolve o motivo com 409
         db.rollback()
         raise HTTPException(status_code=409, detail=str(e))
     db.commit()
@@ -95,7 +100,7 @@ def desfazer_registro(log_id: str, db: Session = Depends(get_db),
 @router.get("/lixeira")
 def minha_lixeira(tipo: str, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     """Lixeira pessoal de notas e desenhos — o dono recupera sem depender de
-    quem tem acesso à auditoria."""
+    quem tem acesso à auditoria. Qualquer logado, só vê os próprios itens."""
     if tipo not in ("nota", "desenho"):
         raise HTTPException(status_code=400, detail="tipo deve ser nota ou desenho")
     purgar_lixeira(db)
@@ -108,6 +113,7 @@ def minha_lixeira(tipo: str, db: Session = Depends(get_db), current_user: UserDB
     ]
 
 
+# recupera nota/desenho da própria lixeira — só o dono
 @router.post("/lixeira/{item_id}/recuperar")
 def recuperar_da_minha_lixeira(item_id: str, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     item = db.query(LixeiraDB).filter(LixeiraDB.id == item_id).first()

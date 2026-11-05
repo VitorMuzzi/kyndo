@@ -1,3 +1,5 @@
+"""Dados iniciais (seed): o usuário admin e as 4 colunas padrão do quadro.
+Roda a cada subida do servidor (main.py), depois das migrações."""
 import os
 import uuid
 
@@ -9,6 +11,7 @@ SENHA_PADRAO_ADMIN = "admin"
 
 
 def init_db():
+    """Garante o admin (com senha segura) e cria as colunas se o quadro estiver vazio."""
     db = SessionLocal()
     # SUPERADMIN_PASSWORD no .env é a senha do admin. Sem ela, o admin nasce
     # com "admin" marcada como temporária, então a tela obriga a troca no
@@ -22,7 +25,7 @@ def init_db():
         ))
     else:
         if admin.role == "admin":
-            admin.role = "superadmin"
+            admin.role = "superadmin"  # bancos antigos: o admin passou a ser o superadmin
         # Banco que já existia com admin/admin: o servidor escuta na rede
         # inteira, então essa senha não pode continuar valendo.
         if senha_env != SENHA_PADRAO_ADMIN and verify_password(SENHA_PADRAO_ADMIN, admin.senha):
@@ -32,6 +35,7 @@ def init_db():
             else:
                 admin.senha_temporaria = True
 
+    # Quadro novo: ideias (pública), a iniciar, andamento e concluído (as automáticas).
     if db.query(ColumnDB).count() == 0:
         cols = [
             ColumnDB(id="col-1", titulo="IDEIAS DE PROJETOS", cor="#fef08a", ordem=0, publica=True),

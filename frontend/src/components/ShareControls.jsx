@@ -1,21 +1,28 @@
+// Barra de compartilhamento de uma nota/desenho: vincular a uma tarefa (card),
+// marcar como público pros responsáveis dela e compartilhar com pessoas (ver/editar).
+// Só o dono mexe; os outros só veem.
 import React from 'react';
 import { Link2, Globe, Users } from 'lucide-react';
 import { userColor } from '../constants.jsx';
 
+// onChange recebe só os campos que mudaram (o pai junta e salva)
 export default function ShareControls({ item, allUsers, allCards, isOwner, onChange, currentUserId }) {
-  const compartilhados = item.compartilhado_com || [];
+  const compartilhados = item.compartilhado_com || [];  // [{ user_id, nivel: 'ver' | 'editar' }]
   const linkedCard = allCards.find(c => c.id === item.card_id) || null;
 
+  // vincula/desvincula a tarefa; desvincular também tira o "público"
   const setCardId = (cardId) => {
     if (!isOwner) return;
     onChange(cardId ? { card_id: cardId } : { card_id: null, publico: false });
   };
 
+  // público só faz sentido com tarefa vinculada
   const togglePublico = () => {
     if (!isOwner || !item.card_id) return;
     onChange({ publico: !item.publico });
   };
 
+  // muda / tira / adiciona pessoa no compartilhamento (nova entra como 'ver')
   const setNivel = (userId, nivel) => {
     if (!isOwner) return;
     onChange({ compartilhado_com: compartilhados.map(s => s.user_id === userId ? { ...s, nivel } : s) });
@@ -31,12 +38,14 @@ export default function ShareControls({ item, allUsers, allCards, isOwner, onCha
     onChange({ compartilhado_com: [...compartilhados, { user_id: userId, nivel: 'ver' }] });
   };
 
+  // quem ainda dá pra adicionar (menos eu e quem já está)
   const availableUsers = (allUsers || []).filter(u =>
     u.id !== currentUserId && !compartilhados.some(s => s.user_id === u.id)
   );
 
   return (
     <div className="flex flex-wrap items-center gap-2 md:gap-3 px-5 py-2 border-b border-white/10 bg-black/10 text-xs">
+      {/* tarefa vinculada */}
       <div className="flex items-center gap-1.5">
         <Link2 size={13} className="text-white/35 shrink-0"/>
         <select
@@ -54,6 +63,7 @@ export default function ShareControls({ item, allUsers, allCards, isOwner, onCha
         {!isOwner && linkedCard && <span className="text-white/30">({linkedCard.titulo})</span>}
       </div>
 
+      {/* botão Público */}
       <button
         onClick={togglePublico}
         disabled={!isOwner || !item.card_id}
@@ -65,6 +75,7 @@ export default function ShareControls({ item, allUsers, allCards, isOwner, onCha
         <Globe size={12}/> Público
       </button>
 
+      {/* pessoas com acesso (chips) + "+ compartilhar" */}
       <div className="flex items-center gap-1.5 flex-wrap">
         <Users size={13} className="text-white/35 shrink-0"/>
         {compartilhados.map(s => {

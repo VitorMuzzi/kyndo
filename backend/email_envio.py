@@ -26,20 +26,23 @@ from email.utils import formataddr, make_msgid
 from html import escape
 
 log = logging.getLogger("kyndo.email")
-_fila = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kyndo-email")
+_fila = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kyndo-email")  # 1 worker: envia um por vez, em ordem
 
-COR = "#059669"
+COR = "#059669"  # verde do Kyndo (faixa do topo e botão)
 
 
 def configurado():
+    """Tem usuário e senha de SMTP? Sem isso, nenhum e-mail sai."""
     return bool(os.getenv("SMTP_USER") and os.getenv("SMTP_PASSWORD"))
 
 
 def url_kyndo():
+    """Endereço base do Kyndo (KYNDO_URL), sem barra no fim."""
     return (os.getenv("KYNDO_URL") or "").strip().rstrip("/")
 
 
 def remetente():
+    """Endereço que aparece no "De:"."""
     return os.getenv("SMTP_FROM") or os.getenv("SMTP_USER") or ""
 
 
@@ -50,6 +53,8 @@ def link(caminho):
 
 
 def _html(titulo, paragrafos, botao, rodape):
+    """Versão HTML do e-mail (layout em tabela + estilo inline, que é o que os
+    clientes de e-mail aceitam). Todo texto passa por escape()."""
     corpo = "".join(
         f'<p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#1e293b;white-space:pre-wrap">{escape(p)}</p>'
         for p in paragrafos
@@ -80,6 +85,7 @@ def _html(titulo, paragrafos, botao, rodape):
 
 
 def _texto(titulo, paragrafos, botao, rodape):
+    """Versão texto puro do mesmo e-mail (pra quem não abre HTML)."""
     partes = [titulo, ""] + list(paragrafos)
     if botao and botao[1]:
         partes += ["", f"{botao[0]}: {botao[1]}"]
@@ -88,10 +94,14 @@ def _texto(titulo, paragrafos, botao, rodape):
 
 
 def montar(para, assunto, paragrafos, botao=None, rodape=None, responder_para=None):
-    """`botao` = (texto, url); url None some com o botão. `responder_para`
+    """Monta a mensagem (texto + HTML), sem enviar.
+
+    `botao` = (texto, url); url None some com o botão. `responder_para`
     faz o "Responder" do leitor ir para essa pessoa, não para o Kyndo."""
     msg = EmailMessage()
-    msg["Subject"] = assunto
+    # Assunto costuma levar o título do card: uma quebra de linha nele fazia o
+    # EmailMessage estourar ValueError e derrubar a ação que disparou o aviso.
+    msg["Subject"] = " ".join(str(assunto or "").split())
     msg["From"] = formataddr((os.getenv("SMTP_FROM_NAME") or "Kyndo", remetente()))
     msg["To"] = para
     if responder_para:
@@ -103,6 +113,7 @@ def montar(para, assunto, paragrafos, botao=None, rodape=None, responder_para=No
 
 
 def _transportar(msg):
+    """Conecta no SMTP e envia de fato (bloqueia; por isso roda na fila)."""
     host = os.getenv("SMTP_HOST") or "smtp.gmail.com"
     porta = int(os.getenv("SMTP_PORT") or 587)
     contexto = ssl.create_default_context()
@@ -112,12 +123,13 @@ def _transportar(msg):
         servidor = smtplib.SMTP(host, porta, timeout=20)
     with servidor as s:
         if porta != 465:
-            s.starttls(context=contexto)
+            s.starttls(context=contexto)  # 587: começa sem criptografia e sobe pra TLS aqui
         s.login(os.getenv("SMTP_USER"), os.getenv("SMTP_PASSWORD"))
         s.send_message(msg)
 
 
 def _transportar_com_log(msg):
+    """O que a fila roda: envia e, se falhar, só registra no log."""
     try:
         _transportar(msg)
     except Exception:  # noqa: BLE001 — qualquer falha de rede/SMTP só vai pro log
@@ -125,6 +137,7 @@ def _transportar_com_log(msg):
 
 
 def _despachar(msg):
+    """Joga na fila de segundo plano (separado pra os testes poderem trocar)."""
     _fila.submit(_transportar_com_log, msg)
 
 

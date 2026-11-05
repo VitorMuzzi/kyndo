@@ -1,17 +1,20 @@
+// Botão "Lixeira" no rodapé de Notas/Desenhos: abre um popup com os itens
+// excluídos do próprio usuário e deixa recuperar.
 import React, { useEffect, useState } from 'react';
 import { RotateCcw, Trash2, X } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 
-const DIA_MS = 24 * 60 * 60 * 1000;
+const DIA_MS = 24 * 60 * 60 * 1000;  // um dia em milissegundos
 
 // Lixeira de notas/desenhos do próprio usuário: o que ele excluiu fica aqui
 // por 30 dias e volta com um clique, sem depender de quem vê a auditoria.
 export default function LixeiraPessoal({ tipo, onRecuperado }) {
-  const [aberta, setAberta] = useState(false);
-  const [itens, setItens] = useState(null);
+  const [aberta, setAberta] = useState(false);   // popup aberto
+  const [itens, setItens] = useState(null);      // null = carregando
   const [erro, setErro] = useState('');
-  const [recuperando, setRecuperando] = useState(null);
+  const [recuperando, setRecuperando] = useState(null);  // id do item sendo recuperado (trava o botão)
 
+  // busca os excluídos e calcula quantos dias faltam pra sumirem
   const carregar = () => authFetch(`${API}/lixeira?tipo=${tipo}`)
     .then(r => (r.ok ? r.json() : []))
     .then(lista => {
@@ -25,6 +28,7 @@ export default function LixeiraPessoal({ tipo, onRecuperado }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- recarrega só ao abrir
   }, [aberta]);
 
+  // restaura o item e avisa a tela (que recarrega a lista e abre ele)
   const recuperar = async (item) => {
     setErro('');
     setRecuperando(item.id);
@@ -52,7 +56,9 @@ export default function LixeiraPessoal({ tipo, onRecuperado }) {
       </button>
       {aberta && (
         <>
+          {/* fundo invisível: clicar fora fecha */}
           <div className="fixed inset-0 z-40" onClick={() => setAberta(false)}/>
+          {/* popup da lixeira (abre pra cima) */}
           <div className="absolute bottom-full mb-2 left-0 w-72 bg-slate-800 rounded-xl shadow-2xl border border-slate-700 z-50 overflow-hidden">
             <div className="flex items-center justify-between px-3 py-2 border-b border-slate-700">
               <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Lixeira · 30 dias</span>

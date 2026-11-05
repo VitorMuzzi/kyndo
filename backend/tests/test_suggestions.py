@@ -1,6 +1,8 @@
+"""Sugestões nos cards: criar, decidir (aceitar/recusar), aplicar no campo e reverter."""
 from tests.conftest import auth
 
 
+# Cria um card e devolve o JSON.
 def _create_card(client, token, autor, **overrides):
     payload = {"titulo": "Card teste", "status": "col-1", "autor": autor, **overrides}
     r = client.post("/cards", json=payload, headers=auth(token))
@@ -8,12 +10,14 @@ def _create_card(client, token, autor, **overrides):
     return r.json()
 
 
+# Busca um card na lista, como o usuário do token vê.
 def _get_card(client, token, card_id):
     r = client.get("/cards", headers=auth(token))
     assert r.status_code == 200
     return next(c for c in r.json() if c["id"] == card_id)
 
 
+# Salva o card mandando todos os campos (com overrides).
 def _put_card(client, token, card, **overrides):
     payload = {
         "titulo": card["titulo"], "descricao": card.get("descricao") or "",
@@ -29,18 +33,21 @@ def _put_card(client, token, card, **overrides):
     return {**payload, "id": card["id"]}
 
 
+# Cria uma sugestão (resposta crua).
 def _create_suggestion(client, token, card_id, **overrides):
     payload = {"texto": "Sugestão de teste", "identificacao": "Fulano da Silva", **overrides}
     r = client.post(f"/cards/{card_id}/suggestions", json=payload, headers=auth(token))
     return r
 
 
+# Lista as sugestões do card.
 def _list_suggestions(client, token, card_id):
     r = client.get(f"/cards/{card_id}/suggestions", headers=auth(token))
     assert r.status_code == 200, r.text
     return r.json()
 
 
+# Decide a sugestão, já com prazo (aceita) ou motivo (rejeitada) padrão.
 def _decide(client, token, card_id, suggestion_id, status, **overrides):
     body = {"status": status}
     if status == "aceita":
@@ -51,6 +58,7 @@ def _decide(client, token, card_id, suggestion_id, status, **overrides):
     return client.patch(f"/cards/{card_id}/suggestions/{suggestion_id}", json=body, headers=auth(token))
 
 
+# Lê o log de auditoria (opcionalmente de um card).
 def _audit_log(client, token, card_id=None):
     url = "/audit-log" + (f"?card_id={card_id}" if card_id else "")
     r = client.get(url, headers=auth(token))
@@ -58,6 +66,7 @@ def _audit_log(client, token, card_id=None):
     return r.json()
 
 
+# Usuário comum sugere; nasce pendente com autor e identificação.
 def test_create_suggestion_as_common_user(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     r = _create_suggestion(client, maria["token"], card["id"], texto="Podíamos mudar o prazo", identificacao="Zé")
@@ -71,6 +80,7 @@ def test_create_suggestion_as_common_user(client, admin_token, maria):
     assert sugestoes[0]["status"] == "pendente"
 
 
+# Identificação é obrigatória (faltando 422, em branco 400).
 def test_create_suggestion_requires_identificacao(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
 
@@ -86,6 +96,7 @@ def test_create_suggestion_requires_identificacao(client, admin_token, maria):
     assert r_blank.status_code == 400
 
 
+# Só quem tem permissão decide.
 def test_decide_requires_admin(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     sug = _create_suggestion(client, maria["token"], card["id"]).json()
@@ -97,6 +108,7 @@ def test_decide_requires_admin(client, admin_token, maria):
     assert r2.status_code == 200
 
 
+# Aceitar aplica o campo sugerido e loga.
 def test_accept_suggestion_applies_structured_field(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     sug = _create_suggestion(
@@ -119,6 +131,7 @@ def test_accept_suggestion_applies_structured_field(client, admin_token, maria):
     assert any(l["acao"] == "sugestao_aceita" for l in logs)
 
 
+# Sugestão pra texto de etapa também é aplicada.
 def test_accept_suggestion_targeting_etapa(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     step = {"id": "sug-step-1", "texto": "Texto original", "concluido": False, "criador": "admin"}
@@ -136,6 +149,7 @@ def test_accept_suggestion_targeting_etapa(client, admin_token, maria):
     assert item["texto"] == "Texto novo"
 
 
+# Recusar ideia solta não mexe no card.
 def test_reject_pure_idea_suggestion_does_not_touch_card(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     sug = _create_suggestion(client, maria["token"], card["id"], texto="Só uma ideia solta").json()
@@ -151,6 +165,7 @@ def test_reject_pure_idea_suggestion_does_not_touch_card(client, admin_token, ma
     assert not any(l["acao"] in ("titulo_alterado", "descricao_alterada", "prioridade_alterada", "prazo_alterado", "github_url_alterado") for l in logs)
 
 
+# Sugestão acende badge pros outros, não pra quem sugeriu.
 def test_create_suggestion_badges_others_not_author(client, admin_token, maria, joao):
     card = _create_card(client, admin_token, "admin")
     client.post(f"/cards/{card['id']}/seen", headers=auth(joao["token"]))
@@ -161,6 +176,7 @@ def test_create_suggestion_badges_others_not_author(client, admin_token, maria, 
     assert _get_card(client, joao["token"], card["id"])["nao_visto"] is True
 
 
+# Etapa alvo já excluída: aceita sem aplicar e loga isso.
 def test_accept_suggestion_with_deleted_etapa_target(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     step = {"id": "sug-step-del", "texto": "Etapa que vai sumir", "concluido": False, "criador": "admin"}
@@ -171,7 +187,7 @@ def test_accept_suggestion_with_deleted_etapa_target(client, admin_token, maria)
         texto="Trocar texto", campo_alvo="etapa:sug-step-del", valor_proposto="Novo texto",
     ).json()
 
-    # the etapa is deleted before the suggestion gets decided
+    # a etapa é excluída antes de decidirem a sugestão
     _put_card(client, admin_token, card, checklist=[])
 
     before = _get_card(client, admin_token, card["id"])["alteracoes_nao_vistas"]
@@ -182,6 +198,7 @@ def test_accept_suggestion_with_deleted_etapa_target(client, admin_token, maria)
     assert any(l["acao"] == "sugestao_aceita_sem_aplicar" for l in logs)
 
 
+# A decisão pode ser trocada depois.
 def test_decision_can_be_changed_afterwards(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     sug = _create_suggestion(client, maria["token"], card["id"]).json()
@@ -197,6 +214,7 @@ def test_decision_can_be_changed_afterwards(client, admin_token, maria):
     assert decided["prazo_entrega"] is None
 
 
+# Trocar aceita por rejeitada volta o valor antigo.
 def test_reverting_accepted_field_change_restores_old_value(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     sug = _create_suggestion(
@@ -213,6 +231,7 @@ def test_reverting_accepted_field_change_restores_old_value(client, admin_token,
     assert _get_card(client, admin_token, card["id"])["prioridade"] == "Normal"
 
 
+# Excluir sugestão aceita volta o campo; exige permissão.
 def test_delete_suggestion_reverts_applied_field_and_requires_permission(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     sug = _create_suggestion(
@@ -230,6 +249,7 @@ def test_delete_suggestion_reverts_applied_field_and_requires_permission(client,
     assert _list_suggestions(client, admin_token, card["id"]) == []
 
 
+# Prioridade inválida na sugestão dá 400.
 def test_invalid_prioridade_value_rejected(client, maria):
     card_owner_token = maria["token"]
     r = client.post("/cards", json={"titulo": "X", "status": "col-1", "autor": maria["nome"]}, headers=auth(card_owner_token))
@@ -238,6 +258,7 @@ def test_invalid_prioridade_value_rejected(client, maria):
     assert r2.status_code == 400
 
 
+# Não dá pra sugerir mudança de coluna (status).
 def test_status_field_not_allowed_as_suggestion_target(client, maria):
     r = client.post("/cards", json={"titulo": "X", "status": "col-1", "autor": maria["nome"]}, headers=auth(maria["token"]))
     card = r.json()
@@ -245,6 +266,7 @@ def test_status_field_not_allowed_as_suggestion_target(client, maria):
     assert r2.status_code == 400
 
 
+# Aceitar exige prazo de entrega.
 def test_accept_without_prazo_entrega_rejected(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     sug = _create_suggestion(client, maria["token"], card["id"]).json()
@@ -254,6 +276,7 @@ def test_accept_without_prazo_entrega_rejected(client, admin_token, maria):
     assert r.status_code == 400
 
 
+# Recusar exige motivo.
 def test_reject_without_motivo_recusa_rejected(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     sug = _create_suggestion(client, maria["token"], card["id"]).json()
@@ -263,6 +286,7 @@ def test_reject_without_motivo_recusa_rejected(client, admin_token, maria):
     assert r.status_code == 400
 
 
+# Prazo e motivo da decisão ficam salvos.
 def test_decision_fields_are_persisted(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     sug = _create_suggestion(client, maria["token"], card["id"]).json()

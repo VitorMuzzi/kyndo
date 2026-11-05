@@ -1,16 +1,20 @@
+"""Atividades avulsas (fora de card): cronômetro, lançar/agendar, dono e relatórios."""
 from datetime import date, datetime, timedelta
 
 from tests.conftest import auth, create_user
 
 
+# Cria uma atividade pela API.
 def _criar(client, token, **corpo):
     return client.post("/atividades", json=corpo, headers=auth(token))
 
 
+# Data/hora local daqui a N horas, no formato do input.
 def _hora(delta_horas):
     return (datetime.now() + timedelta(hours=delta_horas)).strftime("%Y-%m-%dT%H:%M")
 
 
+# Atividade usa o mesmo cronômetro único dos cards.
 def test_activity_timer_shares_the_single_running_timer(client, admin_token):
     pessoa = create_user(client, admin_token, "atv_crono")
     r = _criar(client, pessoa["token"], titulo="  Saida   de campo ", modo="agora")
@@ -30,6 +34,7 @@ def test_activity_timer_shares_the_single_running_timer(client, admin_token):
     client.post("/tempo/parar", headers=auth(pessoa["token"]))
 
 
+# Lançar depois e agendar são validados; só a dona mexe.
 def test_manual_and_scheduled_activities_and_ownership(client, admin_token):
     dona = create_user(client, admin_token, "atv_dona")
     outra = create_user(client, admin_token, "atv_outra")
@@ -63,6 +68,7 @@ def test_manual_and_scheduled_activities_and_ownership(client, admin_token):
     assert client.delete(url, headers=auth(dona["token"])).status_code == 200
 
 
+# Tempo de atividade entra no relatório do dia e na gestão.
 def test_activity_time_counts_in_reports_and_management(client, admin_token):
     pessoa = create_user(client, admin_token, "atv_conta")
     # Ontem, 10h às 12h: sempre no passado e dentro de um dia só.

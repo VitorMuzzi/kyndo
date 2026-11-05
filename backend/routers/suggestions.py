@@ -1,3 +1,6 @@
+"""Sugestões nos cards: qualquer um que vê o card sugere; quem tem
+decidir_sugestoes aceita (aplica o valor no card), recusa ou apaga.
+Rotas /cards/{id}/suggestions."""
 import uuid
 from datetime import datetime
 
@@ -15,14 +18,15 @@ from security import get_current_user
 
 router = APIRouter()
 
-# Explicit whitelist of fields a suggestion may target — deliberately excludes
-# "status" (moving a card between columns skips the frontend's auto-status
-# logic tied to checklist completion) even though it exists in
-# SIMPLE_CARD_FIELDS_MAP (which is only a campo->acao lookup, not a permission list).
+# Lista fechada dos campos que uma sugestão pode mirar — deixa "status" de
+# fora de propósito (mover o card de coluna pularia a lógica de status
+# automático do frontend ligada às etapas concluídas), mesmo ele existindo no
+# SIMPLE_CARD_FIELDS_MAP (que é só um mapa campo->ação, não lista de permissão).
 ALLOWED_SUGGESTION_FIELDS = ("titulo", "descricao", "prioridade", "prazo", "github_url")
 PRIORIDADES_VALIDAS = ("Baixa", "Normal", "Alta", "Urgente")
 
 
+# valida o campo alvo da sugestão: um da lista, ou "etapa:<id>"; sem alvo = sugestão só de texto
 def _validate_campo_alvo(campo_alvo, valor_proposto):
     if campo_alvo is None:
         return
@@ -34,16 +38,20 @@ def _validate_campo_alvo(campo_alvo, valor_proposto):
         raise HTTPException(status_code=400, detail=f"campo_alvo inválido: {campo_alvo}")
     if campo_alvo == "prioridade" and valor_proposto not in PRIORIDADES_VALIDAS:
         raise HTTPException(status_code=400, detail="valor_proposto inválido para prioridade")
+    if campo_alvo == "github_url":
+        from routers.github import validar_github_url  # mesmo formato que o card aceita
+        validar_github_url(valor_proposto)
 
 
 def _assert_card_visible(db, current_user, db_card):
-    """Mirrors the same guard in routers/cards.py — a card whose column is
-    outside the caller's visible set doesn't exist for them."""
+    """Mesma trava do routers/cards.py: card numa coluna que a pessoa não vê
+    não existe pra ela (responde 404)."""
     visible = get_visible_column_ids(db, current_user.id)
     if visible is not None and db_card.status not in visible:
         raise HTTPException(status_code=404, detail="Card não encontrado")
 
 
+# JSON da sugestão
 def _serialize(s: SuggestionDB):
     return {
         "id": s.id, "card_id": s.card_id, "autor": s.autor, "texto": s.texto,
@@ -57,6 +65,7 @@ def _serialize(s: SuggestionDB):
 CAMPOS_DECISAO = ("status", "decidido_por", "decidido_em", "prazo_entrega", "motivo_recusa", "valor_anterior")
 
 
+# retrato da decisão (pro log e pra desfazer)
 def decisao_de(s: SuggestionDB):
     return {c: getattr(s, c) for c in CAMPOS_DECISAO}
 
@@ -75,6 +84,7 @@ def apagar_sugestao(db, sugestao, db_card, usuario):
     return lixeira_id, reverteu
 
 
+# conta uma alteração no card (acende o badge dos outros), mas marca como visto pra quem fez
 def _bump_card(db, db_card, card_id, current_user, now_iso):
     db_card.alteracoes = (db_card.alteracoes or 0) + 1
     db_card.updated_em = now_iso
@@ -86,6 +96,7 @@ def _bump_card(db, db_card, card_id, current_user, now_iso):
         db.add(CardSeenDB(card_id=card_id, user_id=current_user.id, visto_em=now_iso, visto_versao=db_card.alteracoes))
 
 
+# lista as sugestões do card — qualquer logado que veja o card
 @router.get("/cards/{card_id}/suggestions")
 def list_suggestions(card_id: str, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     db_card = db.query(CardDB).filter(CardDB.id == card_id).first()
@@ -96,6 +107,7 @@ def list_suggestions(card_id: str, db: Session = Depends(get_db), current_user: 
     return [_serialize(s) for s in rows]
 
 
+# cria sugestão (fica pendente) — qualquer logado que veja o card
 @router.post("/cards/{card_id}/suggestions")
 def create_suggestion(card_id: str, body: SuggestionCreate, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     db_card = db.query(CardDB).filter(CardDB.id == card_id).first()
@@ -124,9 +136,9 @@ def create_suggestion(card_id: str, body: SuggestionCreate, db: Session = Depend
 
 
 def _apply_suggestion(db, db_card, campo_alvo, valor_proposto, usuario, autor_sugestao):
-    """Applies an accepted suggestion's proposed value to the card. Returns
-    (changed, old_value) — old_value lets the caller stash what to restore
-    if the decision is later reverted; changed drives the home-screen badge."""
+    """Aplica no card o valor proposto da sugestão aceita. Devolve
+    (mudou, valor_antigo) — o valor_antigo fica guardado pra restaurar se a
+    decisão for revertida depois; o `mudou` decide o badge da tela inicial."""
     detalhe = f"aceitou sugestão de {autor_sugestao}"
 
     if campo_alvo in SIMPLE_CARD_FIELDS_MAP:
@@ -143,8 +155,8 @@ def _apply_suggestion(db, db_card, campo_alvo, valor_proposto, usuario, autor_su
         checklist = db_card.checklist or []
         alvo = next((i for i in checklist if i.get("id") == item_id), None)
         if alvo is None:
-            # The etapa was deleted between the suggestion being made and decided —
-            # log that nothing was applied rather than pretending it was.
+            # A etapa foi apagada entre a sugestão e a decisão — loga que nada
+            # foi aplicado em vez de fingir que foi.
             _mk_log(db, db_card.id, db_card.titulo, usuario, "sugestao_aceita_sem_aplicar", detalhe=f"etapa não encontrada — {detalhe}")
             return False, None
         old = alvo.get("texto") or ""
@@ -158,16 +170,16 @@ def _apply_suggestion(db, db_card, campo_alvo, valor_proposto, usuario, autor_su
                         reversao={"item_id": item_id, "antes": item.get("texto"), "depois": valor_proposto})
                 item["texto"] = valor_proposto
             nova_checklist.append(item)
-        db_card.checklist = nova_checklist  # reassign whole list — JSON column isn't Mutable-tracked
+        db_card.checklist = nova_checklist  # troca a lista inteira — coluna JSON não detecta mudança por dentro
         return True, old
 
     return False, None
 
 
 def _revert_suggestion(db, db_card, campo_alvo, valor_anterior, usuario, autor_sugestao, valor_proposto=None):
-    """Undoes a previously-applied suggestion — used when a decision that was
-    'aceita' gets switched to something else. Mirrors _apply_suggestion but
-    restores valor_anterior instead of applying a new proposed value.
+    """Desfaz uma sugestão já aplicada — usada quando uma decisão 'aceita' muda
+    pra outra coisa (ou a sugestão aceita é apagada). Espelho do
+    _apply_suggestion, mas restaura o valor_anterior em vez de aplicar o proposto.
 
     Só reverte se o campo ainda tiver o valor que a sugestão aplicou: se
     alguém editou aquilo à mão depois da aceitação, restaurar cegamente o
@@ -213,6 +225,7 @@ def _revert_suggestion(db, db_card, campo_alvo, valor_anterior, usuario, autor_s
     return False
 
 
+# aceita (com prazo) ou recusa (com motivo), inclusive mudar decisão já tomada — precisa decidir_sugestoes
 @router.patch("/cards/{card_id}/suggestions/{suggestion_id}")
 def decide_suggestion(card_id: str, suggestion_id: str, body: SuggestionDecision, db: Session = Depends(get_db), current_user: UserDB = Depends(require_permission("decidir_sugestoes"))):
     if body.status not in ("aceita", "rejeitada"):
@@ -235,13 +248,13 @@ def decide_suggestion(card_id: str, suggestion_id: str, body: SuggestionDecision
     meaningful = False
     aplicou = reverteu = False
 
-    # Leaving 'aceita' for something else undoes whatever field change was applied.
+    # Saindo de 'aceita' pra outra coisa: desfaz a mudança que tinha sido aplicada.
     if status_anterior == "aceita" and body.status != "aceita" and sugestao.campo_alvo and sugestao.valor_anterior is not None:
         if _revert_suggestion(db, db_card, sugestao.campo_alvo, sugestao.valor_anterior, current_user.nome, sugestao.autor, sugestao.valor_proposto):
             meaningful = reverteu = True
         sugestao.valor_anterior = None
 
-    # Entering 'aceita' from anything else applies the proposed value.
+    # Entrando em 'aceita' vindo de outra coisa: aplica o valor proposto.
     if body.status == "aceita" and status_anterior != "aceita" and sugestao.campo_alvo:
         changed, old_val = _apply_suggestion(db, db_card, sugestao.campo_alvo, sugestao.valor_proposto, current_user.nome, sugestao.autor)
         if changed:
@@ -270,6 +283,7 @@ def decide_suggestion(card_id: str, suggestion_id: str, body: SuggestionDecision
     return {"ok": True}
 
 
+# apaga sugestão (vai pra lixeira; se aceita, desfaz o que aplicou) — precisa decidir_sugestoes
 @router.delete("/cards/{card_id}/suggestions/{suggestion_id}")
 def delete_suggestion(card_id: str, suggestion_id: str, db: Session = Depends(get_db), current_user: UserDB = Depends(require_permission("decidir_sugestoes"))):
     sugestao = db.query(SuggestionDB).filter(SuggestionDB.id == suggestion_id, SuggestionDB.card_id == card_id).first()

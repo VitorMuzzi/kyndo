@@ -39,13 +39,16 @@ class Conflito(Exception):
     """Desfazer passaria por cima de algo que mudou depois — ou não é possível."""
 
 
+# ação do log -> campo simples do card que ela mexe
 ACAO_DO_CAMPO = {acao: campo for campo, acao in SIMPLE_CARD_FIELDS}
+# nome amigável do campo pras mensagens de conflito
 ROTULO_CAMPO = {
     "titulo": "O título", "descricao": "A descrição", "status": "A coluna", "prioridade": "A prioridade",
     "prazo": "O prazo", "github_url": "O link do GitHub",
 }
 
 
+# data ISO -> "dd/mm/aaaa hh:mm" pras mensagens
 def _fmt(iso):
     try:
         return datetime.fromisoformat(iso).strftime("%d/%m/%Y %H:%M")
@@ -53,10 +56,12 @@ def _fmt(iso):
         return iso or ""
 
 
+# cópia profunda via JSON (também normaliza pra comparar com o que veio do banco)
 def _copia(x):
     return json.loads(json.dumps(x))
 
 
+# contexto de um desfazer: o log alvo, quem está desfazendo e a mensagem de resposta
 class _Ctx:
     def __init__(self, db, log, usuario):
         self.db = db
@@ -66,6 +71,7 @@ class _Ctx:
         self.r = log.reversao or {}
         self.mensagem = "Alteração desfeita."
 
+    # grava o próprio desfazer na auditoria (vira algo que dá pra refazer)
     def registrar(self, card_id, titulo, acao, **kw):
         kw.setdefault("detalhe", f"desfez: {self.log.usuario} em {_fmt(self.log.data)}")
         _mk_log(self.db, card_id, titulo, self.nome, acao, **kw)
@@ -76,6 +82,7 @@ class _Ctx:
         q = q.filter(AuditLogDB.card_id == card_id) if card_id else q.filter(AuditLogDB.alvo_id == alvo_id)
         return q.order_by(AuditLogDB.data.desc()).all()
 
+    # " — por fulano em data" do registro posterior mais recente que passa no filtro, ou ""
     def por_quem(self, card_id=None, alvo_id=None, filtro=lambda log: True):
         for log in self.posteriores(card_id, alvo_id):
             if filtro(log):
@@ -83,6 +90,7 @@ class _Ctx:
         return ""
 
 
+# pega o card do log (ou o dado); se está na lixeira, não dá pra desfazer
 def _card(ctx, card_id=None):
     card = ctx.db.query(CardDB).filter(CardDB.id == (card_id or ctx.log.card_id)).first()
     if card is None:
@@ -90,11 +98,13 @@ def _card(ctx, card_id=None):
     return card
 
 
+# marca o card como alterado (acende o "não visto" pros outros)
 def _mexeu(card):
     card.alteracoes = (card.alteracoes or 0) + 1
     card.updated_em = datetime.now().isoformat()
 
 
+# item da lixeira apontado pelo log; some se já foi recuperado ou purgado
 def _da_lixeira(ctx):
     item = ctx.db.query(LixeiraDB).filter(LixeiraDB.id == ctx.r.get("lixeira_id")).first()
     if item is None:
@@ -110,12 +120,14 @@ def _exigir_coluna_visivel(ctx, col_id):
         raise Conflito("O card voltaria para uma coluna que você não pode ver.")
 
 
+# coluna existe e não está arquivada?
 def _coluna_ativa(db, col_id):
     return db.query(ColumnDB).filter(ColumnDB.id == col_id, ColumnDB.arquivado == False).first()  # noqa: E712
 
 
 # ------------------------------------------------------------ campos do card
 
+# volta um campo simples (título, descrição, coluna, prioridade, prazo, GitHub)
 def _desfazer_campo(ctx):
     card = _card(ctx)
     acao = ctx.log.acao
@@ -135,14 +147,17 @@ def _desfazer_campo(ctx):
         antes = "Normal"
     if campo in ("titulo", "descricao"):
         antes = antes or ""
+    # prazo/GitHub vazios voltam como None; o resto volta como está
     setattr(card, campo, antes or (None if campo in ("prazo", "github_url") else antes))
     _mexeu(card)
     ctx.registrar(card.id, card.titulo, acao, valor_antigo=atual or None, valor_novo=antes or None,
                   reversao={"campo": campo, "antes": atual, "depois": getattr(card, campo)})
 
 
+# volta a lista de responsáveis do card
 def _desfazer_responsaveis(ctx):
     card = _card(ctx)
+    # registro antigo sem `reversao`: tira os nomes do texto "a, b, c" do log
     separar = lambda v: [n.strip() for n in (v or "").split(",") if n.strip()]  # noqa: E731
     antes = ctx.r.get("antes", separar(ctx.log.valor_antigo))
     depois = ctx.r.get("depois", separar(ctx.log.valor_novo))
@@ -150,13 +165,14 @@ def _desfazer_responsaveis(ctx):
     quem = ctx.por_quem(card.id, filtro=lambda l: l.acao == "responsaveis_alterados")
     if quem or sorted(atual) != sorted(depois):
         raise Conflito(f"Os responsáveis foram alterados de novo depois{quem}.")
-    card.responsaveis = antes or [card.autor]
+    card.responsaveis = antes or [card.autor]  # card nunca fica sem responsável
     _mexeu(card)
     ctx.registrar(card.id, card.titulo, "responsaveis_alterados",
                   valor_antigo=", ".join(sorted(atual)) or None, valor_novo=", ".join(sorted(card.responsaveis)) or None,
                   reversao={"antes": atual, "depois": list(card.responsaveis)})
 
 
+# fotografia da configuração de recorrência do card
 def _recorrencia_de(card):
     return {
         "recorrente": bool(card.recorrente), "recorrencia_dias": card.recorrencia_dias,
@@ -165,6 +181,7 @@ def _recorrencia_de(card):
     }
 
 
+# volta a recorrência como era (ligada/desligada, intervalo, coluna)
 def _desfazer_recorrencia(ctx):
     card = _card(ctx)
     antes, depois = ctx.r["antes"], ctx.r["depois"]
@@ -195,6 +212,7 @@ def _sem_versao(checklist):
     return limpo
 
 
+# desfaz o reinício automático da tarefa recorrente (volta etapas e coluna) — ou refaz
 def _desfazer_reinicio(ctx):
     card = _card(ctx)
     antes, depois = ctx.r["antes"], ctx.r["depois"]
@@ -212,6 +230,7 @@ def _desfazer_reinicio(ctx):
 
 # ------------------------------------------------------------ etapas
 
+# prefixos de ação que mexem nas etapas (usado com startswith)
 ACOES_DE_ETAPA = ("etapa", "subetapa", "tarefa_recorrente", "reinicio_recorrente")
 
 def _localizar(checklist, item_id):
@@ -225,6 +244,7 @@ def _localizar(checklist, item_id):
     return None
 
 
+# ids de todas as etapas e sub-etapas
 def _todos_ids(checklist):
     ids = set()
     for item in checklist:
@@ -233,6 +253,7 @@ def _todos_ids(checklist):
     return ids
 
 
+# lista onde o item mora (raiz ou sub-etapas do pai); None se o pai sumiu
 def _lista(checklist, pai_id):
     if pai_id is None:
         return checklist
@@ -243,6 +264,7 @@ def _lista(checklist, pai_id):
     return None
 
 
+# põe de volta logo depois do vizinho de antes; se ele sumiu, usa o índice antigo
 def _inserir(lista, novo, indice, anterior_id):
     if anterior_id is None:
         lista.insert(0, novo)
@@ -254,6 +276,7 @@ def _inserir(lista, novo, indice, anterior_id):
     lista.insert(min(indice if indice is not None else len(lista), len(lista)), novo)
 
 
+# mesma etapa, ignorando contadores de leitura
 def _igual(a, b):
     return _sem_versao([a]) == _sem_versao([b])
 
@@ -272,6 +295,7 @@ def _quem_mexeu_no_item(ctx, card_id, item_id, acoes=None):
     return ctx.por_quem(card_id, filtro=toca)
 
 
+# tira a etapa/sub-etapa criada — só se ela continua igual à da criação
 def _desfazer_criacao_etapa(ctx):
     card = _card(ctx)
     checklist = _copia(card.checklist or [])
@@ -293,6 +317,7 @@ def _desfazer_criacao_etapa(ctx):
     ctx.registrar(card.id, card.titulo, acao, reversao={"pai_id": pai_id, "item": atual, "indice": indice, "anterior_id": anterior})
 
 
+# devolve a etapa/sub-etapa excluída pro mesmo lugar
 def _desfazer_exclusao_etapa(ctx):
     card = _card(ctx)
     checklist = _copia(card.checklist or [])
@@ -312,6 +337,7 @@ def _desfazer_exclusao_etapa(ctx):
     ctx.registrar(card.id, card.titulo, acao, reversao={"pai_id": pai_id, "item": item})
 
 
+# acha a etapa do log no checklist ou dá conflito
 def _item_existente(ctx, card, checklist):
     achado = _localizar(checklist, ctx.r["item_id"])
     if achado is None:
@@ -319,6 +345,7 @@ def _item_existente(ctx, card, checklist):
     return achado
 
 
+# volta o texto da etapa/sub-etapa
 def _desfazer_texto_etapa(ctx):
     card = _card(ctx)
     checklist = _copia(card.checklist or [])
@@ -334,6 +361,7 @@ def _desfazer_texto_etapa(ctx):
                   reversao={"item_id": item["id"], "antes": atual, "depois": ctx.r["antes"]})
 
 
+# desfaz concluir/reabrir (volta concluido e concluidoPor)
 def _desfazer_conclusao(ctx):
     card = _card(ctx)
     checklist = _copia(card.checklist or [])
@@ -359,6 +387,7 @@ _ROTULO_CAMPO_DA_ETAPA = {"notas": "A descrição foi alterada", "responsavel": 
                           "prazo": "O prazo foi alterado"}
 
 
+# fábrica: monta o tratador de desfazer pra um campo da etapa (descrição, responsável ou prazo)
 def _desfazer_campo_da_etapa(sufixo):
     campo = CAMPOS_DA_ETAPA[sufixo]
     acoes = (f"etapa_{sufixo}", f"subetapa_{sufixo}")
@@ -376,6 +405,7 @@ def _desfazer_campo_da_etapa(sufixo):
         else:
             item.pop(campo, None)
         if campo == "notas":
+            # descrição mudou: sobe a versão pra quem já leu ver como nova
             item["notas_versao"] = (item.get("notas_versao") or 0) + 1
         card.checklist = checklist
         _mexeu(card)
@@ -385,6 +415,7 @@ def _desfazer_campo_da_etapa(sufixo):
     return tratador
 
 
+# desfaz indentar/desindentar/trocar de pai: devolve a etapa ao lugar de antes
 def _desfazer_movimento(ctx):
     card = _card(ctx)
     checklist = _copia(card.checklist or [])
@@ -399,6 +430,7 @@ def _desfazer_movimento(ctx):
     if destino is None:
         raise Conflito("A etapa-mãe de antes não existe mais.")
     _lista(checklist, pai_atual).pop(indice_atual)
+    # virando etapa ganha lista de sub-etapas; virando sub-etapa fica só com os campos de sub-etapa
     if destino_pai is None:
         movido = {**item, "subetapas": item.get("subetapas") or []}
     else:
@@ -417,6 +449,7 @@ def _desfazer_movimento(ctx):
         "item_id": item["id"], "antes": {"pai_id": pai_atual, "indice": indice_atual}, "depois": {"pai_id": destino_pai}})
 
 
+# ordem de leitura achatada (etapa, sub-etapas dela, próxima etapa...)
 def _sequencia(checklist):
     seq = []
     for item in checklist:
@@ -425,6 +458,7 @@ def _sequencia(checklist):
     return seq
 
 
+# volta a ordem das etapas como era
 def _desfazer_reordenacao(ctx):
     card = _card(ctx)
     checklist = _copia(card.checklist or [])
@@ -444,6 +478,7 @@ def _desfazer_reordenacao(ctx):
 
 # ------------------------------------------------------------ comentários
 
+# tira o comentário adicionado (só se não foi editado)
 def _desfazer_comentario_adicionado(ctx):
     card = _card(ctx)
     comentarios = _copia(card.comentarios or [])
@@ -460,6 +495,7 @@ def _desfazer_comentario_adicionado(ctx):
                   reversao={"comentario": snap, "indice": indice, "anterior_id": anterior})
 
 
+# devolve o comentário removido pro mesmo lugar
 def _desfazer_comentario_removido(ctx):
     card = _card(ctx)
     comentarios = _copia(card.comentarios or [])
@@ -491,6 +527,7 @@ def _desfazer_existencia_card(ctx):
     ctx.registrar(card.id, card.titulo, "card_excluido", lixeira_id=lixeira_id, reversao={"lixeira_id": lixeira_id})
 
 
+# tira o card da lixeira
 def _desfazer_exclusao_card(ctx):
     item = _da_lixeira(ctx)
     card, aviso = recuperar_card(ctx.db, item.dados)
@@ -499,6 +536,8 @@ def _desfazer_exclusao_card(ctx):
     ctx.registrar(card.id, card.titulo, "card_restaurado", detalhe=aviso or f"recuperou o card excluído por {ctx.log.usuario}")
 
 
+# separa de novo os cards fundidos: recria a origem, devolve o destino como era
+# e leva de volta as linhas que a fusão moveu (fotografia em card_merge.py)
 def _desfazer_fusao(ctx):
     r = ctx.r
     destino = ctx.db.query(CardDB).filter(CardDB.id == r["destino_id"]).first()
@@ -525,6 +564,7 @@ def _desfazer_fusao(ctx):
     _exigir_coluna_visivel(ctx, origem.status)
     ctx.db.add(origem)
 
+    # só move de volta o que ainda está no destino
     m = r["movidos"]
     for model, chave in ((AttachmentDB, "anexos"), (SuggestionDB, "sugestoes"), (UserNoteDB, "notas"),
                          (DrawingDB, "desenhos"), (AuditLogDB, "logs")):
@@ -552,6 +592,7 @@ def _desfazer_fusao(ctx):
 
 # ------------------------------------------------------------ itens de uma linha
 
+# fábrica: tratador que tira da lixeira um item simples (anexo, tempo, nota, desenho, sugestão)
 def _desfazer_exclusao_linha(tipo, acao_restaurada):
     def tratador(ctx):
         item = _da_lixeira(ctx)
@@ -559,6 +600,7 @@ def _desfazer_exclusao_linha(tipo, acao_restaurada):
         if tipo == "tempo" and dados["linha"].get("fim") is None:
             # Cronômetro apagado enquanto rodava volta parado no momento da exclusão.
             dados = {"linha": {**dados["linha"], "fim": item.excluido_em}}
+        # sugestão aceita cuja exclusão desfez o que ela aplicou: aplica de novo
         if tipo == "sugestao" and ctx.r.get("reverteu"):
             _reaplicar_sugestao(ctx, dados["linha"])
         linha = recuperar_linha(ctx.db, tipo, dados)
@@ -575,14 +617,17 @@ def _desfazer_exclusao_linha(tipo, acao_restaurada):
     return tratador
 
 
+# fábrica: tratador que manda pra lixeira um item simples criado/recuperado
 def _desfazer_existencia_linha(tipo, model, acao_excluida):
     def tratador(ctx):
+        # o id vem em chaves diferentes conforme quem gravou o log
         rid = ctx.r.get("id") or ctx.r.get("anexo_id") or ctx.r.get("sug_id")
         row = ctx.db.query(model).filter(model.id == rid).first()
         if row is None:
             raise Conflito("Este item já não existe mais.")
         if "linha" in ctx.r and _copia(linha_para_dict(row)) != ctx.r["linha"]:
             raise Conflito("O item foi alterado depois de recuperado — desfazer apagaria essas alterações.")
+        # sugestão tem caminho próprio: apagar_sugestao já desfaz o que ela aplicou e registra no log
         if tipo == "sugestao":
             card = _card(ctx, row.card_id)
             if ctx.log.acao == "sugestao_criada" and row.status != "pendente":
@@ -609,6 +654,7 @@ def _desfazer_existencia_linha(tipo, model, acao_excluida):
 
 # ------------------------------------------------------------ sugestões
 
+# valor atual do que a sugestão mexe: campo do card ou "etapa:<id>" (texto da etapa)
 def _valor_alvo(card, campo_alvo):
     if campo_alvo.startswith("etapa:"):
         achado = _localizar(card.checklist or [], campo_alvo.split(":", 1)[1])
@@ -616,6 +662,7 @@ def _valor_alvo(card, campo_alvo):
     return getattr(card, campo_alvo)
 
 
+# grava `valor` no alvo da sugestão e loga como edição normal (dá pra desfazer)
 def _definir_alvo(ctx, card, campo_alvo, valor):
     atual = _valor_alvo(card, campo_alvo)
     if campo_alvo.startswith("etapa:"):
@@ -643,6 +690,7 @@ def _reaplicar_sugestao(ctx, linha):
     _definir_alvo(ctx, card, linha["campo_alvo"], linha["valor_proposto"])
 
 
+# desfaz aceitar/rejeitar sugestão: volta o status e, se ela tinha aplicado algo, desaplica
 def _desfazer_decisao(ctx):
     r = ctx.r
     sug = ctx.db.query(SuggestionDB).filter(SuggestionDB.id == r["sug_id"]).first()
@@ -663,6 +711,7 @@ def _desfazer_decisao(ctx):
     for campo, valor in r["antes"].items():
         setattr(sug, campo, valor)
     ctx.mensagem = f'A sugestão voltou para "{sug.status}".'
+    # aplicou/reverteu trocam de lugar: refazer faz o contrário deste desfazer
     ctx.registrar(card.id, card.titulo, "sugestao_decisao_desfeita", reversao={
         "sug_id": sug.id, "antes": r["depois"], "depois": r["antes"],
         "aplicou": bool(r.get("reverteu")), "reverteu": bool(r.get("aplicou"))})
@@ -678,12 +727,14 @@ def _regra(funcao, *args):
         raise Conflito(e.detail)
 
 
+# mexer em quem tem o cargo protegido (Superadmin) só sendo Superadmin
 def _checar_superadmin(ctx, alvo_ids_de_cargo):
     protegidos = {r.id for r in ctx.db.query(RoleDB).filter(RoleDB.protegido == True).all()}  # noqa: E712
     if protegidos & set(alvo_ids_de_cargo) and not is_superadmin(ctx.db, ctx.usuario):
         raise Conflito("Só um Superadmin pode mexer em quem tem o cargo Superadmin.")
 
 
+# desfaz criar/recuperar usuário: manda a conta pra lixeira se ela não foi usada
 def _desfazer_existencia_usuario(ctx):
     user = ctx.db.query(UserDB).filter(UserDB.id == ctx.r.get("user_id")).first()
     if user is None:
@@ -708,6 +759,7 @@ def _desfazer_existencia_usuario(ctx):
                   lixeira_id=lixeira_id, reversao={"lixeira_id": lixeira_id})
 
 
+# volta o nome antigo do usuário (em todo lugar, via renomear.py)
 def _desfazer_renomeacao(ctx):
     r = ctx.r
     user = ctx.db.query(UserDB).filter(UserDB.id == r["user_id"]).first()
@@ -725,6 +777,7 @@ def _desfazer_renomeacao(ctx):
                   reversao={"user_id": user.id, "antes": r["depois"], "depois": r["antes"]})
 
 
+# volta o e-mail antigo do usuário (trocar_email já registra na auditoria)
 def _desfazer_email(ctx):
     from routers.emails import trocar_email, validar_email
     r = ctx.r
@@ -740,6 +793,7 @@ def _desfazer_email(ctx):
     trocar_email(ctx.db, user, antes, ctx.usuario, detalhe=f"desfez: {ctx.log.usuario} em {_fmt(ctx.log.data)}")
 
 
+# volta a configuração dos e-mails automáticos
 def _desfazer_config_emails(ctx):
     import notificacoes
     r = ctx.r
@@ -751,6 +805,7 @@ def _desfazer_config_emails(ctx):
                   alvo_id=notificacoes.CHAVE_MODOS, reversao={"antes": r["depois"], "depois": r["antes"]})
 
 
+# tira o usuário da lixeira
 def _desfazer_exclusao_usuario(ctx):
     item = _da_lixeira(ctx)
     _checar_superadmin(ctx, item.dados.get("cargos") or [])
@@ -761,6 +816,7 @@ def _desfazer_exclusao_usuario(ctx):
                   reversao={"user_id": user.id, "senha_versao": user.senha_versao})
 
 
+# volta os cargos que o usuário tinha (passando pelas mesmas regras do router de cargos)
 def _desfazer_cargos_do_usuario(ctx):
     r = ctx.r
     user = ctx.db.query(UserDB).filter(UserDB.id == r["user_id"]).first()
@@ -785,6 +841,7 @@ def _desfazer_cargos_do_usuario(ctx):
                   reversao={"user_id": user.id, "antes": atual, "depois": sorted(r["antes"])})
 
 
+# desfaz criar/recuperar cargo: manda pra lixeira se ninguém mexeu nele depois
 def _desfazer_existencia_cargo(ctx):
     role = ctx.db.query(RoleDB).filter(RoleDB.id == ctx.r.get("role_id")).first()
     if role is None:
@@ -806,6 +863,7 @@ def _desfazer_existencia_cargo(ctx):
                   lixeira_id=lixeira_id, reversao={"lixeira_id": lixeira_id})
 
 
+# volta nome/permissões/colunas do cargo como eram
 def _desfazer_alteracao_cargo(ctx):
     r = ctx.r
     role = ctx.db.query(RoleDB).filter(RoleDB.id == r["role_id"]).first()
@@ -826,6 +884,7 @@ def _desfazer_alteracao_cargo(ctx):
                   reversao={"role_id": role.id, "antes": atual, "depois": r["antes"]})
 
 
+# tira o cargo da lixeira (quem desfaz precisa poder conceder as permissões dele)
 def _desfazer_exclusao_cargo(ctx):
     item = _da_lixeira(ctx)
     cargo = item.dados["cargo"]
@@ -840,6 +899,7 @@ def _desfazer_exclusao_cargo(ctx):
 
 # ------------------------------------------------------------ colunas
 
+# coluna do log ou conflito
 def _coluna(ctx):
     col = ctx.db.query(ColumnDB).filter(ColumnDB.id == ctx.r.get("col_id")).first()
     if col is None:
@@ -847,6 +907,7 @@ def _coluna(ctx):
     return col
 
 
+# desfaz criar coluna: arquiva (não apaga), e só se estiver vazia
 def _desfazer_criacao_coluna(ctx):
     col = _coluna(ctx)
     if ctx.db.query(CardDB).filter(CardDB.status == col.id).count():
@@ -861,6 +922,7 @@ def _desfazer_criacao_coluna(ctx):
                   reversao={"col_id": col.id, "antes": antes, "depois": coluna_de(col)})
 
 
+# volta a coluna como era (inclui desarquivar)
 def _desfazer_alteracao_coluna(ctx):
     col = _coluna(ctx)
     quem = ctx.por_quem(alvo_id=col.id)
@@ -876,6 +938,7 @@ def _desfazer_alteracao_coluna(ctx):
 
 # ------------------------------------------------------------ tabela
 
+# ação do log -> função que desfaz. Desfazer de um desfazer (refazer) cai no mesmo tratador.
 TRATADORES = {
     **{acao: _desfazer_campo for acao in ACAO_DO_CAMPO},
     "responsaveis_alterados": _desfazer_responsaveis,
@@ -940,6 +1003,7 @@ TRATADORES = {
 # valores do próprio log bastam.
 SEM_REVERSAO_OK = set(ACAO_DO_CAMPO) | {"responsaveis_alterados", "card_criado"}
 
+# ações que são exclusões (o desfazer delas recupera da lixeira)
 EXCLUSOES = {acao for acao in TRATADORES if acao.endswith(("_excluido", "_excluida", "_removido", "_apagada", "_apagado"))}
 
 
@@ -975,6 +1039,7 @@ PERMISSAO_POR_ALVO = {"usuario": "gerenciar_usuarios", "cargo": "gerenciar_cargo
                       "config": "configurar_emails"}
 
 
+# permissão a mais que este desfazer exige (além de restaurar_alteracoes), ou None
 def permissao_extra(log):
     if log.acao == "cargos_do_usuario_alterados":
         return "gerenciar_cargos"

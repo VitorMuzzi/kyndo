@@ -1,3 +1,5 @@
+// Modal de modelos de relatório (textos prontos com campos tipo {data}).
+// Cada usuário cuida dos seus.
 import React, { useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import { API, authFetch } from '../api.js';
@@ -11,17 +13,21 @@ const CAMPOS_MODELO = [
   { campo: '{resumo}', dica: 'os cards do dia, com tempo e etapas concluídas' },
 ];
 
+// classe dos inputs do editor
 const CAMPO = 'w-full p-2 bg-slate-950 text-slate-100 border border-slate-700 rounded-lg outline-none focus:border-emerald-500 text-sm';
 
 // Janela para criar, editar e apagar os modelos de relatório. `inicial`
 // abre já com um modelo novo preenchido (o "Salvar texto atual como modelo").
 export default function ModelosRelatorioModal({ modelos, onMudou, onFechar, inicial }) {
+  // modelo aberto no editor (id null = modelo novo)
   const [sel, setSel] = useState(() => (inicial ? { id: null, nome: '', conteudo: inicial } : modelos[0] || { id: null, nome: '', conteudo: '' }));
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
 
+  // troca o modelo do editor
   const abrir = (m) => { setSel(m); setErro(''); };
 
+  // cria (POST) ou atualiza (PUT) o modelo aberto
   const salvar = async () => {
     setErro('');
     setSalvando(true);
@@ -34,6 +40,7 @@ export default function ModelosRelatorioModal({ modelos, onMudou, onFechar, inic
     onMudou();
   };
 
+  // apaga o modelo aberto e pula pro próximo da lista
   const apagar = async () => {
     if (!sel.id || !confirm(`Apagar o modelo "${sel.nome}"?`)) return;
     const res = await authFetch(`${API}/relatorios/modelos/${sel.id}`, { method: 'DELETE' });
@@ -43,6 +50,7 @@ export default function ModelosRelatorioModal({ modelos, onMudou, onFechar, inic
     onMudou();
   };
 
+  // põe o campo no fim do texto, com espaço antes se precisar
   const inserirCampo = (campo) => setSel(s => ({ ...s, conteudo: `${s.conteudo}${s.conteudo && !/\s$/.test(s.conteudo) ? ' ' : ''}${campo}` }));
 
   return (
@@ -54,7 +62,7 @@ export default function ModelosRelatorioModal({ modelos, onMudou, onFechar, inic
         </div>
 
         <div className="flex-1 min-h-0 flex flex-col md:flex-row">
-          {/* Lista */}
+          {/* Lista dos modelos */}
           <div className="md:w-56 shrink-0 border-b md:border-b-0 md:border-r border-slate-800 p-3 space-y-1 overflow-y-auto custom-scrollbar max-h-40 md:max-h-none">
             <button onClick={() => abrir({ id: null, nome: '', conteudo: '' })}
               className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-bold transition-colors ${!sel.id ? 'bg-emerald-500/10 text-emerald-300' : 'text-slate-300 hover:bg-white/5'}`}>
@@ -81,6 +89,7 @@ export default function ModelosRelatorioModal({ modelos, onMudou, onFechar, inic
                 placeholder={'Ex.:\nRelatório de {data}\n\nO que fiz:\n{resumo}\n\nPendências:\n- '}
                 className={`${CAMPO} min-h-[220px] leading-relaxed resize-y`}/>
             </div>
+            {/* botões dos campos automáticos */}
             <div className="space-y-1">
               <div className="text-[11px] text-slate-500">Campos preenchidos sozinhos ao usar o modelo — clique para inserir:</div>
               <div className="flex flex-wrap gap-1.5">

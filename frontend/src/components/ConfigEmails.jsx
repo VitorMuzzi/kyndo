@@ -1,7 +1,10 @@
+// Configurações > E-mails: status do SMTP, e-mail de teste e
+// liga/desliga/obriga cada aviso automático pra todo mundo.
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, AlertTriangle, Send } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 
+// os 3 modos possíveis de cada aviso (botões da direita)
 const MODOS = [
   { val: 'opcional', label: 'Opcional', dica: 'cada pessoa escolhe; vem ligado' },
   { val: 'obrigatorio', label: 'Obrigatório', dica: 'ninguém desliga: no mínimo dos próprios cards (cada um pode ampliar)' },
@@ -11,14 +14,16 @@ const MODOS = [
 // Aba "E-mails" das Configurações (permissão configurar_emails): situação do
 // envio, e-mail de teste e o modo de cada aviso automático.
 export default function ConfigEmails() {
-  const [config, setConfig] = useState(null);
+  const [config, setConfig] = useState(null);   // { configurado, remetente, url, tipos } do servidor
   const [erro, setErro] = useState('');
-  const [teste, setTeste] = useState({ enviando: false, msg: '', ok: false });
+  const [teste, setTeste] = useState({ enviando: false, msg: '', ok: false });  // estado do e-mail de teste
 
+  // carrega a configuração ao abrir a aba
   useEffect(() => {
     authFetch(`${API}/config/emails`).then(r => (r.ok ? r.json() : null)).then(setConfig);
   }, []);
 
+  // muda o modo de um aviso; o servidor devolve a config inteira atualizada
   const mudarModo = async (tipo, modo) => {
     setErro('');
     const res = await authFetch(`${API}/config/emails`, { method: 'PUT', body: JSON.stringify({ modos: { [tipo]: modo } }) });
@@ -27,6 +32,7 @@ export default function ConfigEmails() {
     setConfig(data);
   };
 
+  // manda um e-mail de teste pra quem está logado
   const enviarTeste = async () => {
     setTeste({ enviando: true, msg: '', ok: false });
     const res = await authFetch(`${API}/config/emails/teste`, { method: 'POST' });
@@ -38,6 +44,7 @@ export default function ConfigEmails() {
 
   return (
     <div className="space-y-6">
+      {/* caixa de status do envio (verde = ok, amarelo = falta configurar) */}
       <div className={`p-4 rounded-xl border text-sm space-y-1 ${config.configurado ? 'border-emerald-500/30 bg-emerald-500/10' : 'border-amber-500/30 bg-amber-500/10'}`}>
         <div className={`flex items-center gap-2 font-bold ${config.configurado ? 'text-emerald-300' : 'text-amber-300'}`}>
           {config.configurado ? <CheckCircle2 size={16}/> : <AlertTriangle size={16}/>}
@@ -61,6 +68,7 @@ export default function ConfigEmails() {
         )}
       </div>
 
+      {/* lista de avisos, com o nome do grupo quando ele muda */}
       <div className="space-y-2">
         <h3 className="text-sm font-black text-slate-300 uppercase tracking-widest">Avisos automáticos</h3>
         {config.tipos.map((t, i) => (

@@ -18,6 +18,7 @@ from models import (
     RoleDB, SuggestionDB, TimeEntryDB, UserDB, UserNoteDB, UserRoleDB,
 )
 
+# quanto tempo o item fica na lixeira antes de sumir de vez
 PRAZO_DIAS = 30
 
 
@@ -25,19 +26,23 @@ class RecuperacaoImpossivel(Exception):
     """O item não pode voltar sem passar por cima de algo que existe agora."""
 
 
+# fotografa uma linha do banco num dict (todas as colunas)
 def linha_para_dict(row):
     return {c.name: getattr(row, c.name) for c in row.__table__.columns}
 
 
+# caminho inverso: monta a linha de volta, ignorando chave que não é coluna
 def dict_para_linha(model, dados):
     colunas = {c.name for c in model.__table__.columns}
     return model(**{k: v for k, v in (dados or {}).items() if k in colunas})
 
 
+# quando o item excluído some de vez
 def expira_em(excluido_em_iso: str) -> datetime:
     return datetime.fromisoformat(excluido_em_iso) + timedelta(days=PRAZO_DIAS)
 
 
+# cria o registro na lixeira e devolve o id dele
 def _guardar(db, tipo, alvo_id, titulo, dados, usuario, card_id=None, dono_id=None):
     item = LixeiraDB(
         id=f"lix-{uuid.uuid4().hex[:12]}", tipo=tipo, alvo_id=alvo_id, titulo=titulo or "",
@@ -94,6 +99,7 @@ def recuperar_card(db, dados):
         aviso = f'A coluna original não existe mais — o card voltou para "{primeira.titulo}".'
         card.status = primeira.id
     db.add(card)
+    # devolve as dependências, pulando o que já existir de novo
     for r in dados.get("tempo") or []:
         if not db.query(TimeEntryDB).filter(TimeEntryDB.id == r["id"]).first():
             db.add(dict_para_linha(TimeEntryDB, r))
@@ -122,6 +128,7 @@ TIPOS_SIMPLES = {
 }
 
 
+# manda um item simples (anexo, sugestão, tempo, nota, desenho) pra lixeira. Não faz commit.
 def excluir_linha(db, tipo, row, usuario):
     model, titulo, card_de, dono_de = TIPOS_SIMPLES[tipo]
     dados = {"linha": linha_para_dict(row)}
@@ -130,6 +137,7 @@ def excluir_linha(db, tipo, row, usuario):
     return lixeira_id
 
 
+# devolve um item simples da lixeira; recusa se o card dele não existir mais
 def recuperar_linha(db, tipo, dados):
     model = TIPOS_SIMPLES[tipo][0]
     base = dados["linha"]
@@ -148,6 +156,7 @@ def recuperar_linha(db, tipo, dados):
 
 # ------------------------------------------------------------- usuário/cargo
 
+# manda o usuário pra lixeira junto com a lista de cargos dele
 def excluir_usuario(db, user, usuario):
     vinculos = db.query(UserRoleDB).filter(UserRoleDB.user_id == user.id).all()
     dados = {"usuario": linha_para_dict(user), "cargos": [v.role_id for v in vinculos]}
@@ -157,6 +166,8 @@ def excluir_usuario(db, user, usuario):
     return _guardar(db, "usuario", user.id, user.nome, dados, usuario)
 
 
+# devolve o usuário e os cargos que ainda existem.
+# Retorna (user, True se algum cargo não voltou).
 def recuperar_usuario(db, dados):
     base = dados["usuario"]
     if db.query(UserDB).filter(UserDB.id == base["id"]).first():
@@ -173,6 +184,7 @@ def recuperar_usuario(db, dados):
     return user, len(cargos) < len(dados.get("cargos") or [])
 
 
+# manda o cargo pra lixeira guardando quem tinha ele
 def excluir_cargo(db, role, usuario):
     vinculos = db.query(UserRoleDB).filter(UserRoleDB.role_id == role.id).all()
     dados = {"cargo": linha_para_dict(role), "usuarios": [v.user_id for v in vinculos]}
@@ -182,6 +194,7 @@ def excluir_cargo(db, role, usuario):
     return _guardar(db, "cargo", role.id, role.nome, dados, usuario)
 
 
+# devolve o cargo e reatribui a quem ainda existe. Retorna (role, ids dessas pessoas).
 def recuperar_cargo(db, dados):
     base = dados["cargo"]
     if db.query(RoleDB).filter(RoleDB.id == base["id"]).first():
@@ -198,6 +211,7 @@ def recuperar_cargo(db, dados):
 
 # ------------------------------------------------------------------- purga
 
+# nomes dos arquivos no disco que somem junto com este item
 def _arquivos(item: LixeiraDB):
     dados = item.dados or {}
     if item.tipo == "anexo":

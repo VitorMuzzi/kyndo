@@ -1,8 +1,10 @@
+"""Cronômetro dos cards: iniciar/parar, tempo por etapa e por pessoa, filtros e permissões."""
 from database import SessionLocal
 from models import TimeEntryDB
 from tests.conftest import auth, create_user
 
 
+# Cria um card e devolve o JSON.
 def _create_card(client, token, autor, **overrides):
     payload = {"titulo": "Card cronometrado", "status": "col-1", "autor": autor, **overrides}
     r = client.post("/cards", json=payload, headers=auth(token))
@@ -10,16 +12,19 @@ def _create_card(client, token, autor, **overrides):
     return r.json()
 
 
+# Liga o cronômetro no card (ou numa etapa dele).
 def _iniciar(client, token, card_id, item_id=None):
     return client.post(f"/cards/{card_id}/tempo/iniciar", json={"item_id": item_id}, headers=auth(token))
 
 
+# Cronômetro ligado do usuário (None se nenhum).
 def _atual(client, token):
     r = client.get("/tempo/atual", headers=auth(token))
     assert r.status_code == 200
     return r.json()
 
 
+# Resumo de tempo do card.
 def _tempo(client, token, card_id):
     r = client.get(f"/cards/{card_id}/tempo", headers=auth(token))
     assert r.status_code == 200, r.text
@@ -38,6 +43,7 @@ def _recuar_inicio(entry_id, segundos):
         db.close()
 
 
+# Liga, para e o tempo fica registrado no card.
 def test_start_and_stop_timer(client, admin_token):
     pessoa = create_user(client, admin_token, "crono_basico")
     card = _create_card(client, pessoa["token"], pessoa["nome"])
@@ -57,6 +63,7 @@ def test_start_and_stop_timer(client, admin_token):
     assert len(tempo["registros"]) == 1 and tempo["registros"][0]["fim"] is not None
 
 
+# Ligar em outro card desliga o anterior (um só rodando).
 def test_starting_another_timer_stops_the_previous_one(client, admin_token):
     pessoa = create_user(client, admin_token, "crono_troca")
     a = _create_card(client, pessoa["token"], pessoa["nome"], titulo="A")
@@ -73,6 +80,7 @@ def test_starting_another_timer_stops_the_previous_one(client, admin_token):
         db.close()
 
 
+# Cronômetro numa sub-etapa conta no tempo dela.
 def test_timer_on_a_step_counts_per_step(client, admin_token):
     pessoa = create_user(client, admin_token, "crono_etapa")
     card = _create_card(client, admin_token, "admin", checklist=[
@@ -102,6 +110,7 @@ def test_timer_accepts_step_not_saved_yet(client, admin_token):
     assert _atual(client, pessoa["token"])["etapa_texto"] == "Etapa nova"
 
 
+# Total por pessoa é público; os registros dos outros exigem permissão.
 def test_everyone_sees_time_per_person_but_entries_need_permission(client, admin_token):
     ana = create_user(client, admin_token, "crono_ana")
     bia = create_user(client, admin_token, "crono_bia")
@@ -124,6 +133,7 @@ def test_everyone_sees_time_per_person_but_entries_need_permission(client, admin
     assert {r["usuario"] for r in visao_admin["registros"]} == {"crono_ana", "crono_bia"}
 
 
+# Card em coluna escondida: cronômetro e tempo dão 404.
 def test_timer_respects_column_visibility(client, admin_token):
     restrito = create_user(client, admin_token, "crono_restrito")
     cargo = client.post("/roles", json={"nome": "So col-1 crono", "permissoes": {},
@@ -136,6 +146,7 @@ def test_timer_respects_column_visibility(client, admin_token):
     assert client.get(f"/cards/{escondido['id']}/tempo", headers=auth(restrito["token"])).status_code == 404
 
 
+# Só o dono apaga o próprio registro de tempo.
 def test_only_own_entry_can_be_deleted(client, admin_token):
     dono = create_user(client, admin_token, "crono_dono")
     outro = create_user(client, admin_token, "crono_outro")
@@ -147,6 +158,7 @@ def test_only_own_entry_can_be_deleted(client, admin_token):
     assert _atual(client, dono["token"]) is None
 
 
+# Registro encerrado pode ser ligado a uma etapa depois (só pelo dono).
 def test_finished_entry_can_be_linked_to_a_step_later(client, admin_token):
     dono = create_user(client, admin_token, "crono_vincula")
     outro = create_user(client, admin_token, "crono_vincula_outro")
@@ -171,6 +183,7 @@ def test_finished_entry_can_be_linked_to_a_step_later(client, admin_token):
     assert _tempo(client, dono["token"], card["id"])["por_etapa"] == {}
 
 
+# Excluir o card para o cronômetro que rodava nele.
 def test_deleting_card_removes_its_time_entries(client, admin_token):
     card = _create_card(client, admin_token, "admin")
     _iniciar(client, admin_token, card["id"])
@@ -178,6 +191,7 @@ def test_deleting_card_removes_its_time_entries(client, admin_token):
     assert _atual(client, admin_token) is None
 
 
+# Merge leva os registros de tempo pro destino.
 def test_merge_moves_time_entries_to_destination(client, admin_token):
     origem = _create_card(client, admin_token, "admin", titulo="Origem crono")
     destino = _create_card(client, admin_token, "admin", titulo="Destino crono")
@@ -191,11 +205,13 @@ def test_merge_moves_time_entries_to_destination(client, admin_token):
     assert [x["id"] for x in _tempo(client, admin_token, destino["id"])["registros"]] == [entry_id]
 
 
+# Superadmin já ganha as permissões novas (ver_tempo_equipe).
 def test_superadmin_gets_permissions_added_later(client):
     r = client.post("/login", json={"nome": "admin", "senha": "admin"})
     assert "ver_tempo_equipe" in r.json()["permissions"]
 
 
+# Grava um registro de tempo encerrado direto no banco.
 def _registro(user, card_id, inicio, minutos, item_id=None):
     from datetime import datetime, timedelta
     import uuid
@@ -209,6 +225,7 @@ def _registro(user, card_id, inicio, minutos, item_id=None):
         db.close()
 
 
+# Filtro por data e pessoa; sem permissão só filtra a si mesmo.
 def test_time_can_be_filtered_by_date_and_person(client, admin_token):
     ana = create_user(client, admin_token, "crono_filtro_ana")
     bia = create_user(client, admin_token, "crono_filtro_bia")
@@ -240,6 +257,7 @@ def test_time_can_be_filtered_by_date_and_person(client, admin_token):
     assert r.status_code == 403
 
 
+# Quadro marca o card que tem cronômetro rodando.
 def test_board_shows_cards_with_a_running_timer(client, admin_token):
     pessoa = create_user(client, admin_token, "crono_quadro")
     card = _create_card(client, admin_token, "admin")

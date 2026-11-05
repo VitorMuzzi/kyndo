@@ -1,27 +1,35 @@
+// Caixa de entrada dos relatórios que o gestor recebeu: lista à esquerda,
+// relatório aberto + conversa à direita.
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Inbox, MessageSquare } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 import { formatarData, userColor } from '../constants.jsx';
 import ConversaRelatorio from './ConversaRelatorio.jsx';
 
+// data/hora curta (dd/mm hh:mm)
 const dataHora = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
+// texto de como o relatório chegou (manual não mostra nada)
 const ORIGEM = { agendado: 'envio agendado', automatico: 'envio automático' };
 
 // Aba "Recebidos" dos Relatórios: o que mandaram para quem está olhando
 // (gestor). Abrir um relatório marca como lido; a resposta vai para quem escreveu.
 export default function RelatoriosRecebidos({ user, abrir, onLido }) {
-  const [lista, setLista] = useState(null);
+  const [lista, setLista] = useState(null);  // relatórios recebidos (null = carregando)
+  // relatório selecionado; `abrir` vem de um link/aviso e já abre um direto
   const [sel, setSel] = useState(abrir ? { autor_id: abrir.autor_id, data: abrir.data } : null);
-  const [detalhe, setDetalhe] = useState(null);
+  const [detalhe, setDetalhe] = useState(null);  // conteúdo + conversa do selecionado
 
   const carregarLista = () => authFetch(`${API}/relatorios/recebidos`).then(r => (r.ok ? r.json() : [])).then(setLista);
 
+  // carrega a lista e atualiza a cada 30s
   useEffect(() => {
     carregarLista();
     const t = setInterval(carregarLista, 30000);
     return () => clearInterval(t);
   }, []);
 
+  // abre o relatório selecionado (marca como lido) e busca respostas novas a cada 30s;
+  // `vivo` evita gravar resposta atrasada de um relatório que já foi trocado
   useEffect(() => {
     if (!sel) { setDetalhe(null); return; }
     let vivo = true;
@@ -40,6 +48,7 @@ export default function RelatoriosRecebidos({ user, abrir, onLido }) {
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 items-start">
+      {/* lista de recebidos — no celular some quando há um aberto */}
       <section className={`lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-3 ${sel ? 'hidden lg:block' : ''}`}>
         <h2 className="flex items-center gap-2 px-2 pb-2 text-base font-black text-white"><Inbox size={16} className="text-slate-400"/> Recebidos</h2>
         {lista === null ? <p className="px-2 text-sm text-slate-500">Carregando…</p>
@@ -47,6 +56,7 @@ export default function RelatoriosRecebidos({ user, abrir, onLido }) {
           <ul className="space-y-0.5 max-h-[70dvh] overflow-y-auto custom-scrollbar">
             {lista.map(r => {
               const ativo = sel?.autor_id === r.autor_id && sel?.data === r.data;
+              // bolinha verde: não lido ou com resposta nova
               const novo = !r.lido || r.mensagens_nao_lidas > 0;
               return (
                 <li key={`${r.autor_id}-${r.data}`}>
@@ -69,6 +79,7 @@ export default function RelatoriosRecebidos({ user, abrir, onLido }) {
         )}
       </section>
 
+      {/* relatório aberto + conversa com o autor */}
       <section className={`lg:col-span-3 bg-slate-900 border border-slate-800 rounded-2xl p-4 md:p-5 space-y-4 ${sel ? '' : 'hidden lg:block'}`}>
         {!sel ? <p className="text-sm text-slate-500">Escolha um relatório na lista.</p>
           : !detalhe ? <p className="text-sm text-slate-500">Carregando…</p> : (

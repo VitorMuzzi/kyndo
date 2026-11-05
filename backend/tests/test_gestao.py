@@ -1,3 +1,4 @@
+"""Tela de Gestão: horas por funcionário, quem está trabalhando agora, andamento dos cards."""
 from datetime import date, datetime, timedelta
 
 from database import SessionLocal
@@ -5,6 +6,7 @@ from models import TimeEntryDB
 from tests.conftest import auth, create_user
 
 
+# Cria um card (autor admin) e devolve o JSON.
 def _create_card(client, token, **overrides):
     payload = {"titulo": "Card da gestao", "status": "col-1", "autor": "admin", **overrides}
     r = client.post("/cards", json=payload, headers=auth(token))
@@ -26,6 +28,7 @@ def _registro(card_id, user, inicio, fim):
         db.close()
 
 
+# Cria um usuário com cargo de acesso à gestão.
 def _gestor(client, admin_token, nome, **cargo_extra):
     pessoa = create_user(client, admin_token, nome)
     cargo = client.post("/roles", json={"nome": f"Gestor {nome}", "permissoes": {"acessar_gestao": True}, **cargo_extra},
@@ -34,6 +37,7 @@ def _gestor(client, admin_token, nome, **cargo_extra):
     return pessoa
 
 
+# Sem acessar_gestao dá 403; com o cargo, entra.
 def test_gestao_requires_permission(client, admin_token):
     comum = create_user(client, admin_token, "gestao_sem_cargo")
     assert client.get("/gestao/visao-geral", headers=auth(comum["token"])).status_code == 403
@@ -43,6 +47,7 @@ def test_gestao_requires_permission(client, admin_token):
     assert client.get("/gestao/visao-geral", headers=auth(gestor["token"])).status_code == 200
 
 
+# Horas que viram o dia são cortadas no período pedido.
 def test_hours_are_clipped_to_the_period(client, admin_token):
     gestor = _gestor(client, admin_token, "gestao_gestor_corte")
     func = create_user(client, admin_token, "gestao_func_corte")
@@ -68,6 +73,7 @@ def test_hours_are_clipped_to_the_period(client, admin_token):
     assert ficha["por_card"][0]["card_id"] == card["id"]
 
 
+# Funcionário sem horas aparece com zero.
 def test_employee_without_hours_still_listed(client, admin_token):
     gestor = _gestor(client, admin_token, "gestao_gestor_zero")
     parado = create_user(client, admin_token, "gestao_func_parado")
@@ -76,6 +82,7 @@ def test_employee_without_hours_still_listed(client, admin_token):
     assert linha["segundos"] == 0 and linha["rodando"] is False
 
 
+# Cronômetro ligado aparece em "trabalhando agora".
 def test_running_timers_show_up(client, admin_token):
     gestor = _gestor(client, admin_token, "gestao_gestor_agora")
     func = create_user(client, admin_token, "gestao_func_agora")
@@ -91,6 +98,7 @@ def test_running_timers_show_up(client, admin_token):
     client.post("/tempo/parar", headers=auth(func["token"]))
 
 
+# Progresso conta etapas e sub-etapas; prazo vencido marca atrasado.
 def test_card_progress_and_overdue(client, admin_token):
     gestor = _gestor(client, admin_token, "gestao_gestor_andamento")
     card = _create_card(client, admin_token, titulo="Andamento", prazo="2000-01-01", responsaveis=["gestao_gestor_andamento"],
@@ -108,6 +116,7 @@ def test_card_progress_and_overdue(client, admin_token):
     assert any(c["id"] == card["id"] for c in ficha["cards_responsavel"])
 
 
+# Gestor restrito não vê cards nem horas de colunas escondidas.
 def test_gestao_respects_column_visibility(client, admin_token):
     gestor = _gestor(client, admin_token, "gestao_gestor_restrito", colunas_restritas=True, colunas_visiveis=["col-1"])
     func = create_user(client, admin_token, "gestao_func_escondido")
@@ -120,6 +129,7 @@ def test_gestao_respects_column_visibility(client, admin_token):
     assert next(f for f in dados["funcionarios"] if f["user_id"] == func["id"])["segundos"] == 0
 
 
+# Período inválido, invertido ou longo demais dá 400.
 def test_invalid_period_is_rejected(client, admin_token):
     gestor = _gestor(client, admin_token, "gestao_gestor_datas")
     h = auth(gestor["token"])
@@ -141,6 +151,7 @@ def test_permissions_refresh_without_new_login(client, admin_token):
     assert "acessar_gestao" in depois
 
 
+# Permissões novas aparecem no catálogo.
 def test_new_permissions_are_in_the_catalog(client, admin_token):
     chaves = {p["key"] for p in client.get("/permissions", headers=auth(admin_token)).json()}
     assert {"ver_tempo_equipe", "acessar_gestao", "restaurar_alteracoes"} <= chaves

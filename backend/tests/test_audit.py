@@ -1,8 +1,10 @@
+"""Auditoria e aviso de "não visto": o que gera log, o que acende o badge e o que não."""
 from database import SessionLocal
 from models import CardDB
 from tests.conftest import auth, create_user
 
 
+# Cria um card e devolve o JSON.
 def _create_card(client, token, autor, **overrides):
     payload = {"titulo": "Card teste", "status": "col-1", "autor": autor, **overrides}
     r = client.post("/cards", json=payload, headers=auth(token))
@@ -10,12 +12,14 @@ def _create_card(client, token, autor, **overrides):
     return r.json()
 
 
+# Busca um card na lista, como o usuário do token vê.
 def _get_card(client, token, card_id):
     r = client.get("/cards", headers=auth(token))
     assert r.status_code == 200
     return next(c for c in r.json() if c["id"] == card_id)
 
 
+# Salva o card mandando todos os campos (com overrides).
 def _put_card(client, token, card, **overrides):
     payload = {
         "titulo": card["titulo"], "descricao": card.get("descricao") or "",
@@ -31,6 +35,7 @@ def _put_card(client, token, card, **overrides):
     return {**payload, "id": card["id"]}
 
 
+# Lê o log de auditoria (opcionalmente de um card).
 def _audit_log(client, token, card_id=None):
     url = "/audit-log" + (f"?card_id={card_id}" if card_id else "")
     r = client.get(url, headers=auth(token))
@@ -38,6 +43,7 @@ def _audit_log(client, token, card_id=None):
     return r.json()
 
 
+# Trocar o título gera log e acende o badge pros outros.
 def test_title_edit_logs_and_badges(client, admin_token, maria, joao):
     card = _create_card(client, maria["token"], maria["nome"])
     _put_card(client, maria["token"], card, titulo="Novo Título")
@@ -50,11 +56,12 @@ def test_title_edit_logs_and_badges(client, admin_token, maria, joao):
     )
 
 
+# Excluir etapa só loga, não acende badge.
 def test_delete_etapa_does_not_badge_but_logs(client, admin_token, maria, joao):
-    # Checklist edits require the gerenciar_etapas permission (RBAC), which
-    # plain users like maria don't hold — perform these as admin_token
-    # (Superadmin, has every permission) so the test isolates audit/badge
-    # behavior instead of also exercising the permission gate.
+    # Mexer no checklist exige gerenciar_etapas (RBAC), que usuário comum
+    # como a maria não tem — por isso é feito com o admin_token
+    # (Superadmin, tem tudo), pra testar só auditoria/badge sem passar
+    # também pela trava de permissão.
     card = _create_card(client, maria["token"], maria["nome"])
     step = {"id": "sub-del-1", "texto": "Etapa 1", "concluido": False, "criador": maria["nome"]}
     card = _put_card(client, admin_token, card, checklist=[step])
@@ -67,6 +74,7 @@ def test_delete_etapa_does_not_badge_but_logs(client, admin_token, maria, joao):
     assert any(l["acao"] == "etapa_excluida" for l in logs)
 
 
+# Excluir etapa junto com edição de título ainda acende badge.
 def test_delete_etapa_plus_title_edit_still_badges(client, admin_token, maria, joao):
     card = _create_card(client, maria["token"], maria["nome"])
     step = {"id": "sub-del-2", "texto": "Etapa X", "concluido": False, "criador": maria["nome"]}
@@ -78,6 +86,7 @@ def test_delete_etapa_plus_title_edit_still_badges(client, admin_token, maria, j
     assert _get_card(client, joao["token"], card["id"])["nao_visto"] is True
 
 
+# Salvar sem mudar nada não loga nem acende badge.
 def test_noop_save_does_not_badge_or_log(client, admin_token, maria, joao):
     card = _create_card(client, maria["token"], maria["nome"])
     client.post(f"/cards/{card['id']}/seen", headers=auth(joao["token"]))
@@ -90,6 +99,7 @@ def test_noop_save_does_not_badge_or_log(client, admin_token, maria, joao):
     assert len(logs_after) == len(logs_before)
 
 
+# Prazo/GitHub de None pra "" não conta como alteração.
 def test_prazo_none_to_empty_does_not_spurious_log(client, admin_token, maria):
     card = _create_card(client, maria["token"], maria["nome"])
     db = SessionLocal()
@@ -107,15 +117,17 @@ def test_prazo_none_to_empty_does_not_spurious_log(client, admin_token, maria):
     assert len(logs_after) == len(logs_before)
 
 
+# Só superadmin lê o log de auditoria.
 def test_audit_log_requires_superadmin(client, admin_token, maria):
     assert client.get("/audit-log", headers=auth(maria["token"])).status_code == 403
     assert client.get("/audit-log", headers=auth(admin_token)).status_code == 200
 
 
+# Nota nova da etapa acende aviso; marcar visto apaga; quem editou não vê.
 def test_item_seen_clears_badge_and_editor_never_sees_own(client, admin_token, maria, joao):
-    # Same RBAC note as above: the checklist edit needs gerenciar_etapas, so it's
-    # done as admin_token here — the "editor never sees their own badge" check
-    # below is therefore about admin_token, not maria.
+    # Mesma observação de RBAC de cima: o checklist é editado com o admin_token,
+    # então o "quem editou nunca vê o próprio aviso" lá embaixo vale
+    # pro admin_token, não pra maria.
     card = _create_card(client, maria["token"], maria["nome"])
     step = {"id": "sub-notas-1", "texto": "Etapa com nota", "concluido": False, "criador": maria["nome"], "notas": "observação importante"}
     card = _put_card(client, admin_token, card, checklist=[step])
@@ -136,6 +148,7 @@ def test_item_seen_clears_badge_and_editor_never_sees_own(client, admin_token, m
     assert admin_item["notas_nao_vista"] is False
 
 
+# Mesmo aviso de nota vale pra sub-etapa, e é logado.
 def test_substep_description_badge_and_seen(client, admin_token, joao):
     sub = {"id": "s-desc", "texto": "Sub", "concluido": False}
     card = _create_card(client, admin_token, "admin", checklist=[{"id": "p", "texto": "Pai", "concluido": False, "subetapas": [sub]}])
@@ -152,6 +165,7 @@ def test_substep_description_badge_and_seen(client, admin_token, joao):
     assert any(l["acao"] == "subetapa_observacao_editada" for l in _audit_log(client, admin_token, card["id"]))
 
 
+# Responsável e prazo da etapa: inválidos somem, válidos são logados.
 def test_step_assignee_and_deadline_are_validated_and_logged(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin", checklist=[
         {"id": "p", "texto": "Pai", "concluido": False, "subetapas": [{"id": "s", "texto": "Sub", "concluido": False}]}])
@@ -166,6 +180,7 @@ def test_step_assignee_and_deadline_are_validated_and_logged(client, admin_token
     assert {"etapa_responsavel_alterado", "etapa_prazo_alterado"} <= acoes
 
 
+# Quem só conclui etapa não consegue definir responsável/prazo.
 def test_complete_only_role_cannot_assign_steps(client, admin_token):
     pessoa = create_user(client, admin_token, "so_conclui_etapa")
     card = _create_card(client, admin_token, "admin", checklist=[{"id": "p", "texto": "Pai", "concluido": False}])

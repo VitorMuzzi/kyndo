@@ -1,18 +1,22 @@
+"""Cargos e permissões (RBAC): cargos padrão, soma de cargos, travas de segurança e sem auto-promoção."""
 from tests.conftest import auth, create_user, login
 
 
+# Cria um card (devolve a resposta crua, sem checar status).
 def _create_card(client, token, autor, **overrides):
     payload = {"titulo": "Card teste", "status": "col-1", "autor": autor, **overrides}
     r = client.post("/cards", json=payload, headers=auth(token))
     return r
 
 
+# Busca um card na lista, como o usuário do token vê.
 def _get_card(client, token, card_id):
     r = client.get("/cards", headers=auth(token))
     assert r.status_code == 200
     return next(c for c in r.json() if c["id"] == card_id)
 
 
+# Salva o card mandando todos os campos (resposta crua).
 def _put_card(client, token, card, **overrides):
     payload = {
         "titulo": card["titulo"], "descricao": card.get("descricao") or "",
@@ -26,38 +30,45 @@ def _put_card(client, token, card, **overrides):
     return client.put(f"/cards/{card['id']}", json=payload, headers=auth(token))
 
 
+# Lê o log de auditoria (resposta crua).
 def _audit_log(client, token, card_id=None):
     url = "/audit-log" + (f"?card_id={card_id}" if card_id else "")
     return client.get(url, headers=auth(token))
 
 
+# Cargos indexados pelo nome.
 def _roles_by_name(client, token):
     r = client.get("/roles", headers=auth(token))
     assert r.status_code == 200, r.text
     return {ro["nome"]: ro for ro in r.json()}
 
 
+# Cria um cargo com essas permissões.
 def _create_role(client, token, nome, permissoes):
     r = client.post("/roles", json={"nome": nome, "cor": "#123456", "permissoes": permissoes}, headers=auth(token))
     assert r.status_code == 200, r.text
     return r.json()
 
 
+# Troca os cargos do usuário (substitui tudo).
 def _set_user_roles(client, token, user_id, role_ids):
     return client.put(f"/users/{user_id}/roles", json={"role_ids": role_ids}, headers=auth(token))
 
 
+# Id do usuário pelo nome.
 def _user_id(client, token, nome):
     r = client.get("/users", headers=auth(token))
     assert r.status_code == 200
     return next(u["id"] for u in r.json() if u["nome"] == nome)
 
 
+# Cargos atuais do usuário.
 def _user_roles(client, token, user_id):
     r = client.get("/users", headers=auth(token))
     return next(u["roles"] for u in r.json() if u["id"] == user_id)
 
 
+# Cargos padrão existem e o admin é Superadmin.
 def test_seed_roles_exist_and_admin_has_superadmin(client, admin_token):
     roles = _roles_by_name(client, admin_token)
     assert {"Superadmin", "Admin", "Usuário"} <= set(roles.keys())
@@ -69,6 +80,7 @@ def test_seed_roles_exist_and_admin_has_superadmin(client, admin_token):
     assert any(ro["nome"] == "Superadmin" for ro in admin_user["roles"])
 
 
+# Vários cargos somam as permissões.
 def test_multiple_roles_union_permissions(client, admin_token, joao):
     role_a = _create_role(client, admin_token, "SoSugestoes", {"decidir_sugestoes": True})
     role_b = _create_role(client, admin_token, "SoAuditoria", {"ver_log_auditoria": True})
@@ -85,6 +97,7 @@ def test_multiple_roles_union_permissions(client, admin_token, joao):
     assert r.status_code == 200
 
 
+# Cargo protegido (Superadmin) não se edita nem exclui.
 def test_protected_role_cannot_be_edited_or_deleted(client, admin_token):
     roles = _roles_by_name(client, admin_token)
     sid = roles["Superadmin"]["id"]
@@ -94,12 +107,14 @@ def test_protected_role_cannot_be_edited_or_deleted(client, admin_token):
     assert r2.status_code == 400
 
 
+# Não dá pra tirar o último Superadmin.
 def test_anti_lockout_cannot_remove_last_superadmin(client, admin_token):
     admin_id = _user_id(client, admin_token, "admin")
     r = _set_user_roles(client, admin_token, admin_id, [])
     assert r.status_code == 400
 
 
+# Quem gerencia cargos não promove ninguém a Superadmin.
 def test_anti_escalation_requires_being_superadmin(client, admin_token, joao, maria):
     roles = _roles_by_name(client, admin_token)
     manage_role = _create_role(client, admin_token, "GerenciaCargos", {"gerenciar_cargos": True})
@@ -117,6 +132,7 @@ def test_anti_escalation_requires_being_superadmin(client, admin_token, joao, ma
     assert not any(r["nome"] == "Superadmin" for r in _user_roles(client, admin_token, maria_id))
 
 
+# Sem permissão, rotas de admin dão 403.
 def test_require_permission_blocks_without_role(client, admin_token, maria):
     r = client.post("/columns", json={"id": "col-test-x", "titulo": "X", "cor": "#fff", "ordem": 99}, headers=auth(maria["token"]))
     assert r.status_code == 403
@@ -125,6 +141,7 @@ def test_require_permission_blocks_without_role(client, admin_token, maria):
     assert r2.status_code == 403
 
 
+# Campo sem permissão é desfeito em silêncio; o resto salva.
 def test_field_level_gate_silently_reverts_unauthorized_field(client, admin_token, maria):
     r = _create_card(client, admin_token, "admin")
     card = r.json()
@@ -140,6 +157,7 @@ def test_field_level_gate_silently_reverts_unauthorized_field(client, admin_toke
     assert not any(l["acao"] == "prioridade_alterada" for l in logs)
 
 
+# Quem só conclui etapa marca como feita, mas não muda o texto.
 def test_concluir_etapas_without_gerenciar_etapas(client, admin_token, joao):
     role = _create_role(client, admin_token, "SoConcluiEtapas", {"concluir_etapas": True})
     joao_id = _user_id(client, admin_token, joao["nome"])
@@ -164,6 +182,7 @@ def test_concluir_etapas_without_gerenciar_etapas(client, admin_token, joao):
     assert item["texto"] == "Texto original"
 
 
+# Autor edita e exclui o próprio card mesmo sem cargo.
 def test_author_exceptions_preserved_for_plain_user(client, admin_token, maria):
     r = _create_card(client, maria["token"], maria["nome"], status="col-1")
     assert r.status_code == 200
@@ -178,6 +197,7 @@ def test_author_exceptions_preserved_for_plain_user(client, admin_token, maria):
     assert del_r.status_code == 200
 
 
+# Coluna privada exige permissão pra criar card; pública não.
 def test_create_card_requires_permission_in_private_column(client, admin_token, maria):
     r = _create_card(client, maria["token"], maria["nome"], status="col-2")
     assert r.status_code == 403
@@ -186,6 +206,7 @@ def test_create_card_requires_permission_in_private_column(client, admin_token, 
     assert r2.status_code == 200
 
 
+# Migração liga ver_etapas nos cargos antigos, mas respeita False explícito.
 def test_ver_etapas_backfill_defaults_legacy_roles_true_but_preserves_explicit_false(client, admin_token):
     from database import SessionLocal
     from models import RoleDB
@@ -213,7 +234,7 @@ def test_ver_etapas_backfill_defaults_legacy_roles_true_but_preserves_explicit_f
     finally:
         db2.close()
 
-    _backfill_ver_etapas_permission()  # must not clobber an explicit False
+    _backfill_ver_etapas_permission()  # não pode sobrescrever um False explícito
     roles2 = _roles_by_name(client, admin_token)
     assert roles2["LegadoSemVerEtapas"]["permissoes"]["ver_etapas"] is False
 
@@ -228,6 +249,7 @@ def _gestor_de_cargos(client, admin_token, nome, extras=None):
     return login(client, nome, "senha123"), cargo
 
 
+# Ninguém mexe no próprio cargo nem nos próprios cargos.
 def test_cannot_edit_own_role_or_own_roles(client, admin_token):
     eu, meu_cargo = _gestor_de_cargos(client, admin_token, "auto_promocao")
     r = client.put(f"/roles/{meu_cargo['id']}", json={"permissoes": {"gerenciar_cargos": True, "excluir_usuarios": True}},
@@ -240,6 +262,7 @@ def test_cannot_edit_own_role_or_own_roles(client, admin_token):
     assert [r["id"] for r in _user_roles(client, admin_token, eu["id"])] == [meu_cargo["id"]]
 
 
+# Só dá pra conceder permissão que você mesmo tem.
 def test_can_only_grant_what_you_have(client, admin_token):
     eu, _ = _gestor_de_cargos(client, admin_token, "concede_o_que_tem", {"editar_card": True})
     h = auth(eu["token"])
@@ -262,6 +285,7 @@ def test_can_only_grant_what_you_have(client, admin_token):
     assert _set_user_roles(client, eu["token"], alguem["id"], [ok.json()["id"]]).status_code == 200
 
 
+# Gestor restrito a colunas não cria cargo que vê mais que ele.
 def test_column_restricted_manager_cannot_widen_columns(client, admin_token):
     eu, _ = _gestor_de_cargos(client, admin_token, "so_col1_cargos")
     # Restringe quem gerencia à col-1 pelo cargo dele.
@@ -275,6 +299,7 @@ def test_column_restricted_manager_cannot_widen_columns(client, admin_token):
                                        "colunas_visiveis": ["col-1"]}, headers=h).status_code == 200
 
 
+# Superadmin não tem essas travas.
 def test_superadmin_is_exempt(client, admin_token):
     roles = _roles_by_name(client, admin_token)
     admin_id = _user_id(client, admin_token, "admin")

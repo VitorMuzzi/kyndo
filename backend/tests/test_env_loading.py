@@ -28,6 +28,7 @@ def _roda_de_outro_cwd(codigo, cwd):
     )
 
 
+# Subindo de outro diretório, o SECRET_KEY ainda vem do .env (não do fallback).
 @pytest.mark.skipif(not os.path.isfile(ENV_FILE), reason="precisa de um backend/.env real")
 def test_env_e_lido_mesmo_subindo_de_outro_diretorio():
     pai = os.path.dirname(BACKEND_DIR)  # raiz do repo — nao tem .env

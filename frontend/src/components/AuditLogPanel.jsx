@@ -1,7 +1,10 @@
+// Log de auditoria (aba do Admin): quem fez o quê, com busca, filtro de
+// exclusões e botão de desfazer/recuperar. Só pra quem vê o log.
 import React, { useEffect, useState } from 'react';
 import { RotateCcw, ScrollText, Search, Trash2 } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 
+// texto de cada ação do log (ação desconhecida mostra a chave crua)
 const ACAO_LABELS = {
   card_criado: 'criou o card',
   card_excluido: 'excluiu o card',
@@ -76,11 +79,13 @@ const ACAO_LABELS = {
   coluna_arquivada: 'arquivou a coluna',
 };
 
+// abas de filtro do topo
 const FILTROS = [
   { key: 'tudo', label: 'Tudo' },
   { key: 'exclusoes', label: 'Exclusões' },
 ];
 
+// data/hora em pt-BR (se não der pra ler, mostra como veio)
 function formatData(iso) {
   if (!iso) return '';
   const d = new Date(iso);
@@ -89,14 +94,15 @@ function formatData(iso) {
 }
 
 export default function AuditLogPanel() {
-  const [logs, setLogs] = useState(null);
+  const [logs, setLogs] = useState(null);  // registros (null = carregando)
   const [erro, setErro] = useState('');
   const [filtro, setFiltro] = useState('tudo');
-  const [busca, setBusca] = useState('');
-  const [recarga, setRecarga] = useState(0);
-  const [desfazendo, setDesfazendo] = useState(null);
+  const [busca, setBusca] = useState('');  // busca local, no que já veio
+  const [recarga, setRecarga] = useState(0);  // muda pra forçar recarregar
+  const [desfazendo, setDesfazendo] = useState(null);  // id que está sendo desfeito
   const [avisos, setAvisos] = useState({});  // id do registro -> { ok, texto }
 
+  // busca o log de novo quando troca o filtro ou depois de desfazer algo
   useEffect(() => {
     authFetch(`${API}/audit-log${filtro === 'exclusoes' ? '?somente=exclusoes' : ''}`)
       .then(r => (r.ok ? r.json() : Promise.reject(r)))
@@ -104,6 +110,7 @@ export default function AuditLogPanel() {
       .catch(() => setErro('Não foi possível carregar o log de auditoria.'));
   }, [filtro, recarga]);
 
+  // pede pro servidor desfazer/recuperar e mostra o resultado no próprio registro
   const desfazer = async (l) => {
     setDesfazendo(l.id);
     try {
@@ -120,6 +127,7 @@ export default function AuditLogPanel() {
     }
   };
 
+  // filtra pela busca em pessoa, card, detalhe, ação e valores
   const termo = busca.trim().toLowerCase();
   const visiveis = (logs || []).filter(l => !termo || [l.usuario, l.card_titulo, l.detalhe, ACAO_LABELS[l.acao], l.valor_antigo, l.valor_novo]
     .some(v => (v || '').toLowerCase().includes(termo)));
@@ -131,6 +139,7 @@ export default function AuditLogPanel() {
         Tudo que é excluído fica recuperável por 30 dias. Desfazer só acontece se ninguém mexeu naquilo depois.
       </p>
 
+      {/* filtro + busca */}
       <div className="flex items-center gap-2 flex-wrap mb-3">
         <div className="flex items-center bg-slate-800 rounded-lg p-0.5">
           {FILTROS.map(f => (
@@ -150,9 +159,10 @@ export default function AuditLogPanel() {
       {erro && <div className="mb-4 text-sm font-bold text-red-400 bg-red-500/10 p-2 rounded">{erro}</div>}
       {!logs && !erro && <p className="text-sm text-slate-500">Carregando...</p>}
       {logs && visiveis.length === 0 && <p className="text-sm text-slate-500">Nenhum registro encontrado.</p>}
+      {/* registros */}
       <div className="space-y-2 max-h-[60vh] overflow-y-auto custom-scrollbar pr-1">
         {visiveis.map(l => {
-          const aviso = avisos[l.id];
+          const aviso = avisos[l.id];  // resultado do último desfazer neste registro
           const desfeito = !!l.revertido_em;
           return (
             <div key={l.id} className={`p-3 border rounded-xl shadow-sm text-sm ${desfeito ? 'bg-slate-800/50 border-slate-700/50 opacity-70' : l.eh_exclusao ? 'bg-red-500/5 border-red-500/20' : 'bg-slate-800 border-slate-700'}`}>
@@ -174,6 +184,7 @@ export default function AuditLogPanel() {
                   )}
                 </div>
               </div>
+              {/* antes → depois */}
               {(l.valor_antigo || l.valor_novo) && (
                 <p className="mt-1 text-xs text-slate-400 break-words">
                   <span className="line-through">{l.valor_antigo || '(vazio)'}</span>
@@ -181,6 +192,7 @@ export default function AuditLogPanel() {
                   <span className="font-bold text-slate-200">{l.valor_novo || '(vazio)'}</span>
                 </p>
               )}
+              {/* por que não dá mais pra desfazer */}
               {l.motivo_indisponivel && (desfeito || l.eh_exclusao) && (
                 <p className="mt-1 text-[11px] text-slate-500">{l.motivo_indisponivel}</p>
               )}

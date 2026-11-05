@@ -6,6 +6,7 @@
 // ACHATADA, com um `nivel` (0 ou 1) por linha, porque assim arrastar, mover e
 // indentar viram operações simples de array. A árvore é remontada na saída.
 
+// árvore do card → lista plana com `nivel`
 export const achatar = (checklist) => {
   const linhas = [];
   for (const item of checklist || []) {
@@ -18,6 +19,7 @@ export const achatar = (checklist) => {
   return linhas;
 };
 
+// lista plana → árvore de volta (formato que o card salva)
 export const montarArvore = (linhas) => {
   const arvore = [];
   for (const linha of linhas) {
@@ -41,6 +43,7 @@ export const tamanhoDoBloco = (linhas, i) => {
   return n;
 };
 
+// tira o bloco de `de` e encaixa em `para` (usado no arrastar e nas setas)
 export const moverBloco = (linhas, de, para) => {
   const tam = tamanhoDoBloco(linhas, de);
   const bloco = linhas.slice(de, de + tam);
@@ -52,6 +55,7 @@ export const moverBloco = (linhas, de, para) => {
   return resto;
 };
 
+// só etapa de nível 0 com outra etapa de nível 0 acima (vira filha dela)
 export const podeIndentar = (linhas, i) =>
   i > 0 && linhas[i].nivel === 0 && linhas.slice(0, i).some(l => l.nivel === 0);
 
@@ -64,6 +68,7 @@ export const indentar = (linhas, i) => {
   return linhas.map((l, idx) => (idx >= i && idx < i + tam ? { ...l, nivel: 1 } : l));
 };
 
+// sub-etapa volta a ser etapa
 export const desindentar = (linhas, i) =>
   linhas.map((l, idx) => idx === i ? { ...l, nivel: 0 } : l);
 
@@ -76,6 +81,7 @@ export const moverParaCima = (linhas, i) => {
   return moverBloco(linhas, i, inicioAnterior);
 };
 
+// pula o bloco seguinte inteiro
 export const moverParaBaixo = (linhas, i) => {
   const tam = tamanhoDoBloco(linhas, i);
   const proximo = i + tam;
@@ -84,6 +90,7 @@ export const moverParaBaixo = (linhas, i) => {
   return moverBloco(linhas, i, proximo + tamProximo - 1);
 };
 
+// apaga a linha (e as filhas, se for etapa)
 export const removerBloco = (linhas, i) => {
   const tam = tamanhoDoBloco(linhas, i);
   return [...linhas.slice(0, i), ...linhas.slice(i + tam)];

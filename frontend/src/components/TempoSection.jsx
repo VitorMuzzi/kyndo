@@ -1,3 +1,6 @@
+// Seção "Tempo" do card: iniciar/parar o cronômetro, totais por tarefa e por
+// pessoa, filtros de período/pessoa e os períodos trabalhados (mover/apagar).
+
 import React, { useEffect, useState } from 'react';
 import { ArrowRightLeft, MoreHorizontal, Play, SlidersHorizontal, Square, Timer, Trash2, X } from 'lucide-react';
 import { API, authFetch } from '../api.js';
@@ -6,10 +9,11 @@ import { buscarCronometroAtual, formatarDuracao, formatarRelogio, iniciarCronome
 import { useTarefasOcultas } from '../tarefasOcultas.js';
 import SeletorDeTarefa, { BotaoOcultar, IconeEtapa } from './SeletorDeTarefa.jsx';
 
-const SEM_ETAPA = '';
+const SEM_ETAPA = '';  // id do grupo "card inteiro (sem etapa)"
 const TUDO = '*';  // quem não vê etapas: um grupo só, o card inteiro
 const RECUO = '    ↳ ';  // espaço comum some dentro de <option>
 
+// "14:30"
 const hora = (d) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
 // "qui, 23/10" — com o ano só quando não é o ano corrente.
@@ -39,9 +43,11 @@ const listarEtapas = (checklist) => {
   return lista;
 };
 
+// data local → "aaaa-mm-dd"; diasAtras(6) = 6 dias antes de hoje
 const isoDia = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const diasAtras = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return isoDia(d); };
 
+// chips de período do filtro
 const PERIODOS = [
   { val: 'tudo', label: 'Tudo' },
   { val: 'hoje', label: 'Hoje' },
@@ -60,29 +66,33 @@ const intervaloDoPeriodo = (periodo, datas) => {
   return ['', ''];
 };
 
+// classes dos chips de filtro (ligado/desligado)
 const CHIP = 'px-2 py-1 rounded-full text-[10px] font-bold border transition-colors';
 const chip = (ativo) => `${CHIP} ${ativo ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200' : 'border-slate-700 text-slate-400 hover:text-slate-200'}`;
 
+// texto da etapa no <select> de mover período (recuo + ✓ se concluída)
 const opcaoDeEtapa = (e) => `${e.nivel === 1 ? RECUO : ''}${e.concluido ? '✓ ' : ''}${e.texto}`;
 
 // `checklist` é o da tela, com o que ainda não foi salvo: dá pra ligar o
 // cronômetro numa etapa recém-criada sem antes clicar em "Salvar Tudo".
 export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas, cronometro, onCronometroChange }) {
-  const [dados, setDados] = useState(null);
-  const [etapaEscolhida, setEtapaEscolhida] = useState('');
+  const [dados, setDados] = useState(null);  // resposta do servidor (totais, registros...)
+  const [etapaEscolhida, setEtapaEscolhida] = useState('');  // onde o próximo cronômetro vai contar
   const [erro, setErro] = useState('');
   const [aberta, setAberta] = useState(null);  // tarefa com o histórico de períodos aberto
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
   const [periodo, setPeriodo] = useState('tudo');
-  const [datas, setDatas] = useState({ desde: '', ate: '' });
-  const [pessoa, setPessoa] = useState('');
+  const [datas, setDatas] = useState({ desde: '', ate: '' });  // usado com periodo 'datas'
+  const [pessoa, setPessoa] = useState('');  // filtro por pessoa ('' = todos)
   const [verOcultas, setVerOcultas] = useState(false);
   const [ocultas, alternarOculta] = useTarefasOcultas(usuario, cardId);
 
   const [desde, ate] = intervaloDoPeriodo(periodo, datas);
+  // query string do filtro (só com o que está preenchido)
   const consulta = new URLSearchParams(Object.entries({ desde, ate, usuario: pessoa }).filter(([, v]) => v)).toString();
   const filtrando = consulta !== '';
 
+  // meu cronômetro está rodando neste card?
   const rodandoAqui = cronometro?.card_id === cardId;
   const decorrido = useDecorrido(rodandoAqui ? cronometro : null);
   const agora = useAgora(rodandoAqui);
@@ -91,6 +101,7 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
   // A etapa escolhida pode ter sido apagada da tela depois.
   const etapaValida = etapas.some(e => e.id === etapaEscolhida) ? etapaEscolhida : '';
 
+  // busca o tempo do card com o filtro atual
   const carregar = () => {
     authFetch(`${API}/cards/${cardId}/tempo${consulta ? `?${consulta}` : ''}`)
       .then(r => (r.ok ? r.json() : null))
@@ -100,6 +111,7 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
   // Recarrega quando o cronômetro liga, desliga ou troca de card, e quando o filtro muda.
   useEffect(carregar, [cardId, cronometro?.id, consulta]);
 
+  // inicia na etapa escolhida (o servidor encerra outro que estiver rodando)
   const iniciar = async () => {
     setErro('');
     try {
@@ -136,6 +148,7 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
     carregar();
   };
 
+  // apaga um período meu; se era o que está rodando, o cronômetro some
   const apagarPeriodo = async (id) => {
     if (!window.confirm('Apagar este período de tempo?')) return;
     const res = await authFetch(`${API}/tempo/${id}`, { method: 'DELETE' });
@@ -170,6 +183,7 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
       const porEtapa = { ...dados.por_etapa };
       if (contaAoVivo && cronometro.item_id) porEtapa[cronometro.item_id] = (porEtapa[cronometro.item_id] || 0) + extra;
       const conhecidas = new Set(etapas.map(e => e.id));
+      // um grupo por etapa que tem tempo; etapas apagadas e "sem etapa" vão no fim
       grupos = (checklist || []).map(item => {
         const subs = (item.subetapas || []).filter(s => porEtapa[s.id] > 0)
           .map(s => ({ id: s.id, texto: s.texto, concluido: !!s.concluido, segundos: porEtapa[s.id] }));
@@ -183,13 +197,16 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
       const semEtapa = total - Object.values(porEtapa).reduce((s, v) => s + v, 0);
       if (semEtapa > 0) grupos.push({ id: SEM_ETAPA, texto: 'Card inteiro (sem etapa)', semEtapa: true, proprio: semEtapa, subs: [], segundos: semEtapa });
     } else {
+      // sem etapas: um grupo só com tudo
       grupos = [{ id: TUDO, texto: 'Card inteiro', semEtapa: true, proprio: total, subs: [], segundos: total }];
     }
   }
 
   // Sem ver_tempo_equipe, o servidor só deixa filtrar pela própria pessoa.
   const pessoasDoFiltro = (dados?.pessoas || []).filter(p => dados.pode_ver_equipe || p === usuario);
+  // "aaaa-mm-dd" → "dd/mm"
   const dataCurta = (iso) => iso.split('-').reverse().slice(0, 2).join('/');
+  // texto curto do filtro ativo, do lado do botão (ex.: "Hoje · Ana")
   const resumoDoFiltro = [
     { hoje: 'Hoje', 7: 'Últimos 7 dias', 30: 'Últimos 30 dias' }[periodo]
       || (desde && ate ? `${dataCurta(desde)} a ${dataCurta(ate)}` : desde ? `Desde ${dataCurta(desde)}` : ate ? `Até ${dataCurta(ate)}` : ''),
@@ -215,6 +232,7 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
     }
     return dias;
   };
+  // id da linha que ganha a bolinha "rodando"
   const tarefaRodando = rodandoAqui ? (usaEtapas ? (cronometro.item_id || SEM_ETAPA) : TUDO) : null;
   // Etapa ainda não salva: o servidor só sabe o nome dela depois do "Salvar Tudo".
   const etapaRodando = rodandoAqui && (etapas.find(e => e.id === cronometro.item_id)?.texto || cronometro.etapa_texto);
@@ -240,6 +258,7 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
             <MoreHorizontal size={14}/>
           </button>
         </div>
+        {/* histórico aberto: períodos agrupados por dia */}
         {expandida && (
           <div className="px-2.5 pt-1.5 pb-2 space-y-2 bg-slate-950/50 border-y border-slate-800">
             <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
@@ -286,6 +305,7 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
 
   return (
     <div className="space-y-3">
+      {/* cabeçalho: total do card e o seu */}
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div className="flex items-center gap-2 text-slate-300 font-bold text-sm"><Timer size={16}/> Tempo</div>
         {dados && (
@@ -297,6 +317,7 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
         )}
       </div>
 
+      {/* rodando aqui: relógio + Parar; senão: seletor de tarefa + Iniciar */}
       {rodandoAqui ? (
         <div className="flex items-center gap-3 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
           <span className="relative flex h-2.5 w-2.5 shrink-0">
@@ -332,6 +353,7 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
 
       {erro && <div className="text-xs text-red-400">{erro}</div>}
 
+      {/* filtros de período e pessoa */}
       {dados && dados.pessoas?.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -383,6 +405,7 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
         </div>
       )}
 
+      {/* tempo por tarefa (etapas com as sub-etapas dentro) */}
       {grupos.length > 0 && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
@@ -397,6 +420,7 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
             <div key={g.id || 'sem-etapa'} className="rounded-lg border border-slate-800 bg-slate-900/40 overflow-hidden">
               {g.subs.length === 0 ? linhaDeTarefa({ ...g, etapa: !g.semEtapa && !g.removida }) : (
                 <>
+                  {/* cabeça do grupo: etapa com o total somado */}
                   <div className={`group/linha flex items-center gap-2 text-xs px-2 py-1.5 ${ocultas.has(g.id) ? 'opacity-50' : ''}`}>
                     <IconeEtapa concluido={g.concluido}/>
                     <span className={`flex-1 min-w-0 truncate font-semibold ${g.concluido ? 'text-slate-400' : 'text-slate-100'}`}>{g.texto}</span>
@@ -415,6 +439,7 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
         </div>
       )}
 
+      {/* tempo por pessoa, com barrinha proporcional */}
       {porPessoa.length > 0 && (
         <div className="space-y-1.5">
           <div className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Por pessoa</div>

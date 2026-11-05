@@ -8,6 +8,7 @@
 import { useEffect, useState } from 'react';
 import { API, authFetch } from './api.js';
 
+// 5 → "05"
 const dois = (n) => String(n).padStart(2, '0');
 
 // 01:05:09 — pro relógio que está correndo.
@@ -34,6 +35,7 @@ export const buscarCronometroAtual = async () => {
   return data ? { ...data, recebidoEm: Date.now() } : null;
 };
 
+// Começa a contar no card (e na etapa, se vier itemId); erro vira exceção com a mensagem do servidor.
 export const iniciarCronometro = async (cardId, itemId) => {
   const res = await authFetch(`${API}/cards/${cardId}/tempo/iniciar`, {
     method: 'POST', body: JSON.stringify({ item_id: itemId || null }),
@@ -45,6 +47,7 @@ export const iniciarCronometro = async (cardId, itemId) => {
   return { ...(await res.json()), recebidoEm: Date.now() };
 };
 
+// Para o cronômetro de quem está logado (seja qual card for).
 export const pararCronometro = async () => {
   const res = await authFetch(`${API}/tempo/parar`, { method: 'POST' });
   if (!res.ok) throw new Error('Não foi possível parar o cronômetro.');

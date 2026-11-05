@@ -1,8 +1,11 @@
+// Painel de cargos (dentro do Admin): criar/editar cargos, marcar permissões
+// e limitar quais colunas o cargo enxerga. Só pra quem gerencia cargos.
 import React, { useEffect, useState } from 'react';
 import { Shield, Plus, Trash2, Lock } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 import { hasPermission } from '../constants.jsx';
 
+// permissões agrupadas por assunto na tela
 const GRUPOS = [
   { titulo: 'Usuários', chaves: ['gerenciar_usuarios', 'excluir_usuarios', 'trocar_senha_outros', 'gerenciar_cargos', 'ver_log_auditoria', 'restaurar_alteracoes', 'configurar_emails'] },
   { titulo: 'Quadro', chaves: ['gerenciar_colunas', 'reordenar_cards', 'criar_card_coluna_privada'] },
@@ -10,13 +13,15 @@ const GRUPOS = [
   { titulo: 'Sugestões', chaves: ['decidir_sugestoes'] },
   { titulo: 'Tempo e gestão', chaves: ['ver_tempo_equipe', 'acessar_gestao'] },
 ];
+// todas as chaves que já têm grupo
 const AGRUPADAS = new Set(GRUPOS.flatMap(g => g.chaves));
 
 export default function RolesPanel({ user, meusCargos = [], souSuperadmin = false }) {
   const [roles, setRoles] = useState([]);
-  const [permissoesCatalogo, setPermissoesCatalogo] = useState([]);
+  const [permissoesCatalogo, setPermissoesCatalogo] = useState([]);  // chave + nome de cada permissão
   const [colunasDisponiveis, setColunasDisponiveis] = useState([]);
-  const [editando, setEditando] = useState(null);
+  const [editando, setEditando] = useState(null);  // cargo aberto ({} = novo, null = fechado)
+  // campos do formulário do cargo
   const [nome, setNome] = useState('');
   const [cor, setCor] = useState('#94a3b8');
   const [permissoes, setPermissoes] = useState({});
@@ -33,6 +38,7 @@ export default function RolesPanel({ user, meusCargos = [], souSuperadmin = fals
     authFetch(`${API}/roles`).then(r => (r.ok ? r.json() : [])).then(setRoles);
   };
 
+  // carrega cargos, catálogo de permissões e colunas
   useEffect(() => {
     carregarRoles();
     authFetch(`${API}/permissions`).then(r => (r.ok ? r.json() : [])).then(setPermissoesCatalogo);
@@ -45,6 +51,7 @@ export default function RolesPanel({ user, meusCargos = [], souSuperadmin = fals
   const outras = permissoesCatalogo.map(p => p.key).filter(k => !AGRUPADAS.has(k));
   const grupos = outras.length ? [...GRUPOS, { titulo: 'Outras', chaves: outras }] : GRUPOS;
 
+  // abre o formulário vazio / com um cargo existente
   const iniciarNovo = () => {
     setErro('');
     setEditando({}); setNome(''); setCor('#94a3b8'); setPermissoes({});
@@ -56,6 +63,7 @@ export default function RolesPanel({ user, meusCargos = [], souSuperadmin = fals
     setColunasRestritas(role.colunas_visiveis != null); setColunasVisiveis(role.colunas_visiveis || []);
   };
 
+  // cria (POST) ou atualiza (PUT) o cargo
   const salvar = async () => {
     const body = { nome, cor, permissoes, colunas_restritas: colunasRestritas, colunas_visiveis: colunasVisiveis };
     const res = editando?.id
@@ -70,6 +78,7 @@ export default function RolesPanel({ user, meusCargos = [], souSuperadmin = fals
     carregarRoles();
   };
 
+  // exclui o cargo depois de confirmar
   const excluir = async (role) => {
     if (!window.confirm(`Excluir o cargo "${role.nome}"?`)) return;
     const res = await authFetch(`${API}/roles/${role.id}`, { method: 'DELETE' });
@@ -91,8 +100,10 @@ export default function RolesPanel({ user, meusCargos = [], souSuperadmin = fals
         )}
       </div>
 
+      {/* formulário do cargo aberto */}
       {editando && (
         <div className="bg-slate-800 border border-slate-700 rounded-xl p-4 space-y-4 mb-4">
+          {/* nome e cor */}
           <div className="flex gap-3 items-end">
             <div className="flex-1">
               <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Nome</label>
@@ -113,6 +124,7 @@ export default function RolesPanel({ user, meusCargos = [], souSuperadmin = fals
               ) : !souSuperadmin && (
                 <p className="text-xs text-slate-500">Permissões que você não tem aparecem bloqueadas: você só repassa o que já tem.</p>
               )}
+              {/* checkboxes de permissão por grupo */}
               <div className="space-y-3">
                 {grupos.map(g => (
                   <div key={g.titulo}>
@@ -133,6 +145,7 @@ export default function RolesPanel({ user, meusCargos = [], souSuperadmin = fals
                 ))}
               </div>
 
+              {/* quais colunas o cargo enxerga */}
               <div>
                 <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Colunas visíveis</p>
                 {permissoes.gerenciar_colunas ? (
@@ -175,6 +188,7 @@ export default function RolesPanel({ user, meusCargos = [], souSuperadmin = fals
         </div>
       )}
 
+      {/* lista de cargos */}
       <div className="space-y-2">
         {roles.map(r => (
           <div key={r.id} className="flex justify-between items-center p-3 bg-slate-800 border border-slate-700 rounded-xl shadow-sm">

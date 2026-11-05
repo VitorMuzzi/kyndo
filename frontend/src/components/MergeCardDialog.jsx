@@ -1,24 +1,28 @@
+// Janela de "Fundir cartão": escolhe um card de destino, mostra o que vai
+// acontecer e só libera o botão depois de digitar a palavra de confirmação.
 import React, { useState, useMemo } from 'react';
 import { X, Merge, AlertTriangle, Search, ArrowRight } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 
-const CONFIRMACAO = 'CONFIRMO';
+const CONFIRMACAO = 'CONFIRMO';  // palavra que precisa digitar
 
 // Ação pesada: o card de origem é apagado, e desfazer pela auditoria só
 // funciona enquanto o destino não mudar. A palavra digitada é o segundo
 // portão (o primeiro é ser admin) e o servidor revalida os dois.
 export default function MergeCardDialog({ card, allCards, allColumns, onCancel, onMerged }) {
-  const [busca, setBusca] = useState('');
-  const [destinoId, setDestinoId] = useState(null);
-  const [confirmacao, setConfirmacao] = useState('');
+  const [busca, setBusca] = useState('');             // filtro da lista de destinos
+  const [destinoId, setDestinoId] = useState(null);   // card escolhido pra receber tudo
+  const [confirmacao, setConfirmacao] = useState(''); // o que foi digitado no campo CONFIRMO
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState('');
 
+  // id da coluna → coluna (pra mostrar cor e nome)
   const colunaPorId = useMemo(
     () => Object.fromEntries((allColumns || []).map(c => [c.id, c])),
     [allColumns]
   );
 
+  // todos os outros cards, filtrados pela busca e em ordem alfabética
   const candidatos = useMemo(() => {
     const termo = busca.trim().toLowerCase();
     return (allCards || [])
@@ -30,6 +34,7 @@ export default function MergeCardDialog({ card, allCards, allColumns, onCancel, 
   const destino = (allCards || []).find(c => c.id === destinoId) || null;
   const podeConfirmar = destino && confirmacao.trim().toUpperCase() === CONFIRMACAO && !enviando;
 
+  // manda fundir no servidor; dando certo, avisa o pai com a resposta
   const confirmar = async () => {
     if (!podeConfirmar) return;
     setEnviando(true);
@@ -57,6 +62,7 @@ export default function MergeCardDialog({ card, allCards, allColumns, onCancel, 
     <div className="fixed inset-0 bg-black/70 z-[240] flex items-center justify-center p-2 md:p-4 backdrop-blur-sm">
       <div className="bg-slate-900 border border-slate-800 w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
 
+        {/* cabeçalho */}
         <div className="p-4 md:p-5 border-b border-slate-800 bg-slate-800/50 flex justify-between items-start gap-3">
           <div className="flex items-start gap-2.5 min-w-0">
             <Merge size={20} className="text-amber-400 shrink-0 mt-0.5"/>
@@ -72,6 +78,7 @@ export default function MergeCardDialog({ card, allCards, allColumns, onCancel, 
 
         <div className="p-4 md:p-5 space-y-4 overflow-y-auto custom-scrollbar">
 
+          {/* busca + lista de cards de destino */}
           <div className="space-y-2">
             <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Cartão de destino</label>
             <div className="relative">
@@ -109,6 +116,7 @@ export default function MergeCardDialog({ card, allCards, allColumns, onCancel, 
             </div>
           </div>
 
+          {/* resumo do que acontece na fusão */}
           {destino && (
             <div className="bg-slate-800/60 border border-slate-700 rounded-xl p-3 space-y-2">
               <div className="flex items-center gap-2 text-xs min-w-0">
@@ -125,6 +133,7 @@ export default function MergeCardDialog({ card, allCards, allColumns, onCancel, 
             </div>
           )}
 
+          {/* aviso + campo da palavra de confirmação */}
           <div className="space-y-2">
             <div className="flex items-start gap-2 text-amber-300/90 bg-amber-500/10 border border-amber-500/25 rounded-lg p-2.5">
               <AlertTriangle size={14} className="shrink-0 mt-0.5"/>
@@ -144,6 +153,7 @@ export default function MergeCardDialog({ card, allCards, allColumns, onCancel, 
           {erro && <p className="text-xs text-red-400 font-bold">{erro}</p>}
         </div>
 
+        {/* rodapé: Cancelar / Fundir */}
         <div className="p-3 md:p-4 bg-slate-800 flex justify-end gap-2 border-t border-slate-700">
           <button onClick={onCancel} className="px-4 py-2 font-bold text-xs md:text-sm text-slate-300 hover:bg-slate-700 rounded-lg transition-colors">
             Cancelar

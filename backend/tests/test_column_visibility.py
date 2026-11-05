@@ -1,22 +1,24 @@
+"""Colunas restritas por cargo: quem só vê algumas colunas não enxerga nem mexe nos cards das outras."""
 import uuid
 
 from tests.conftest import auth, create_user, login
 
 
 def _fresh_user(client, admin_token):
-    """A dedicated user per test — these tests reassign cargos in ways that
-    would otherwise leak into other test files if done on the shared
-    session-scoped maria/joao fixtures (role assignment is a full replace,
-    and there's no teardown to restore a fixture user's cargos afterward)."""
+    """Um usuário novo por teste — trocar cargos de maria/joao (fixtures da
+    sessão inteira) vazaria pros outros arquivos de teste: a troca substitui
+    tudo e não há teardown que devolva os cargos de antes."""
     nome = f"visuser{uuid.uuid4().hex[:8]}"
     return create_user(client, admin_token, nome)
 
 
+# Cria um card (devolve a resposta crua, sem checar status).
 def _create_card(client, token, autor, **overrides):
     payload = {"titulo": "Card teste", "status": "col-1", "autor": autor, **overrides}
     return client.post("/cards", json=payload, headers=auth(token))
 
 
+# Salva o card mandando todos os campos (com overrides).
 def _put_card(client, token, card, **overrides):
     payload = {
         "titulo": card["titulo"], "descricao": card.get("descricao") or "",
@@ -30,6 +32,7 @@ def _put_card(client, token, card, **overrides):
     return client.put(f"/cards/{card['id']}", json=payload, headers=auth(token))
 
 
+# Cria um cargo com permissões e colunas visíveis.
 def _create_role(client, token, nome, permissoes=None, colunas_restritas=False, colunas_visiveis=None):
     body = {
         "nome": nome, "cor": "#123456", "permissoes": permissoes or {},
@@ -40,10 +43,12 @@ def _create_role(client, token, nome, permissoes=None, colunas_restritas=False, 
     return r.json()
 
 
+# Troca os cargos do usuário (substitui tudo).
 def _set_user_roles(client, token, user_id, role_ids):
     return client.put(f"/users/{user_id}/roles", json={"role_ids": role_ids}, headers=auth(token))
 
 
+# Cargo restrito à col-2 só vê essa coluna e os cards dela.
 def test_role_restricted_to_one_column_only_sees_that_column(client, admin_token):
     card_col1 = _create_card(client, admin_token, "admin", status="col-1").json()
     card_col2 = _create_card(client, admin_token, "admin", status="col-2").json()
@@ -63,17 +68,19 @@ def test_role_restricted_to_one_column_only_sees_that_column(client, admin_token
     assert card_col1["id"] not in card_ids
 
 
+# Criar card em coluna invisível dá 404, mesmo se pública.
 def test_create_card_outside_visible_columns_is_404_even_if_public(client, admin_token):
     user = _fresh_user(client, admin_token)
     role = _create_role(client, admin_token, f"SoCol2b-{uuid.uuid4().hex[:6]}", colunas_restritas=True, colunas_visiveis=["col-2"])
     assert _set_user_roles(client, admin_token, user["id"], [role["id"]]).status_code == 200
     utoken = login(client, user["nome"], "senha123")["token"]
 
-    # col-1 is publica=True (seed data) — still 404 because it's outside the visible set
+    # col-1 é pública (seed) — mesmo assim 404, porque está fora das colunas visíveis
     r = _create_card(client, utoken, user["nome"], status="col-1")
     assert r.status_code == 404
 
 
+# Editar, excluir, marcar visto e sugerir em card invisível dá 404.
 def test_write_endpoints_404_on_card_outside_visible_columns(client, admin_token):
     card = _create_card(client, admin_token, "admin", status="col-1").json()
 
@@ -89,6 +96,7 @@ def test_write_endpoints_404_on_card_outside_visible_columns(client, admin_token
     assert client.post(f"/cards/{card['id']}/suggestions", json={"texto": "x", "identificacao": "Fulano"}, headers=auth(utoken)).status_code == 404
 
 
+# Quem gerencia colunas vê todas, mesmo com restrição.
 def test_gerenciar_colunas_bypasses_visibility_restriction(client, admin_token):
     user = _fresh_user(client, admin_token)
     role = _create_role(
@@ -104,6 +112,7 @@ def test_gerenciar_colunas_bypasses_visibility_restriction(client, admin_token):
     assert {c["id"] for c in cols} == {c["id"] for c in all_cols}
 
 
+# Tirar a restrição do cargo volta a mostrar tudo.
 def test_clearing_restriction_restores_full_visibility(client, admin_token):
     user = _fresh_user(client, admin_token)
     role = _create_role(client, admin_token, f"TemporarioRestrito-{uuid.uuid4().hex[:6]}", colunas_restritas=True, colunas_visiveis=["col-2"])

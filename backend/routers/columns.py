@@ -1,3 +1,5 @@
+"""Colunas do quadro: listar, criar e editar (inclui arquivar). Rotas /columns.
+Não tem excluir: coluna some arquivando."""
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
@@ -15,10 +17,12 @@ router = APIRouter()
 CAMPOS_COLUNA = ("titulo", "cor", "publica", "auto_andamento", "auto_concluido", "arquivado")
 
 
+# retrato dos campos auditados da coluna (pro log e pra desfazer)
 def coluna_de(c: ColumnDB):
     return {k: getattr(c, k) for k in CAMPOS_COLUNA}
 
 
+# colunas ativas que o cargo da pessoa vê, na ordem — qualquer logado
 @router.get("/columns")
 def get_columns(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     q = db.query(ColumnDB).filter(ColumnDB.arquivado == False)
@@ -28,6 +32,7 @@ def get_columns(db: Session = Depends(get_db), current_user: UserDB = Depends(ge
     return q.order_by(ColumnDB.ordem).all()
 
 
+# cria coluna — precisa gerenciar_colunas
 @router.post("/columns")
 def create_column(col: ColSchema, db: Session = Depends(get_db), current_user: UserDB = Depends(require_permission("gerenciar_colunas"))):
     nova = ColumnDB(**col.model_dump())
@@ -38,6 +43,7 @@ def create_column(col: ColSchema, db: Session = Depends(get_db), current_user: U
     return nova
 
 
+# edita/arquiva/reordena coluna — precisa gerenciar_colunas; só loga se mudou campo auditado
 @router.put("/columns/{col_id}")
 def update_column(col_id: str, col: ColSchema, db: Session = Depends(get_db), current_user: UserDB = Depends(require_permission("gerenciar_colunas"))):
     db_col = db.query(ColumnDB).filter(ColumnDB.id == col_id).first()

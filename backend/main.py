@@ -1,3 +1,7 @@
+"""Ponto de entrada da API do Kyndo (uvicorn main:app).
+
+Carrega o .env, roda as migrações e o seed, limpa a lixeira vencida, liga o
+agendador de e-mails/relatórios e registra todos os routers."""
 import os
 
 from dotenv import load_dotenv
@@ -12,17 +16,21 @@ load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from init_data import init_db
 from migrations import assign_default_user_roles, run_migrations
-from routers import atividades, attachments, audit, auth, cards, columns, drawings, emails, gestao, github, metrics, notes, relatorios, roles, suggestions, tempo, users
+from routers import atividades, attachments, audit, auth, avisos, cards, columns, drawings, emails, gestao, github, metrics, notes, relatorios, roles, suggestions, tempo, users
 
+# Ordem importa: esquema/migrações → admin e colunas padrão → cargos dos usuários
+# (assign_default_user_roles precisa do admin já criado pelo init_db).
 run_migrations()
 init_db()
 assign_default_user_roles()
 
 
 def _purgar_lixeira_na_subida():
+    """Apaga de vez o que passou do prazo na lixeira, toda vez que o servidor sobe."""
     from database import SessionLocal
     from lixeira import purgar_lixeira
     db = SessionLocal()
@@ -34,22 +42,50 @@ def _purgar_lixeira_na_subida():
 
 _purgar_lixeira_na_subida()
 
+# KYNDO_AGENDADOR=0 desliga a thread (testes e banco de demonstração).
 if os.getenv("KYNDO_AGENDADOR", "1") != "0":
-    # Resumo diário de prazos por e-mail (não faz nada sem SMTP configurado).
+    # Resumos/avisos por e-mail (não faz nada sem SMTP configurado) e envios
+    # agendados de relatório (esses rodam mesmo sem SMTP).
     from database import SessionLocal
     from notificacoes import iniciar_agendador
     iniciar_agendador(SessionLocal)
 
-app = FastAPI(title="Kyndo API")
+# /docs, /redoc e /openapi.json entregam o mapa da API inteira: só ligam com
+# KYNDO_DOCS=1 no .env (pra desenvolver), nunca no servidor público.
+_docs = os.getenv("KYNDO_DOCS") == "1"
+app = FastAPI(title="Kyndo API", docs_url="/docs" if _docs else None, redoc_url="/redoc" if _docs else None,
+              openapi_url="/openapi.json" if _docs else None)
 
+# CORS liberado pra qualquer origem: o front roda em outra porta da rede local.
+# A autenticação é por token Bearer no header, não por cookie — por isso sem
+# credenciais (com allow_credentials o Starlette ecoava qualquer Origin).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+LIMITE_ANEXO = 25 * 1024 * 1024  # upload de anexo (o limite do arquivo em si é 20MB, em attachments.py)
+LIMITE_PADRAO = 20 * 1024 * 1024  # qualquer outro corpo (desenho em base64 é o maior)
+
+
+@app.middleware("http")
+async def protecoes_basicas(request, call_next):
+    """Recusa corpo grande demais antes de ler (413) e põe cabeçalhos de
+    segurança em toda resposta."""
+    tamanho = request.headers.get("content-length")
+    limite = LIMITE_ANEXO if request.url.path.endswith("/attachments") else LIMITE_PADRAO
+    if tamanho and tamanho.isdigit() and int(tamanho) > limite:
+        return JSONResponse(status_code=413, content={"detail": "Requisição grande demais."})
+    resposta = await call_next(request)
+    resposta.headers.setdefault("X-Content-Type-Options", "nosniff")  # navegador não "adivinha" tipo de arquivo
+    resposta.headers.setdefault("X-Frame-Options", "DENY")  # ninguém põe o Kyndo dentro de um iframe
+    resposta.headers.setdefault("Referrer-Policy", "no-referrer")
+    return resposta
+
+# Cada router fica em routers/<nome>.py, com seus próprios endpoints.
 app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(columns.router)
@@ -67,3 +103,4 @@ app.include_router(gestao.router)
 app.include_router(emails.router)
 app.include_router(relatorios.router)
 app.include_router(atividades.router)
+app.include_router(avisos.router)

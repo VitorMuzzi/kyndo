@@ -25,28 +25,34 @@ DIAS_SEMANA = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "dom
 
 
 def gestores(db, exceto_id=None):
+    """Quem pode receber relatório: todo mundo com acessar_gestao (menos `exceto_id`)."""
     return [u for u in db.query(UserDB).order_by(UserDB.nome).all()
             if u.id != exceto_id and "acessar_gestao" in get_user_permissions(db, u.id)]
 
 
 def data_br(data):
+    """AAAA-MM-DD → DD/MM/AAAA."""
     return date.fromisoformat(data).strftime("%d/%m/%Y")
 
 
 def assunto_relatorio(nome, data):
+    """Assunto do e-mail: "Relatório de Fulano — 05/11/2026 (quinta)"."""
     d = date.fromisoformat(data)
     return f"Relatório de {nome} — {d.strftime('%d/%m/%Y')} ({DIAS_SEMANA[d.weekday()]})"
 
 
 def link_recebido(autor_id, data):
+    """Link pro gestor abrir o relatório que recebeu."""
     return email_envio.link(f"/?relatorio_de={autor_id}&dia={data}")
 
 
 def link_meu(data):
+    """Link pra quem escreveu abrir o próprio relatório do dia."""
     return email_envio.link(f"/?meu_relatorio={data}")
 
 
 def _horas(segundos):
+    """Segundos → "3h05"."""
     return f"{segundos // 3600}h{segundos % 3600 // 60:02d}"
 
 
@@ -64,6 +70,7 @@ def resumo_em_texto(data, atividade):
                 linhas.append(f"   - {a['rotulo']}: {a['detalhe']}")
     for a in atividade.get("atividades", []):
         linhas.append(f"• {a['titulo']} (atividade) — {_horas(a['segundos'])}")
+    # Só o cabeçalho = não houve nada no dia → texto vazio (não envia).
     return "\n".join(linhas) if len(linhas) > 1 else ""
 
 
@@ -75,7 +82,7 @@ def enviar(db, autor, data, para_ids, conteudo, origem="manual", pular_repetidos
     agora = datetime.now().isoformat()
     modos = notificacoes.modos(db)
     enviados = []
-    for uid in dict.fromkeys(para_ids):
+    for uid in dict.fromkeys(para_ids):  # tira repetidos mantendo a ordem
         g = validos.get(uid)
         if not g:
             continue
@@ -89,6 +96,9 @@ def enviar(db, autor, data, para_ids, conteudo, origem="manual", pular_repetidos
         db.add(RelatorioEnvioDB(id=f"env-{uuid.uuid4().hex[:10]}", data=data, de_user_id=autor.id, de_nome=autor.nome,
                                 para_user_id=g.id, para_nome=g.nome, conteudo=conteudo, enviado_em=agora, origem=origem))
         enviados.append(g)
+        if notificacoes.alcance(db, g, "relatorio_recebido", modos) != "nenhum":
+            notificacoes.registrar(db, g, "relatorio_recebido", f"{autor.nome} enviou o relatório de {data_br(data)}",
+                                   [conteudo[:300]], destino="relatorios", ator=autor)
         if g.email and notificacoes.alcance(db, g, "relatorio_recebido", modos) != "nenhum":
             email_envio.enviar(
                 g.email, assunto_relatorio(autor.nome, data), [conteudo],
@@ -111,6 +121,7 @@ def participantes(db, autor_id, data, gestor_id):
 
 
 def mensagens(db, autor_id, data, gestor_id, eu_id, nomes):
+    """Mensagens da conversa em ordem, já no formato da tela (`eu` = foi quem pediu)."""
     msgs = (db.query(RelatorioMensagemDB)
             .filter(RelatorioMensagemDB.autor_id == autor_id, RelatorioMensagemDB.data == data,
                     RelatorioMensagemDB.gestor_id == gestor_id)
@@ -130,12 +141,17 @@ def marcar_lidas(db, autor_id, data, gestor_id, leitor_id):
 
 
 def responder(db, autor, data, gestor, quem, texto):
+    """Grava a mensagem na conversa e avisa o outro lado por e-mail (se ele quiser)."""
     db.add(RelatorioMensagemDB(id=f"msg-{uuid.uuid4().hex[:10]}", autor_id=autor.id, data=data, gestor_id=gestor.id,
                                de_user_id=quem.id, texto=texto, criado_em=datetime.now().isoformat()))
     db.commit()
     outro = gestor if quem.id == autor.id else autor
+    sobre = "o seu relatório" if outro.id == autor.id else f"o relatório de {autor.nome}"
+    if notificacoes.alcance(db, outro, "relatorio_resposta") != "nenhum":
+        notificacoes.registrar(db, outro, "relatorio_resposta", f"{quem.nome} respondeu sobre {sobre} de {data_br(data)}",
+                               [texto[:300]], destino="relatorios", ator=quem)
+        db.commit()
     if outro.email and email_envio.configurado() and notificacoes.alcance(db, outro, "relatorio_resposta") != "nenhum":
-        sobre = "o seu relatório" if outro.id == autor.id else f"o relatório de {autor.nome}"
         email_envio.enviar(
             outro.email, f"Kyndo: {quem.nome} respondeu sobre {sobre} de {data_br(data)}",
             [f"Olá, {outro.nome}.", f"{quem.nome} escreveu sobre {sobre} de {data_br(data)}:", texto],
@@ -158,11 +174,13 @@ def nao_lidos(db, user):
 # ------------------------------------------------------- agendados/automático
 
 def _texto_do_dia(db, user_id, data):
+    """Texto que a pessoa escreveu no relatório do dia ("" se nada)."""
     rel = db.query(RelatorioDB).filter(RelatorioDB.user_id == user_id, RelatorioDB.data == data).first()
     return (rel.conteudo or "") if rel else ""
 
 
 def _automatico_devido(cfg, agora):
+    """Hora do envio automático? Ligado, tem destino, dia certo, passou da hora e não enviou hoje."""
     if not cfg.ativo or not cfg.para or agora.weekday() not in (cfg.dias or []):
         return False
     try:
@@ -178,6 +196,7 @@ def processar_agendados(db, agora=None):
     from routers.relatorios import atividade_do_dia  # import tardio: o router importa este módulo
 
     agora = agora or datetime.now()
+    # Envios marcados pra uma data/hora que já chegou.
     for ag in db.query(RelatorioAgendamentoDB).filter(RelatorioAgendamentoDB.status == "pendente",
                                                       RelatorioAgendamentoDB.enviar_em <= agora.isoformat()).all():
         autor = db.query(UserDB).filter(UserDB.id == ag.user_id).first()
@@ -191,6 +210,7 @@ def processar_agendados(db, agora=None):
         db.delete(ag)
         db.commit()
 
+    # Envio automático do dia, pra cada pessoa que configurou.
     hoje = agora.date().isoformat()
     for cfg in db.query(RelatorioAutomaticoDB).all():
         if not _automatico_devido(cfg, agora):
@@ -201,6 +221,7 @@ def processar_agendados(db, agora=None):
         if not autor:
             continue
         texto = _texto_do_dia(db, autor.id, hoje)
+        # Não escreveu nada: manda o resumo gerado do cronômetro, se pediu isso.
         if not texto.strip() and cfg.sem_texto == "resumo":
             ini = datetime.combine(agora.date(), datetime.min.time())
             texto = resumo_em_texto(hoje, atividade_do_dia(db, autor, ini, ini + timedelta(days=1)))
@@ -209,6 +230,7 @@ def processar_agendados(db, agora=None):
 
 
 def processar_com_log(fabrica_sessao):
+    """O que o agendador chama: abre sessão própria e só loga se der erro."""
     db = fabrica_sessao()
     try:
         processar_agendados(db)

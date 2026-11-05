@@ -1,9 +1,12 @@
+// Lógica dos filtros e ordenações do quadro: opções, teste de cada card e comparador.
+
 import { PRIORIDADE_ORDEM } from './constants.jsx';
 
 // Filtros do quadro. Dentro de um grupo vale qualquer um (Alta OU Urgente);
 // entre grupos valem todos (Alta E responsável Ana E vencido).
 export const FILTRO_VAZIO = { minhas: false, prioridades: [], pessoas: [], prazo: '', atributos: [] };
 
+// opções que aparecem no painel de filtros
 export const PRIORIDADES = ['Urgente', 'Alta', 'Normal', 'Baixa'];
 
 export const PRAZOS = [
@@ -13,6 +16,7 @@ export const PRAZOS = [
   { val: 'sem', label: 'Sem prazo' },
 ];
 
+// cada atributo traz o teste do card; `permissao` esconde de quem não tem
 export const ATRIBUTOS = [
   { val: 'seguindo', label: 'Que eu sigo', teste: c => c.seguindo },
   { val: 'trabalhando', label: 'Alguém trabalhando agora', teste: c => c.trabalhando_agora },
@@ -22,6 +26,7 @@ export const ATRIBUTOS = [
   { val: 'github', label: 'Com link do GitHub', teste: c => !!c.github_url },
 ];
 
+// ordenações dos cards dentro da coluna
 export const ORDENACOES = [
   { val: 'prioridade_desc', label: 'Maior prioridade primeiro' },
   { val: 'prioridade_asc', label: 'Menor prioridade primeiro' },
@@ -32,14 +37,17 @@ export const ORDENACOES = [
   { val: 'padrao', label: 'Sem ordenação (ordem manual)' },
 ];
 
+// data local → "aaaa-mm-dd" (sem toISOString, que puxa pro UTC)
 const isoDia = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 // Quem "é" do card: os responsáveis, ou o autor se ninguém foi colocado.
 export const pessoasDoCard = (c) => ((c.responsaveis || []).length ? c.responsaveis : [c.autor]).filter(Boolean);
 
+// número que aparece no botão de filtros
 export const qtdFiltrosAtivos = (f) =>
   (f.minhas ? 1 : 0) + f.prioridades.length + f.pessoas.length + (f.prazo ? 1 : 0) + f.atributos.length;
 
+// O card passa em todos os filtros ligados?
 // `concluidas`: ids das colunas de concluído — card lá dentro não está vencido.
 export function passaNoFiltro(card, f, { usuario, concluidas }) {
   if (f.minhas && card.autor !== usuario && !(card.responsaveis || []).includes(usuario)) return false;
@@ -63,8 +71,10 @@ export function passaNoFiltro(card, f, { usuario, concluidas }) {
 
 // "dd/mm/aaaa" → "aaaa-mm-dd", pra comparar como texto.
 const criacaoIso = (c) => (c.data_criacao || '').split('/').reverse().join('-');
+// ordem manual (arrastada) — desempate de todas as ordenações
 const porOrdem = (a, b) => (a.ordem ?? 0) - (b.ordem ?? 0);
 
+// devolve o comparador pro .sort() conforme a ordenação escolhida
 export function compararCards(ordenacao) {
   return (a, b) => {
     let d = 0;

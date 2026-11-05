@@ -5,7 +5,10 @@ tempo corre no servidor — fechar a aba ou trocar de máquina não perde nada.
 Só um cronômetro por pessoa: ligar outro encerra o anterior.
 
 Ligar e desligar não entra no log de auditoria nem acende o aviso de "não
-visto" do card: é registro de quem trabalha, não alteração da demanda."""
+visto" do card: é registro de quem trabalha, não alteração da demanda.
+
+Rotas: /tempo/atual, /tempo/parar, /tempo/{id} e /cards/{id}/tempo(/iniciar).
+Os helpers daqui também são usados por atividades, gestão e relatórios."""
 import uuid
 from collections import defaultdict
 from datetime import datetime
@@ -25,6 +28,7 @@ from security import get_current_user
 router = APIRouter()
 
 
+# corpo do iniciar e do trocar etapa: a etapa (ou nada = card inteiro)
 class IniciarTempo(BaseModel):
     # Não precisa existir no card salvo: a etapa pode ter acabado de ser criada
     # na tela e só chegar ao servidor no "Salvar Tudo". Se nunca chegar, o
@@ -33,8 +37,8 @@ class IniciarTempo(BaseModel):
 
 
 def _assert_card_visible(db, current_user, db_card):
-    """Mirrors the same guard in routers/cards.py — a card whose column is
-    outside the caller's visible set doesn't exist for them."""
+    """Mesma trava do routers/cards.py: card numa coluna que a pessoa não vê
+    não existe pra ela (responde 404)."""
     visible = get_visible_column_ids(db, current_user.id)
     if visible is not None and db_card.status not in visible:
         raise HTTPException(status_code=404, detail="Card não encontrado")
@@ -52,23 +56,27 @@ def _etapas_por_id(checklist):
     return mapa
 
 
+# duração do registro em segundos; se ainda está rodando, conta até agora
 def _segundos(entry: TimeEntryDB, agora: datetime) -> int:
     fim = datetime.fromisoformat(entry.fim) if entry.fim else agora
     return max(0, int((fim - datetime.fromisoformat(entry.inicio)).total_seconds()))
 
 
+# o cronômetro ligado da pessoa (registro sem fim), ou None
 def _em_andamento(db, user_id):
     return db.query(TimeEntryDB).filter(TimeEntryDB.user_id == user_id, TimeEntryDB.fim == None).first()  # noqa: E711
 
 
+# fecha o registro agora (não faz commit)
 def _parar(entry: TimeEntryDB, agora: datetime):
     entry.fim = agora.isoformat()
 
 
+# JSON do cronômetro ligado (de card ou de atividade) pra tela
 def _serializar_atual(db, entry: TimeEntryDB, agora: datetime):
     if entry is None:
         return None
-    if entry.atividade_id:
+    if entry.atividade_id:  # cronômetro numa atividade fora de card
         atv = db.query(AtividadeDB).filter(AtividadeDB.id == entry.atividade_id).first()
         return {
             "id": entry.id, "card_id": None, "card_titulo": "", "item_id": None, "etapa_texto": None,
@@ -87,11 +95,13 @@ def _serializar_atual(db, entry: TimeEntryDB, agora: datetime):
     }
 
 
+# o que está rodando no meu cronômetro agora — qualquer logado
 @router.get("/tempo/atual")
 def cronometro_atual(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     return _serializar_atual(db, _em_andamento(db, current_user.id), datetime.now())
 
 
+# liga meu cronômetro no card/etapa (para o anterior) — qualquer logado que veja o card
 @router.post("/cards/{card_id}/tempo/iniciar")
 def iniciar_cronometro(card_id: str, body: IniciarTempo, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     db_card = db.query(CardDB).filter(CardDB.id == card_id).first()
@@ -101,7 +111,7 @@ def iniciar_cronometro(card_id: str, body: IniciarTempo, db: Session = Depends(g
 
     agora = datetime.now()
     anterior = _em_andamento(db, current_user.id)
-    if anterior:
+    if anterior:  # só um cronômetro por pessoa
         _parar(anterior, agora)
 
     novo = TimeEntryDB(
@@ -113,6 +123,7 @@ def iniciar_cronometro(card_id: str, body: IniciarTempo, db: Session = Depends(g
     return _serializar_atual(db, novo, agora)
 
 
+# desliga meu cronômetro (se tiver um ligado) — qualquer logado
 @router.post("/tempo/parar")
 def parar_cronometro(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     entry = _em_andamento(db, current_user.id)
@@ -127,7 +138,7 @@ def tempo_do_card(card_id: str, desde: Optional[str] = None, ate: Optional[str] 
                   db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     """`desde`/`ate` (AAAA-MM-DD, inclusive) e `usuario` filtram tudo — totais
     e registros. O período conta no dia em que começou. Sem ver_tempo_equipe,
-    só dá pra filtrar pela própria pessoa."""
+    só dá pra filtrar pela própria pessoa. Qualquer logado que veja o card."""
     db_card = db.query(CardDB).filter(CardDB.id == card_id).first()
     if not db_card:
         raise HTTPException(status_code=404, detail="Card não encontrado")
@@ -138,6 +149,7 @@ def tempo_do_card(card_id: str, desde: Optional[str] = None, ate: Optional[str] 
     if usuario and usuario != current_user.nome and not ver_equipe:
         raise HTTPException(status_code=403, detail="Sem permissão para ver o tempo de outra pessoa")
     todas = db.query(TimeEntryDB).filter(TimeEntryDB.card_id == card_id).order_by(TimeEntryDB.inicio.desc()).all()
+    # filtro por período (pelo dia de início) e por pessoa (pelo nome)
     entries = [e for e in todas
                if (not desde or e.inicio[:10] >= desde) and (not ate or e.inicio[:10] <= ate)
                and (not usuario or e.usuario == usuario)]
@@ -187,7 +199,7 @@ def vincular_etapa(entry_id: str, body: IniciarTempo, db: Session = Depends(get_
         raise HTTPException(status_code=404, detail="Registro não encontrado")
     if entry.user_id != current_user.id:
         raise HTTPException(status_code=403, detail="Só dá pra alterar o próprio registro de tempo")
-    if entry.atividade_id:
+    if entry.atividade_id:  # atividade fora de card não tem etapa
         raise HTTPException(status_code=400, detail="Registro de atividade não tem etapa")
     card = db.query(CardDB).filter(CardDB.id == entry.card_id).first()
     if not card:
@@ -213,6 +225,7 @@ def apagar_registro(entry_id: str, db: Session = Depends(get_db), current_user: 
         db.delete(entry)
         db.commit()
         return {"ok": True}
+    # tempo de card vai pra lixeira e fica no log (dá pra desfazer)
     card = db.query(CardDB).filter(CardDB.id == entry.card_id).first()
     duracao = _segundos(entry, datetime.now())
     lixeira_id = excluir_linha(db, "tempo", entry, current_user.nome)

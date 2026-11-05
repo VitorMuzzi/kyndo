@@ -1,3 +1,6 @@
+"""Permissões por cargo (RBAC): a lista de permissões que existem, quais cada
+usuário tem, quem é superadmin, quais colunas cada um enxerga e o filtro do
+checklist pra quem só pode concluir etapa."""
 from fastapi import Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -5,6 +8,7 @@ from database import get_db
 from models import RoleDB, UserRoleDB
 from security import get_current_user
 
+# chave da permissão -> texto que aparece na tela de cargos (e no erro 403)
 PERMISSIONS = {
     "gerenciar_usuarios": "Criar e editar usuários",
     "excluir_usuarios": "Excluir usuários",
@@ -30,6 +34,7 @@ PERMISSIONS = {
 }
 
 
+# junta (OU) as permissões ligadas de todos os cargos do usuário
 def get_user_permissions(db: Session, user_id: str) -> set:
     role_ids = [r.role_id for r in db.query(UserRoleDB).filter(UserRoleDB.user_id == user_id).all()]
     if not role_ids:
@@ -51,6 +56,7 @@ def is_superadmin(db: Session, user) -> bool:
     ).first() is not None
 
 
+# dependência do FastAPI: barra com 403 quem não tem a permissão `key`
 def require_permission(key: str):
     def dependency(db: Session = Depends(get_db), current_user=Depends(get_current_user)):
         if key not in get_user_permissions(db, current_user.id):
@@ -60,31 +66,30 @@ def require_permission(key: str):
 
 
 def get_visible_column_ids(db: Session, user_id: str):
-    """None = no restriction (sees every column/card). A set = restricted to
-    exactly those column ids. Anyone with gerenciar_colunas always sees
-    everything — reordering/editing the board structure requires seeing the
-    whole board, otherwise the frontend's sequential `ordem` recalculation
-    (which only covers the columns it received) corrupts column ordering for
-    everyone, including unrestricted users."""
+    """None = sem restrição (vê toda coluna/card). Um set = só essas colunas.
+    Quem tem gerenciar_colunas sempre vê tudo — reordenar/editar o quadro exige
+    ver o quadro inteiro, senão o recálculo sequencial de `ordem` no frontend
+    (que só cobre as colunas que recebeu) bagunça a ordem das colunas pra
+    todo mundo, inclusive quem não tem restrição."""
     if "gerenciar_colunas" in get_user_permissions(db, user_id):
         return None
     role_ids = [r.role_id for r in db.query(UserRoleDB).filter(UserRoleDB.user_id == user_id).all()]
     if not role_ids:
-        return None
+        return set()  # sem cargo = não vê coluna nenhuma (tirar os cargos bloqueia, não libera)
     roles = db.query(RoleDB).filter(RoleDB.id.in_(role_ids)).all()
     visible = set()
     for r in roles:
         if r.colunas_visiveis is None:
-            return None  # any unrestricted role grants full visibility (same OR semantics as permissions)
+            return None  # qualquer cargo sem restrição libera tudo (mesmo OU das permissões)
         visible |= set(r.colunas_visiveis)
     return visible
 
 
 def filter_checklist_for_permission(old_checklist, new_checklist, can_manage: bool, can_complete: bool):
-    """Applies the caller's checklist permissions to an incoming payload:
-    full access -> pass through untouched; complete-only -> keep the DB's
-    structure/order but let concluido/concluidoPor flow through by id (per
-    item and per sub-item); no access -> revert the whole checklist."""
+    """Aplica as permissões de checklist de quem chamou ao payload recebido:
+    acesso total -> passa sem mexer; só concluir -> mantém estrutura/ordem do
+    banco e só deixa passar concluido/concluidoPor por id (etapa e sub-etapa);
+    sem acesso -> volta o checklist inteiro pro que estava gravado."""
     if can_manage:
         return new_checklist
     if not can_complete:

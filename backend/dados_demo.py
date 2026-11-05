@@ -28,6 +28,7 @@ os.environ["SMTP_USER"] = ""
 os.environ["SMTP_PASSWORD"] = ""
 os.environ["KYNDO_AGENDADOR"] = "0"
 
+# Sempre começa do zero (roda já no import, antes do main criar o banco).
 if os.path.exists(CAMINHO):
     os.remove(CAMINHO)
 
@@ -41,16 +42,21 @@ SENHA = "demo1234"
 PESSOAS = ["Ana Souza", "Bruno Lima", "Carla Dias", "Diego Rocha"]
 
 hoje = date.today()
+# dia(3) = daqui 3 dias, dia(-1) = ontem (AAAA-MM-DD)
 dia = lambda n: (hoje + timedelta(days=n)).isoformat()  # noqa: E731
 
 
 def etapa(texto, concluido=False, subetapas=(), **extra):
-    """Sub-etapa: (texto, concluido) ou (texto, concluido, {notas/responsavel/prazo})."""
+    """Monta uma etapa do checklist com ids novos; `extra` = notas/responsavel/prazo.
+
+    Sub-etapa: (texto, concluido) ou (texto, concluido, {notas/responsavel/prazo})."""
     return {"id": f"e-{uuid.uuid4().hex[:8]}", "texto": texto, "concluido": concluido, **extra,
             "subetapas": [{"id": f"s-{uuid.uuid4().hex[:8]}", "texto": s[0], "concluido": s[1], **(s[2] if len(s) > 2 else {})}
                           for s in subetapas]}
 
 
+# Cards da demo. "periodos" não vai pra API: é quantos registros de tempo
+# aleatórios criar no card. Prazos relativos a hoje (atrasado, hoje, futuro).
 CARDS = [
     {
         "titulo": "Instalação CFTV — Condomínio Jardins", "status": "col-3", "prioridade": "Alta",
@@ -132,10 +138,12 @@ CARDS = [
 
 
 def auth(token):
+    """Header de autenticação pro TestClient."""
     return {"Authorization": f"Bearer {token}"}
 
 
 def ids_das_etapas(checklist):
+    """ids de todas as etapas e sub-etapas (pra sortear onde cai o tempo)."""
     ids = []
     for item in checklist:
         ids.append(item["id"])
@@ -144,7 +152,9 @@ def ids_das_etapas(checklist):
 
 
 def main():
-    random.seed(42)
+    """Cria cargo, pessoas e cards pela própria API (mesmas regras do app) e
+    grava os registros de tempo direto no banco."""
+    random.seed(42)  # semente fixa: a demo sai sempre igual
     client = TestClient(app)
     admin = client.post("/login", json={"nome": "admin", "senha": "admin"}).json()["token"]
     # Cargo que vê e mexe nas etapas — o cargo padrão de quem é criado não vê.
@@ -153,11 +163,16 @@ def main():
     }, headers=auth(admin))
     assert tecnico.status_code == 200, tecnico.text
     for nome in PESSOAS:
-        r = client.post("/users", json={"nome": nome, "senha": SENHA}, headers=auth(admin))
+        r = client.post("/users", json={"nome": nome, "senha": SENHA, "role_ids": [tecnico.json()["id"]]}, headers=auth(admin))
         assert r.status_code == 200, r.text
 
     db = SessionLocal()
     usuarios = {u.nome: u for u in db.query(UserDB).all()}
+    # Pessoas de demonstração já entram direto (sem a troca da senha temporária).
+    for nome in PESSOAS:
+        usuarios[nome].senha_temporaria = False
+    db.commit()
+    # Soma o cargo Técnico aos cargos que cada pessoa já ganhou ao ser criada.
     for nome in PESSOAS:
         atuais = [ur.role_id for ur in db.query(UserRoleDB).filter(UserRoleDB.user_id == usuarios[nome].id).all()]
         r = client.put(f"/users/{usuarios[nome].id}/roles", json={"role_ids": atuais + [tecnico.json()["id"]]},

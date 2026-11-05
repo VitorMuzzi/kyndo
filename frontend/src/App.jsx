@@ -1,9 +1,13 @@
+// Raiz do app: login/sessão, sincronização com o servidor, histórico do
+// navegador, troca de telas (menu lateral) e o Quadro kanban com as colunas
+// e cards (arrastar, filtrar, ordenar, abrir o card).
+
 import React, { useState, useEffect, useRef } from 'react';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
 import { Plus, MoreHorizontal, Lock, Unlock, Calendar, RefreshCw, Maximize2, Minimize2, MessageSquare, Search, Menu } from 'lucide-react';
 
-import { API, authFetch } from './api.js';
-import { APP_VERSION, PRIORIDADES_BADGE, PRIORIDADE_CARD_STYLE, formatarData, hasPermission, userColor, GitHubIcon, TELAS, TELA_CONFIG } from './constants.jsx';
+import { API, CHAVE_TOKEN, CHAVE_USUARIO, authFetch, encerrarSessao, guardarSessao } from './api.js';
+import { APP_VERSION, PRIORIDADES_BADGE, PRIORIDADE_CARD_STYLE, formatarData, hasPermission, userColor, GitHubIcon, TELAS, TELA_CONFIG, ehLinkGithub } from './constants.jsx';
 
 import LoginScreen from './components/LoginScreen.jsx';
 import ChangePasswordScreen from './components/ChangePasswordScreen.jsx';
@@ -13,8 +17,9 @@ import CardPage from './components/CardPage.jsx';
 import CronometroFlutuante from './components/CronometroFlutuante.jsx';
 import { buscarCronometroAtual, pararCronometro } from './cronometro.js';
 import { FILTRO_VAZIO, compararCards, passaNoFiltro, pessoasDoCard } from './filtrosQuadro.js';
-import { usePreferencia } from './preferencias.js';
+import { gravarPreferencia, lerPreferencia, usePreferencia } from './preferencias.js';
 import FiltrosQuadro from './components/FiltrosQuadro.jsx';
+import Sininho from './components/Sininho.jsx';
 import CronogramaView from './components/CronogramaView.jsx';
 import NotasView from './components/NotasView.jsx';
 import DesenhoView from './components/DesenhoView.jsx';
@@ -26,20 +31,22 @@ import SearchModal from './components/SearchModal.jsx';
 
 
 export default function App() {
-  const [user, setUser]           = useState(null);
+  // ============================================================ estado
+  const [user, setUser]           = useState(null);  // quem está logado (com permissões)
   const [allUsers, setAllUsers]   = useState([]);
-  const [currentScreen, setCurrentScreen] = useState('login');
+  const [currentScreen, setCurrentScreen] = useState('login');  // 'login' | 'change_password' | 'board'
   // Filtro e ordenação do quadro ficam no navegador, por pessoa.
   const [filtroSalvo, setFiltro]        = usePreferencia(`kyndo_filtro_quadro:${user?.nome || ''}`, FILTRO_VAZIO);
   const [ordenacao, setOrdenacaoSalva]  = usePreferencia(`kyndo_ordenacao_quadro:${user?.nome || ''}`, 'prioridade_desc');
   const filtro = { ...FILTRO_VAZIO, ...filtroSalvo };
-  const [cols, setCols]   = useState([]);
-  const [cards, setCards] = useState({});
-  const [modal, setModal] = useState(null);
+  const [cols, setCols]   = useState([]);  // colunas do quadro
+  const [cards, setCards] = useState({});  // cards por id
+  const [modal, setModal] = useState(null);  // card aberto: { card, status } (card sem id = novo)
   const [cronometro, setCronometro] = useState(null);  // o cronômetro em andamento de quem está logado
-  const [activeMenu, setActiveMenu]     = useState(null);
+  const [activeMenu, setActiveMenu]     = useState(null);  // coluna com o menu "..." aberto
   const [pedidosSenha, setPedidosSenha] = useState(0);  // "esqueci a senha" esperando quem pode atender
   const [relatoriosNaoLidos, setRelatoriosNaoLidos] = useState(0);  // relatórios recebidos e respostas novas
+  const [avisosNovos, setAvisosNovos] = useState(0);  // número vermelho do sininho (avisos ainda não vistos)
   // Link de relatório vindo de e-mail: ?relatorio_de=<pessoa>&dia=<data> (gestor) ou ?meu_relatorio=<data>.
   const [relatorioDoLink, setRelatorioDoLink] = useState(() => {
     const q = new URLSearchParams(window.location.search);
@@ -47,37 +54,40 @@ export default function App() {
     if (q.get('meu_relatorio')) return { tipo: 'meu', data: q.get('meu_relatorio') };
     return null;
   });
-  const [isSyncing, setIsSyncing]       = useState(false);
+  const [isSyncing, setIsSyncing]       = useState(false);  // gira o ícone de sync
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [menuRecolhido, setMenuRecolhido] = useState(() => localStorage.getItem('kyndo_menu_recolhido') === 'true');
+  const [menuRecolhido, setMenuRecolhido] = useState(() => lerPreferencia('kyndo_menu_recolhido', false) === true);  // menu lateral estreito
   const [menuAberto, setMenuAberto] = useState(false);  // gaveta do menu no celular
   const [rolagem, setRolagem] = useState({ esq: false, dir: false });  // há colunas escondidas de cada lado?
-  const [activeView, setActiveView] = useState('board');
-  const [colOrder, setColOrder] = useState({});   // explicit per-column card order after drag
+  const [activeView, setActiveView] = useState('board');  // tela do menu (TELAS)
+  const [colOrder, setColOrder] = useState({});   // ordem manual dos cards por coluna, depois de um arrasto
   // Trocar a ordenação vale pra todas as colunas, inclusive as que tinham
   // ordem manual de um arrasto nesta tela.
   const setOrdenacao = (val) => { setOrdenacaoSalva(val); setColOrder({}); };
-  const [showSearch, setShowSearch] = useState(false);
-  const [pendingOpenItem, setPendingOpenItem] = useState(null); // { type: 'nota'|'desenho', id }
-  const boardRef = useRef(null);
-  const colTitleTimers = useRef({});
-  const isDragging = useRef(false);
-  const syncBlockedUntil = useRef(0);
-  const cardsRef = useRef({});
+  const [showSearch, setShowSearch] = useState(false);  // busca (Ctrl+K)
+  const [pendingOpenItem, setPendingOpenItem] = useState(null); // nota/desenho a abrir na outra tela: { type: 'nota'|'desenho', id }
+  const boardRef = useRef(null);  // a div que rola o quadro na horizontal
+  const colTitleTimers = useRef({});  // debounce do salvar título de coluna
+  const isDragging = useRef(false);  // arrastando card: o sync espera
+  const syncBlockedUntil = useRef(0);  // pausa o sync logo após mexer, pra não voltar o estado antigo
+  const cardsRef = useRef({});  // cópia dos cards pra quem roda fora do render (popstate)
 
-  // Mark a card as seen (clears its "changed" badge for this user only) whenever it's opened
+  // ============================================================ efeitos: card visto, histórico, atalhos, rolagem
+  // Ao abrir um card, marca como visto (some o selo de "alterado" só pra esta
+  // pessoa) e lê os avisos do sininho sobre ele — por qualquer caminho que abriu.
   useEffect(() => {
     const id = modal?.card?.id;
     if (!id) return;
     authFetch(`${API}/cards/${id}/seen`, { method: 'POST' });
+    authFetch(`${API}/notificacoes/lidas`, { method: 'POST', body: JSON.stringify({ card_id: id }) })
+      .then(r => (r.ok ? r.json() : null)).then(d => { if (d) setAvisosNovos(d.novas); }).catch(() => {});
     setCards(prev => prev[id] ? { ...prev, [id]: { ...prev[id], nao_visto: false, alteracoes_nao_vistas: 0 } } : prev);
   }, [modal?.card?.id]);
 
-  // Make the browser's back/forward buttons navigate between views (Quadro/Cronograma/
-  // Notas/Desenho) and open/closed cards instead of leaving the site entirely — by
-  // default none of this touches browser history, so "voltar" just exits to whatever
-  // page was open before the site. isPopStateNav guards against feeding our own
-  // pushState calls back into another pushState when restoring from popstate.
+  // Faz o voltar/avançar do navegador trocar de tela (Quadro/Cronograma/Notas/
+  // Desenho) e abrir/fechar card, em vez de sair do site — por padrão nada disso
+  // entra no histórico e o "voltar" sai pra página de antes. isPopStateNav evita
+  // que a restauração vinda do popstate gere outro pushState.
   const isPopStateNav = useRef(false);
   // Card com alteração não salva deixa aqui uma função que pergunta antes de
   // sair; estadoHistorico é a entrada do histórico que está na tela agora.
@@ -108,6 +118,7 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, [currentScreen]);
 
+  // Trocou de tela ou abriu/fechou card: nova entrada no histórico.
   const modalNavKey = modal ? (modal.card?.id ?? 'new') : null;
   useEffect(() => {
     if (currentScreen !== 'board') return;
@@ -116,7 +127,7 @@ export default function App() {
     history.pushState(estadoHistorico.current, '');
   }, [activeView, modalNavKey, currentScreen]);
 
-  // Ctrl+K / Cmd+K to open search
+  // Ctrl+K / Cmd+K abre a busca
   useEffect(() => {
     const handler = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'k') { e.preventDefault(); setShowSearch(s => !s); }
@@ -125,7 +136,7 @@ export default function App() {
     return () => document.removeEventListener('keydown', handler);
   }, []);
 
-  // Horizontal scroll via mouse wheel on board
+  // Rodinha do mouse rola o quadro na horizontal
   useEffect(() => {
     const el = boardRef.current;
     if (!el) return;
@@ -195,21 +206,25 @@ export default function App() {
     return () => { ro.disconnect(); el.removeEventListener('scroll', medir); };
   }, [user, currentScreen]);
 
-  // Restore session
+  // ============================================================ sessão e sincronização
+  // Ao carregar a página, retoma a sessão salva (ou manda pro login)
   useEffect(() => {
     // Link de "criar nova senha" do e-mail: vai pro login, que mostra o formulário.
     if (new URLSearchParams(window.location.search).has('redefinir')) { handleLogout(); return; }
-    const savedUser = sessionStorage.getItem('demandaflow_user');
-    const token     = sessionStorage.getItem('demandaflow_token');
+    const savedUser = sessionStorage.getItem(CHAVE_USUARIO);
+    const token     = sessionStorage.getItem(CHAVE_TOKEN);
     if (savedUser && token) { setUser(JSON.parse(savedUser)); setCurrentScreen('board'); }
     else handleLogout();
   }, []);
 
+  // recarrega só a lista de usuários
   const fetchUsers = async () => {
     const res = await authFetch(`${API}/users`);
     if (res.ok) setAllUsers(await res.json());
   };
 
+  // Puxa colunas, cards, usuários, cronômetro e permissões do servidor.
+  // Não roda durante arrasto nem logo depois de uma mudança local.
   const sync = async () => {
     if (!user || currentScreen !== 'board' || isDragging.current || Date.now() < syncBlockedUntil.current) return;
     setIsSyncing(true);
@@ -233,14 +248,15 @@ export default function App() {
       // ficariam congeladas na sessão até o próximo login.
       const pRes = await authFetch(`${API}/me/permissions`);
       if (pRes.ok) {
-        const { permissions, nome, pedidos_senha, relatorios_nao_lidos } = await pRes.json();
+        const { permissions, nome, pedidos_senha, relatorios_nao_lidos, notificacoes_novas } = await pRes.json();
         setPedidosSenha(pedidos_senha || 0);
+        setAvisosNovos(notificacoes_novas || 0);
         setRelatoriosNaoLidos(relatorios_nao_lidos || 0);
         setUser(u => {
           // O nome também pode mudar: alguém renomeou esta conta.
           if (!u || (JSON.stringify(u.permissions || []) === JSON.stringify(permissions) && (!nome || u.nome === nome))) return u;
           const atualizado = { ...u, permissions, nome: nome || u.nome };
-          sessionStorage.setItem('demandaflow_user', JSON.stringify(atualizado));
+          guardarSessao({ usuario: atualizado });
           return atualizado;
         });
       }
@@ -260,12 +276,14 @@ export default function App() {
     if (cards[id]) { setActiveView('board'); setModal({ card: cards[id], status: cards[id].status }); }
   }, [cards]);
 
+  // Link de relatório do e-mail: limpa a URL e vai pra tela de Relatórios
   useEffect(() => {
     if (!relatorioDoLink || !user || currentScreen !== 'board') return;
     window.history.replaceState(window.history.state, '', window.location.pathname);
     setActiveView('relatorios');
   }, [relatorioDoLink, user, currentScreen]);
 
+  // sincroniza ao entrar e depois a cada 10s
   useEffect(() => { if (user && currentScreen === 'board') sync(); }, [user, currentScreen]);
   useEffect(() => {
     if (!user || currentScreen !== 'board') return;
@@ -273,6 +291,7 @@ export default function App() {
     return () => clearInterval(t);
   }, [user, currentScreen]);
 
+  // acompanha entrar/sair da tela cheia (inclusive pelo Esc)
   useEffect(() => {
     const handler = () => setIsFullscreen(!!document.fullscreenElement);
     document.addEventListener('fullscreenchange', handler);
@@ -282,15 +301,18 @@ export default function App() {
   const toggleFullscreen = () =>
     document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 
-  useEffect(() => { localStorage.setItem('kyndo_menu_recolhido', menuRecolhido ? 'true' : 'false'); }, [menuRecolhido]);
+  // lembra se o menu lateral está recolhido
+  useEffect(() => { gravarPreferencia('kyndo_menu_recolhido', menuRecolhido); }, [menuRecolhido]);
 
+  // ============================================================ login, senha e logout
+  // senha temporária obriga a trocar antes de entrar no quadro
   const handleLogin = (loggedUser) => {
-    sessionStorage.setItem('demandaflow_token', loggedUser.token);
+    guardarSessao({ token: loggedUser.token });
     if (loggedUser.senha_temporaria) {
       setUser(loggedUser); setCurrentScreen('change_password');
     } else {
       setUser(loggedUser);
-      sessionStorage.setItem('demandaflow_user', JSON.stringify(loggedUser));
+      guardarSessao({ usuario: loggedUser });
       setCurrentScreen('board');
     }
   };
@@ -298,19 +320,22 @@ export default function App() {
   const handlePasswordChanged = () => {
     const updated = { ...user, senha_temporaria: false };
     setUser(updated);
-    sessionStorage.setItem('demandaflow_user', JSON.stringify(updated));
+    guardarSessao({ usuario: updated });
     setCurrentScreen('board');
   };
 
+  // encerra a sessão (no servidor também) e volta pro login
   const handleLogout = () => {
     setUser(null);
     setCronometro(null);
-    sessionStorage.removeItem('demandaflow_user');
-    sessionStorage.removeItem('demandaflow_token');
+    encerrarSessao();
     setCurrentScreen('login');
   };
 
+  // ============================================================ salvar card e arrastar
   // Resolve true quando o servidor aceitou e o card fechou; false se não salvou.
+  // Antes de mandar, move o card conforme o % das etapas: 100% vai pra coluna
+  // de concluído (e prioridade Baixa); começou, vai pra coluna de andamento.
   const handleSaveCard = (d) => {
     let finalStatus   = modal.status;
     let finalPriority = d.prioridade;
@@ -352,10 +377,10 @@ export default function App() {
 
   const onDragStart = () => { isDragging.current = true; };
 
-  // Returns the visible sorted card IDs for a column (matches what's rendered)
+  // Ids dos cards da coluna na ordem em que aparecem (igual ao que é desenhado)
   const getColCardIds = (colId, latestCards) => {
     if (colOrder[colId]) {
-      // Use explicit order, filtered to only cards still in this column
+      // usa a ordem manual, só com os cards que ainda estão nesta coluna
       return colOrder[colId].filter(id => latestCards[id]?.status === colId);
     }
     return Object.values(latestCards)
@@ -368,14 +393,17 @@ export default function App() {
   const contextoFiltro = { usuario: user?.nome, concluidas: new Set(cols.filter(c => c.auto_concluido).map(c => c.id)) };
   const cardVisivel = (c) => passaNoFiltro(c, filtro, contextoFiltro);
 
+  // Soltou um arrasto: reordena colunas, ou move/reordena card (otimista na
+  // tela, depois grava no servidor).
   const onDragEnd = (result) => {
     isDragging.current = false;
-    syncBlockedUntil.current = Date.now() + 2000; // block sync for 2s after drag
+    syncBlockedUntil.current = Date.now() + 2000; // segura o sync por 2s depois do arrasto
     const { destination, source, draggableId, type } = result;
     if (!destination) return;
     if (type === 'column' && !hasPermission(user, 'gerenciar_colunas')) return;
     if (type === 'card' && !hasPermission(user, 'reordenar_cards')) return;
 
+    // arrastou coluna: regrava a ordem de todas
     if (type === 'column') {
       const newCols = Array.from(cols);
       const [removed] = newCols.splice(source.index, 1);
@@ -403,6 +431,7 @@ export default function App() {
       return !!c && cardVisivel(c);
     };
 
+    // mesma coluna: só reordena
     if (sameCol) {
       const ids = getColCardIds(source.droppableId, latestCards);
       // Tira o card arrastado e reinsere na frente do card que estava na
@@ -428,18 +457,19 @@ export default function App() {
         body: JSON.stringify(reordered),
       });
     } else {
+      // outra coluna: muda o status do card e reordena as duas colunas
       const updatedCard = { ...card, status: destination.droppableId, prioridade: finalPriority };
 
-      // Clean source: remove ghosts and the dragged card itself
+      // Origem limpa: tira "fantasmas" (cards que já saíram) e o próprio card arrastado
       const newSrcIds = (colOrder[source.droppableId] || getColCardIds(source.droppableId, latestCards))
         .filter(id => id !== draggableId && latestCards[id]?.status === source.droppableId);
 
-      // Clean destination: remove ghosts (cards no longer in this column)
+      // Destino limpo: tira fantasmas (cards que não estão mais nesta coluna)
       const cleanDstIds = (colOrder[destination.droppableId] || getColCardIds(destination.droppableId, latestCards))
         .filter(id => id !== draggableId && latestCards[id]?.status === destination.droppableId);
 
-      // destination.index is a position in the rendered (filtered) list.
-      // Map it to the correct insertion point in cleanDstIds.
+      // destination.index é posição na lista desenhada (filtrada);
+      // traduz pro ponto certo de inserção em cleanDstIds.
       const visibleDstIds = cleanDstIds.filter(applyFilter);
       const anchorId = visibleDstIds[destination.index];
       const insertAt = anchorId !== undefined ? cleanDstIds.indexOf(anchorId) : cleanDstIds.length;
@@ -474,6 +504,7 @@ export default function App() {
     }
   };
 
+  // renomear coluna: atualiza na hora e grava 500ms depois da última tecla
   const handleColTitleChange = (col, newTitle) => {
     setCols(prev => prev.map(c => c.id === col.id ? { ...c, titulo: newTitle } : c));
     clearTimeout(colTitleTimers.current[col.id]);
@@ -482,20 +513,24 @@ export default function App() {
     }, 500);
   };
 
+  // ============================================================ telas antes do quadro
   if (!user || currentScreen === 'login') return <LoginScreen onLogin={handleLogin} />;
   if (currentScreen === 'change_password') return <ChangePasswordScreen user={user} onPasswordChanged={handlePasswordChanged} />;
 
+  // ============================================================ dados derivados pra renderizar
   const canManageColumns = hasPermission(user, 'gerenciar_colunas');
   const canReorderCards = hasPermission(user, 'reordenar_cards');
   const canCreateCardAnywhere = hasPermission(user, 'criar_card_coluna_privada');
   const cardsArray = Object.values(cards);
 
+  // abre nota/desenho vinculado: troca de tela e fecha o card
   const openLinkedItem = (type, id) => {
     setActiveView(type === 'nota' ? 'notas' : 'desenho');
     setPendingOpenItem({ type, id });
     setModal(null);
   };
 
+  // telas do menu que a pessoa pode ver, e a atual (título/ícone do topo)
   const telas = TELAS.filter(t => !t.permissao || hasPermission(user, t.permissao));
   const telaAtual = activeView === TELA_CONFIG.key ? TELA_CONFIG : (TELAS.find(t => t.key === activeView) || TELAS[0]);
   const IconeTela = telaAtual.icone;
@@ -504,6 +539,7 @@ export default function App() {
     setMenuAberto(false);
     if (key === TELA_CONFIG.key) fetchUsers();
   };
+  // props do menu lateral (o mesmo no desktop e na gaveta do celular)
   const propsMenu = {
     telas, ativa: activeView, onSelecionar: selecionarTela, user, pedidosSenha, onSair: handleLogout,
     pontos: { relatorios: relatoriosNaoLidos },
@@ -511,6 +547,7 @@ export default function App() {
   };
 
 
+  // abre um card pelo id (menções, cronômetro flutuante...)
   const onNavigateToCard = (cardId) => {
     const card = cardsRef.current[cardId];
     if (card) setModal({ card, status: card.status });
@@ -518,9 +555,11 @@ export default function App() {
 
   return (
     <div className="relative h-[100dvh] font-sans overflow-hidden flex">
+      {/* fundo + versão no cantinho */}
       <div className="fixed inset-0 bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 -z-10" />
       <span className="fixed bottom-1.5 right-2 z-[5] text-[11px] text-white/40 font-mono pointer-events-none select-none">{APP_VERSION}</span>
 
+      {/* ===== sobreposições: busca, card aberto, cronômetro flutuante ===== */}
       {showSearch && (
         <SearchModal
           cards={cards}
@@ -547,6 +586,7 @@ export default function App() {
           allCards={cardsArray}
           onClose={() => setModal(null)}
           onSave={handleSaveCard}
+          // excluir: erro mostra o motivo e mantém o card aberto
           onDelete={id => authFetch(`${API}/cards/${id}`, { method: 'DELETE' }).then(async res => {
             if (!res.ok) {
               const corpo = await res.json().catch(() => ({}));
@@ -591,7 +631,9 @@ export default function App() {
         </div>
       )}
 
+      {/* ===== área principal: cabeçalho + tela ativa ===== */}
       <div className="flex-1 min-w-0 h-full flex flex-col">
+      {/* cabeçalho: menu (celular), nome da tela, busca, filtros, atualizar, tela cheia */}
       <header className="h-14 shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-5 bg-slate-900/80 border-b border-slate-800 backdrop-blur-md relative z-[110]">
         <button onClick={() => setMenuAberto(true)} className="md:hidden p-2 -ml-1 rounded-lg text-slate-300 hover:text-white hover:bg-white/10" title="Menu">
           <Menu size={20} />
@@ -609,6 +651,7 @@ export default function App() {
 
         {/* Filtros e ordenação — só o Quadro usa */}
         {activeView === 'board' && (() => {
+          // cards em colunas visíveis + todas as pessoas que aparecem no filtro
           const noQuadro = Object.values(cards).filter(c => cols.some(col => col.id === c.status));
           const pessoas = [...new Set([...allUsers.map(u => u.nome), ...noQuadro.flatMap(pessoasDoCard)])]
             .filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR'));
@@ -617,6 +660,10 @@ export default function App() {
               user={user} pessoas={pessoas} visiveis={noQuadro.filter(cardVisivel).length} total={noQuadro.length}/>
           );
         })()}
+
+        {/* sininho: avisos da pessoa + novidades das versões */}
+        <Sininho user={user} novas={avisosNovos} onNovas={setAvisosNovos}
+          onAbrirCard={onNavigateToCard} onAbrirTela={selecionarTela}/>
 
         <button onClick={sync} className="flex items-center justify-center p-2 bg-white/10 hover:bg-white/20 rounded-xl text-white border border-white/10 transition-colors" title="Atualizar">
           <RefreshCw size={16} className={isSyncing ? 'animate-spin' : ''} />
@@ -635,7 +682,7 @@ export default function App() {
         <div className="hidden md:block absolute top-0 bottom-0 right-0 w-16 z-[100] pointer-events-none bg-gradient-to-l from-slate-950/80 to-transparent"/>
       )}
 
-      {/* Non-board views */}
+      {/* Outras telas (não-Quadro): cada uma ocupa a área inteira */}
       {activeView === 'config' && (
         <div className="absolute inset-0">
           <AdminPanel user={user} currentUsers={allUsers} refreshUsers={fetchUsers} />
@@ -678,13 +725,16 @@ export default function App() {
         </div>
       )}
 
-      {/* Board view */}
+      {/* ===== Quadro kanban =====
+          Fica sempre montado, só invisível nas outras telas (os efeitos de
+          rolagem/arrasto presos no boardRef contam com ele existir). */}
       <div
         ref={boardRef}
         className={`h-full overflow-y-auto overflow-x-hidden md:overflow-x-auto md:overflow-y-hidden p-3 md:p-6 custom-scrollbar ${rolagem.esq || rolagem.dir ? 'md:cursor-grab' : ''} ${activeView !== 'board' ? 'invisible pointer-events-none absolute' : ''}`}
       >
         <DragDropContext onDragStart={onDragStart} onDragEnd={onDragEnd}>
           <div className="relative min-h-full md:h-full w-full md:w-max md:min-w-full">
+            {/* colunas (arrastáveis por quem gerencia colunas) */}
             <Droppable droppableId="board" direction="horizontal" type="column">
               {(provided) => (
                 <div {...provided.droppableProps} ref={provided.innerRef} className="flex flex-col md:flex-row gap-4 items-start w-full md:h-full">
@@ -695,6 +745,7 @@ export default function App() {
                           className={`w-full md:w-[220px] md:flex-[1_0_220px] flex flex-col rounded-2xl shadow-xl border border-t-[6px] border-slate-800 min-h-[120px] max-h-[calc(100dvh-4rem)] md:max-h-full transition-transform ${snapshot.isDragging ? 'rotate-[2deg] scale-105 z-50 ring-2 ring-emerald-400' : ''}`}
                           style={{ ...p.draggableProps.style, borderTopColor: col.cor, background: `linear-gradient(180deg, ${col.cor}2e 0%, #0f172a 60%)` }}>
 
+                          {/* cabeçalho da coluna: cadeado (pública/privada), título editável e menu "..." */}
                           <div {...p.dragHandleProps} className="p-3 pl-4 flex items-center justify-between gap-2 relative shrink-0">
                             <div className="flex items-center gap-2 flex-1 min-w-0">
                               {col.publica ? <Unlock size={12} className="text-emerald-500 shrink-0" /> : <Lock size={12} className="text-slate-500 shrink-0" />}
@@ -722,11 +773,12 @@ export default function App() {
                             )}
                           </div>
 
+                          {/* cards da coluna: ordem manual ou ordenação, depois o filtro */}
                           <Droppable droppableId={col.id} type="card">
                             {(dp, dpSnap) => (
                               <div {...dp.droppableProps} ref={dp.innerRef} className="px-2 pb-2 flex-grow overflow-y-auto space-y-2 custom-scrollbar min-h-[50px]">
                                 {(() => {
-                                    // Use explicit colOrder if set, else fall back to sort
+                                    // usa a ordem manual (colOrder) se tiver; senão, a ordenação escolhida
                                     const colIds = colOrder[col.id];
                                     let sorted;
                                     if (colIds) {
@@ -740,6 +792,7 @@ export default function App() {
                                     }
                                     return sorted.filter(cardVisivel)
                                   })().map((card, ki) => {
+                                    // % das etapas (mesma conta do CardPage)
                                     const clCard = card.checklist || [];
                                     const totalEtapas = clCard.length;
                                     const progresso = totalEtapas > 0 ? Math.round(
@@ -795,6 +848,7 @@ export default function App() {
 
                                             <p className="text-base font-bold text-slate-100 leading-tight break-words">{card.titulo}</p>
 
+                                            {/* barra de progresso (só se já começou) */}
                                             {totalEtapas > 0 && progresso > 0 && (
                                               <div>
                                                 <div className="flex justify-between items-center mb-1">
@@ -807,6 +861,7 @@ export default function App() {
                                               </div>
                                             )}
 
+                                            {/* rodapé do card: responsáveis, link do GitHub, nº de comentários */}
                                             <div className="flex justify-between items-center mt-1 border-t pt-2 border-slate-700">
                                               <div className="flex flex-wrap items-center gap-1 min-w-0">
                                                 <span className="text-xs text-slate-400 uppercase font-bold">Resp.:</span>
@@ -815,7 +870,7 @@ export default function App() {
                                                 ))}
                                               </div>
                                               <div className="flex items-center gap-2">
-                                                {card.github_url && (
+                                                {ehLinkGithub(card.github_url) && (
                                                   <a href={card.github_url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} title="Abrir repositório no GitHub" className="text-slate-400 hover:text-white transition-colors">
                                                     <GitHubIcon size={14} />
                                                   </a>
@@ -832,12 +887,13 @@ export default function App() {
                                       </Draggable>
                                     );
                                   })}
-                                {/* Hide placeholder in source column when dragging to another column — column shrinks immediately */}
+                                {/* Esconde o espaço reservado na coluna de origem quando o card vai pra outra — ela encolhe na hora */}
                                 {!(dpSnap.draggingFromThisWith && !dpSnap.isDraggingOver) && dp.placeholder}
                               </div>
                             )}
                           </Droppable>
 
+                          {/* criar card: em coluna pública qualquer um; privada só com permissão */}
                           {(canCreateCardAnywhere || col.publica) && (
                             <button onClick={() => setModal({ status: col.id })} className="m-2 mt-auto shrink-0 p-2 text-xs font-bold text-slate-400 hover:bg-white/5 hover:text-slate-200 rounded-xl flex items-center gap-2 transition-colors">
                               <Plus size={16} /> Sugerir demanda
@@ -852,6 +908,7 @@ export default function App() {
               )}
             </Droppable>
 
+            {/* botão "Adicionar Coluna", à direita da última coluna */}
             {canManageColumns && (
               <button
                 onClick={() => authFetch(`${API}/columns`, {

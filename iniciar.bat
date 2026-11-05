@@ -1,4 +1,6 @@
 @echo off
+REM Sobe o Kyndo: confere venv e node_modules, liga backend (8095) e frontend (5176)
+REM escondidos em segundo plano e abre o navegador. Para parar, use parar.bat.
 setlocal
 cd /d "%~dp0"
 

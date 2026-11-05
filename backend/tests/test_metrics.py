@@ -1,8 +1,10 @@
+"""Métricas do quadro: contagens por coluna/prioridade, atrasados, tempo de conclusão e sugestões."""
 import uuid
 
 from tests.conftest import auth, login
 
 
+# Cria um card e devolve o JSON.
 def _create_card(client, token, autor, **overrides):
     payload = {"titulo": "Card metricas", "status": "col-1", "autor": autor, **overrides}
     r = client.post("/cards", json=payload, headers=auth(token))
@@ -10,6 +12,7 @@ def _create_card(client, token, autor, **overrides):
     return r.json()
 
 
+# Salva o card mandando todos os campos (com overrides).
 def _put_card(client, token, card, **overrides):
     payload = {
         "titulo": card["titulo"], "descricao": card.get("descricao") or "",
@@ -25,12 +28,14 @@ def _put_card(client, token, card, **overrides):
     return {**payload, "id": card["id"]}
 
 
+# Lê o /metrics como o usuário do token.
 def _metrics(client, token):
     r = client.get("/metrics", headers=auth(token))
     assert r.status_code == 200, r.text
     return r.json()
 
 
+# Card novo entra na contagem da coluna e da prioridade.
 def test_metrics_counts_cards_by_column_and_priority(client, admin_token):
     before = _metrics(client, admin_token)
     base_col1 = next(c["total"] for c in before["cards_por_coluna"] if c["coluna_id"] == "col-1")
@@ -43,6 +48,7 @@ def test_metrics_counts_cards_by_column_and_priority(client, admin_token):
     assert after["cards_por_prioridade"]["Urgente"] >= 1
 
 
+# Atrasado conta; concluído com prazo vencido não.
 def test_metrics_flags_overdue_cards_but_not_completed_ones(client, admin_token):
     atrasado = _create_card(client, admin_token, "admin", prazo="2000-01-01")
     concluido_atrasado = _create_card(client, admin_token, "admin", prazo="2000-01-01")
@@ -54,6 +60,7 @@ def test_metrics_flags_overdue_cards_but_not_completed_ones(client, admin_token)
     assert concluido_atrasado["id"] not in atrasado_ids
 
 
+# Tempo médio de conclusão e contagem por responsável.
 def test_metrics_completion_time_and_responsavel_breakdown(client, admin_token):
     card = _create_card(client, admin_token, "admin", responsaveis=["admin"])
     _put_card(client, admin_token, card, status="col-4", responsaveis=["admin"])
@@ -66,6 +73,7 @@ def test_metrics_completion_time_and_responsavel_breakdown(client, admin_token):
     assert admin_row["total"] >= 1
 
 
+# Sugestões contam por status e por quem decidiu.
 def test_metrics_suggestion_stats_by_decisor(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     sug = client.post(f"/cards/{card['id']}/suggestions", json={"texto": "sugestao", "identificacao": "Maria"}, headers=auth(maria["token"])).json()
@@ -80,6 +88,7 @@ def test_metrics_suggestion_stats_by_decisor(client, admin_token, maria):
     assert admin_decisor["aceitas"] >= 1
 
 
+# Métricas só contam as colunas que o usuário vê.
 def test_metrics_respects_column_visibility(client, admin_token, joao):
     _create_card(client, admin_token, "admin", status="col-1")
 

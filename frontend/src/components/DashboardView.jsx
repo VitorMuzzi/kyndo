@@ -1,16 +1,21 @@
+// Painel de métricas do quadro: totais, cards por coluna/prioridade/
+// responsável, sugestões e atrasados.
 import React, { useEffect, useState } from 'react';
 import { Clock, AlertTriangle, Layers, Lightbulb } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 import { userColor } from '../constants.jsx';
 
+// ordem e cor das barras de prioridade
 const PRIORIDADE_ORDEM = ['Urgente', 'Alta', 'Normal', 'Baixa'];
 const PRIORIDADE_COR = { Urgente: '#ef4444', Alta: '#f97316', Normal: '#fbbf24', Baixa: '#10b981' };
+// quadradinhos de sugestões por situação
 const SUG_TILES = [
   { key: 'pendente', label: 'Pendentes', classes: 'bg-yellow-500/10 border-yellow-500/20 text-yellow-300' },
   { key: 'aceita', label: 'Aceitas', classes: 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300' },
   { key: 'rejeitada', label: 'Recusadas', classes: 'bg-red-500/10 border-red-500/20 text-red-300' },
 ];
 
+// quadro de número grande do topo
 function StatTile({ icon, label, value, sub }) {
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-1">
@@ -21,7 +26,9 @@ function StatTile({ icon, label, value, sub }) {
   );
 }
 
+// linha com barra horizontal proporcional ao maior valor
 function BarRow({ color, label, count, max, extra }) {
+  // mínimo de 4% pra barra não sumir quando tem pelo menos 1
   const pct = max > 0 ? Math.max((count / max) * 100, count > 0 ? 4 : 0) : 0;
   return (
     <div className="flex items-center gap-3">
@@ -35,9 +42,11 @@ function BarRow({ color, label, count, max, extra }) {
   );
 }
 
+// Tela do dashboard. `cardsById` permite abrir o card atrasado ao clicar.
 export default function DashboardView({ setModal, cardsById }) {
-  const [metrics, setMetrics] = useState(null);
+  const [metrics, setMetrics] = useState(null);  // números vindos do servidor
 
+  // carrega as métricas uma vez ao abrir
   useEffect(() => {
     authFetch(`${API}/metrics`).then(r => (r.ok ? r.json() : null)).then(setMetrics);
   }, []);
@@ -46,6 +55,7 @@ export default function DashboardView({ setModal, cardsById }) {
     return <div className="absolute inset-0 flex items-center justify-center text-white/40 text-sm font-bold">Carregando métricas...</div>;
   }
 
+  // maiores valores, pra escala das barras
   const maxColuna = Math.max(1, ...metrics.cards_por_coluna.map(c => c.total));
   const maxResp = Math.max(1, ...metrics.cards_por_responsavel.map(r => r.total));
   const prioridades = PRIORIDADE_ORDEM.map(p => ({ label: p, count: metrics.cards_por_prioridade[p] || 0 }));
@@ -53,6 +63,7 @@ export default function DashboardView({ setModal, cardsById }) {
 
   return (
     <div className="absolute inset-0 overflow-y-auto custom-scrollbar px-4 md:px-8 py-6 space-y-6">
+      {/* números do topo */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <StatTile icon={<Layers size={14}/>} label="Total de cards" value={metrics.total_cards}/>
         <StatTile icon={<Clock size={14}/>} label="Tempo médio até concluído"
@@ -62,6 +73,7 @@ export default function DashboardView({ setModal, cardsById }) {
         <StatTile icon={<Lightbulb size={14}/>} label="Sugestões pendentes" value={metrics.sugestoes.pendente}/>
       </div>
 
+      {/* gráficos de barra */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
           <h3 className="text-sm font-bold text-slate-200">Cards por coluna</h3>
@@ -81,6 +93,7 @@ export default function DashboardView({ setModal, cardsById }) {
           </div>
         </div>
 
+        {/* sugestões por situação e por quem decidiu */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
           <h3 className="text-sm font-bold text-slate-200">Sugestões</h3>
           <div className="grid grid-cols-3 gap-2">
@@ -120,6 +133,7 @@ export default function DashboardView({ setModal, cardsById }) {
         </div>
       </div>
 
+      {/* lista de atrasados — clicar abre o card */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
         <h3 className="text-sm font-bold text-slate-200 flex items-center gap-2"><AlertTriangle size={14} className="text-red-400"/> Cards atrasados</h3>
         {metrics.cards_atrasados.length === 0 ? (

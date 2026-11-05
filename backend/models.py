@@ -1,64 +1,75 @@
+"""Tabelas do banco (SQLAlchemy). Uma classe por tabela.
+
+Datas ficam como texto (ISO, salvo onde está anotado outro formato) e listas
+/dicionários em colunas JSON. Cards guardam pessoas pelo NOME (autor,
+responsáveis), não pelo id — renomear usuário precisa atualizar os cards."""
 from sqlalchemy import Column, String, Boolean, Integer, JSON
 
 from database import Base
 
 
 class UserDB(Base):
+    """Pessoa que entra no Kyndo."""
     __tablename__ = "users"
     id = Column(String, primary_key=True, index=True)
-    nome = Column(String, unique=True, index=True)
-    senha = Column(String)
-    role = Column(String)
-    senha_temporaria = Column(Boolean, default=False)
+    nome = Column(String, unique=True, index=True)  # também é o login
+    senha = Column(String)  # hash bcrypt, nunca a senha pura
+    role = Column(String)  # legado (user/admin/superadmin); permissões de verdade vêm dos cargos (user_roles)
+    senha_temporaria = Column(Boolean, default=False)  # obriga trocar a senha no próximo login
     senha_versao = Column(Integer, default=0)  # sobe a cada troca de senha; token com versão diferente é recusado
+    sessao_versao = Column(Integer, default=0)  # sobe no "Sair": derruba os tokens já emitidos dessa pessoa
     email = Column(String, nullable=True, index=True)  # minúsculo; único (conferido em routers/emails.py)
     email_prefs = Column(JSON, nullable=True)  # {tipo de aviso: bool}; ausente = ligado — ver notificacoes.py
 
 
 class ColumnDB(Base):
+    """Coluna (lista) do quadro."""
     __tablename__ = "columns"
     id = Column(String, primary_key=True, index=True)
     titulo = Column(String)
     cor = Column(String)
     ordem = Column(Integer)
-    publica = Column(Boolean, default=False)
-    auto_andamento = Column(Boolean, default=False)
-    auto_concluido = Column(Boolean, default=False)
-    arquivado = Column(Boolean, default=False)
+    publica = Column(Boolean, default=False)  # qualquer um cria card aqui (e o autor edita o próprio)
+    auto_andamento = Column(Boolean, default=False)  # card vem pra cá quando alguma etapa é concluída
+    auto_concluido = Column(Boolean, default=False)  # card vem pra cá com todas as etapas feitas; conta como "concluído"
+    arquivado = Column(Boolean, default=False)  # lista arquivada: sai do quadro e fica fora dos resumos de prazo
 
 
 class CardDB(Base):
+    """Card (tarefa) do quadro. Etapas e comentários moram dentro dele, em JSON."""
     __tablename__ = "cards"
     id = Column(String, primary_key=True, index=True)
     titulo = Column(String)
     descricao = Column(String)
-    status = Column(String)
+    status = Column(String)  # id da coluna em que o card está
     prioridade = Column(String)
-    autor = Column(String)
-    prazo = Column(String, nullable=True)
-    data_criacao = Column(String)
-    checklist = Column(JSON)
-    comentarios = Column(JSON)
-    responsaveis = Column(JSON)
+    autor = Column(String)  # nome de quem criou
+    prazo = Column(String, nullable=True)  # AAAA-MM-DD ou vazio
+    data_criacao = Column(String)  # DD/MM/AAAA
+    checklist = Column(JSON)  # etapas: [{id, texto, concluido, notas, subetapas: [...]}]
+    comentarios = Column(JSON)  # [{id, texto, ...}]
+    responsaveis = Column(JSON)  # lista de nomes
     github_url = Column(String, nullable=True)
-    ordem = Column(Integer, default=0)
+    ordem = Column(Integer, default=0)  # posição dentro da coluna
     updated_em = Column(String, default="")
-    alteracoes = Column(Integer, default=0)
+    alteracoes = Column(Integer, default=0)  # contador de edições; comparado com card_seen pra badge de "novidade"
     recorrente = Column(Boolean, default=False)
-    recorrencia_dias = Column(Integer, nullable=True)
-    recorrencia_coluna_reset = Column(String, nullable=True)
-    recorrencia_proximo_reset = Column(String, nullable=True)
+    recorrencia_dias = Column(Integer, nullable=True)  # de quantos em quantos dias o card reinicia
+    recorrencia_coluna_reset = Column(String, nullable=True)  # coluna pra onde o card volta ao reiniciar
+    recorrencia_proximo_reset = Column(String, nullable=True)  # quando reinicia da próxima vez (ISO)
 
 
 class CardSeenDB(Base):
+    """Até que versão do card cada pessoa já viu (badge de card alterado)."""
     __tablename__ = "card_seen"
     card_id = Column(String, primary_key=True, index=True)
     user_id = Column(String, primary_key=True, index=True)
     visto_em = Column(String, default="")
-    visto_versao = Column(Integer, default=0)
+    visto_versao = Column(Integer, default=0)  # valor de cards.alteracoes na última vez que abriu
 
 
 class ItemSeenDB(Base):
+    """Igual card_seen, mas por etapa: observação nova numa etapa (notas_versao)."""
     __tablename__ = "item_seen"
     card_id = Column(String, primary_key=True, index=True)
     item_id = Column(String, primary_key=True, index=True)
@@ -67,12 +78,13 @@ class ItemSeenDB(Base):
 
 
 class AuditLogDB(Base):
+    """Log de auditoria: quem mudou o quê e quando (e como desfazer)."""
     __tablename__ = "audit_log"
     id = Column(String, primary_key=True, index=True)
     card_id = Column(String, index=True, nullable=True)
-    card_titulo = Column(String, default="")
-    usuario = Column(String)
-    acao = Column(String)
+    card_titulo = Column(String, default="")  # guardado pra exibir mesmo depois do card sumir
+    usuario = Column(String)  # nome de quem fez; "sistema" = ação automática
+    acao = Column(String)  # tipo da ação (ex.: status_alterado)
     campo = Column(String, nullable=True)
     valor_antigo = Column(String, nullable=True)
     valor_novo = Column(String, nullable=True)
@@ -85,7 +97,7 @@ class AuditLogDB(Base):
     # antigos e nos que são só informativos.
     reversao = Column(JSON, nullable=True)
     lixeira_id = Column(String, nullable=True, index=True)
-    revertido_em = Column(String, nullable=True)
+    revertido_em = Column(String, nullable=True)  # preenchido quando alguém desfez esta alteração
     revertido_por = Column(String, nullable=True)
 
 
@@ -100,54 +112,58 @@ class LixeiraDB(Base):
     titulo = Column(String, default="")
     card_id = Column(String, nullable=True, index=True)  # card a que o item pertencia, quando pertence
     dono_id = Column(String, nullable=True, index=True)  # dono de nota/desenho — recupera pela própria lixeira
-    dados = Column(JSON)
+    dados = Column(JSON)  # a "fotografia" das linhas excluídas, pra recriar tudo
     excluido_por = Column(String)
     excluido_em = Column(String, index=True)
 
 
 class RoleDB(Base):
+    """Cargo: conjunto de permissões (ver rbac.py) e, opcionalmente, quais colunas vê."""
     __tablename__ = "roles"
     id = Column(String, primary_key=True, index=True)
     nome = Column(String, unique=True)
     cor = Column(String, default="#94a3b8")
-    protegido = Column(Boolean, default=False)
-    permissoes = Column(JSON, default=dict)
+    protegido = Column(Boolean, default=False)  # Superadmin: não dá pra editar/excluir pela tela
+    permissoes = Column(JSON, default=dict)  # {permissão: bool}; chave ausente = sem permissão
     ordem = Column(Integer, default=0)
     colunas_visiveis = Column(JSON, nullable=True, default=None)  # None = sem restrição (vê tudo)
 
 
 class UserRoleDB(Base):
+    """Liga pessoa ↔ cargo (uma pessoa pode ter vários; as permissões somam)."""
     __tablename__ = "user_roles"
     user_id = Column(String, primary_key=True, index=True)
     role_id = Column(String, primary_key=True, index=True)
 
 
 class SuggestionDB(Base):
+    """Sugestão de mudança num card, que alguém com decidir_sugestoes aceita ou recusa."""
     __tablename__ = "suggestions"
     id = Column(String, primary_key=True, index=True)
     card_id = Column(String, index=True)
-    autor = Column(String)
+    autor = Column(String)  # nome da conta que enviou
     identificacao = Column(String, nullable=True)  # nome de quem escreveu, digitado à mão — várias pessoas usam a mesma conta
     texto = Column(String)
-    campo_alvo = Column(String, nullable=True)
+    campo_alvo = Column(String, nullable=True)  # campo do card que a sugestão quer mudar (opcional)
     valor_proposto = Column(String, nullable=True)
-    status = Column(String, default="pendente")
+    status = Column(String, default="pendente")  # pendente | aceita | rejeitada
     data = Column(String)
     decidido_por = Column(String, nullable=True)
     decidido_em = Column(String, nullable=True)
     prazo_entrega = Column(String, nullable=True)
     motivo_recusa = Column(String, nullable=True)
-    valor_anterior = Column(String, nullable=True)
+    valor_anterior = Column(String, nullable=True)  # valor do campo antes de aceitar a sugestão
 
 
 class AttachmentDB(Base):
+    """Arquivo anexado a um card (o arquivo em si fica em disco, ver attachment_storage.py)."""
     __tablename__ = "attachments"
     id = Column(String, primary_key=True, index=True)
     card_id = Column(String, index=True)
     nome_original = Column(String)
     nome_arquivo = Column(String)  # nome único no disco — nunca o nome enviado pelo usuário
     content_type = Column(String, nullable=True)
-    tamanho = Column(Integer)
+    tamanho = Column(Integer)  # em bytes
     enviado_por = Column(String)
     enviado_em = Column(String)
 
@@ -163,36 +179,39 @@ class TimeEntryDB(Base):
     item_id = Column(String, nullable=True)  # etapa/sub-etapa do checklist, opcional
     user_id = Column(String, index=True)
     usuario = Column(String)  # nome na hora do registro, pra exibir sem join
-    inicio = Column(String)
-    fim = Column(String, nullable=True)
+    inicio = Column(String)  # ISO
+    fim = Column(String, nullable=True)  # ISO; nulo = ainda rodando
 
 
 class NoteDB(Base):
+    """Legado: uma nota única por pessoa, de antes das várias notas (user_notes). Nada mais usa."""
     __tablename__ = "notes"
     user_id = Column(String, primary_key=True, index=True)
     conteudo = Column(String, default="")
 
 
 class UserNoteDB(Base):
+    """Nota pessoal (texto ou canvas), opcionalmente ligada a um card e compartilhada."""
     __tablename__ = "user_notes"
     id = Column(String, primary_key=True, index=True)
-    user_id = Column(String, index=True)
+    user_id = Column(String, index=True)  # dono
     titulo = Column(String, default="Nova Nota")
     conteudo = Column(String, default="")
     tipo = Column(String, default="texto")
     canvas_data = Column(JSON, default=None)
     criado_em = Column(String, default="")
     card_id = Column(String, nullable=True, default=None)
-    publico = Column(Boolean, default=False)
-    compartilhado_com = Column(JSON, default=list)
+    publico = Column(Boolean, default=False)  # todo mundo vê
+    compartilhado_com = Column(JSON, default=list)  # [{user_id, nivel: 'ver' | 'editar'}]
 
 
 class DrawingDB(Base):
+    """Desenho livre (quadro de rabiscos) de uma pessoa; mesmo esquema de compartilhar das notas."""
     __tablename__ = "drawings"
     id = Column(String, primary_key=True, index=True)
-    user_id = Column(String, index=True)
+    user_id = Column(String, index=True)  # dono
     titulo = Column(String, default="Novo Desenho")
-    data = Column(String, default="")
+    data = Column(String, default="")  # conteúdo do desenho serializado (não é data/hora)
     criado_em = Column(String, default="")
     card_id = Column(String, nullable=True, default=None)
     publico = Column(Boolean, default=False)
@@ -202,7 +221,8 @@ class DrawingDB(Base):
 class PedidoSenhaDB(Base):
     """Pedido de "esqueci a senha". Não há e-mail no sistema, então o pedido fica
     esperando alguém com trocar_senha_outros definir uma senha temporária.
-    Sai daqui quando a senha muda (por qualquer um) ou a pessoa entra."""
+    Sai daqui quando a senha muda (por qualquer um) ou a pessoa entra.
+    (Com SMTP configurado e e-mail na conta, o caminho é o link — TokenSenhaDB.)"""
     __tablename__ = "pedidos_senha"
     id = Column(String, primary_key=True, index=True)
     user_id = Column(String, index=True)
@@ -233,6 +253,23 @@ class CardSeguidorDB(Base):
     user_id = Column(String, primary_key=True, index=True)
 
 
+class NotificacaoDB(Base):
+    """Aviso que aparece no sininho do topo, um por pessoa por acontecimento.
+    Mesmo aviso do e-mail (mesmas preferências), mas não depende de e-mail."""
+    __tablename__ = "notificacoes"
+    id = Column(String, primary_key=True)
+    user_id = Column(String, index=True)
+    tipo = Column(String)  # chave de notificacoes.TIPOS ("card" quando junta vários)
+    titulo = Column(String)
+    texto = Column(String, default="")  # linhas separadas por \n
+    card_id = Column(String, nullable=True)  # clicar abre o card
+    destino = Column(String, nullable=True)  # ou abre uma tela ("relatorios")
+    ator = Column(String, nullable=True)  # quem fez (nome)
+    criado_em = Column(String, index=True)
+    vista = Column(Boolean, default=False)  # já apareceu com o sino aberto (some do número)
+    lida = Column(Boolean, default=False)  # clicou, abriu o card ou "marcar todas" (some o destaque)
+
+
 class FilaAvisoDB(Base):
     """Avisos de quem escolheu receber tudo num resumo diário — saem às 18h."""
     __tablename__ = "fila_avisos"
@@ -240,7 +277,7 @@ class FilaAvisoDB(Base):
     user_id = Column(String, index=True)
     card_id = Column(String, nullable=True)
     card_titulo = Column(String, default="")
-    texto = Column(String)
+    texto = Column(String)  # uma linha do aviso, já pronta pra ir no e-mail
     criado_em = Column(String)
 
 
@@ -305,7 +342,7 @@ class RelatorioMensagemDB(Base):
     de_user_id = Column(String)             # quem escreveu esta mensagem
     texto = Column(String)
     criado_em = Column(String)
-    lida_em = Column(String, nullable=True)
+    lida_em = Column(String, nullable=True)  # quando o outro lado leu; nulo = não lida
 
 
 class RelatorioAgendamentoDB(Base):
@@ -314,10 +351,10 @@ class RelatorioAgendamentoDB(Base):
     __tablename__ = "relatorio_agendamentos"
     id = Column(String, primary_key=True)
     user_id = Column(String, index=True)
-    data = Column(String)
-    para = Column(JSON, default=list)
-    enviar_em = Column(String, index=True)
-    status = Column(String, default="pendente")
+    data = Column(String)  # dia do relatório, AAAA-MM-DD
+    para = Column(JSON, default=list)  # ids dos gestores
+    enviar_em = Column(String, index=True)  # ISO
+    status = Column(String, default="pendente")  # pendente | vazio (enviado sai da tabela)
     criado_em = Column(String)
 
 
@@ -327,7 +364,7 @@ class RelatorioAutomaticoDB(Base):
     user_id = Column(String, primary_key=True)
     ativo = Column(Boolean, default=False)
     dias = Column(JSON, default=list)       # 0 = segunda ... 6 = domingo
-    hora = Column(String, default="18:00")
-    para = Column(JSON, default=list)
-    sem_texto = Column(String, default="nada")  # nada | resumo
-    ultimo_envio = Column(String, nullable=True)
+    hora = Column(String, default="18:00")  # HH:MM
+    para = Column(JSON, default=list)  # ids dos gestores
+    sem_texto = Column(String, default="nada")  # nada | resumo — o que fazer se não escreveu nada no dia
+    ultimo_envio = Column(String, nullable=True)  # AAAA-MM-DD do último envio (evita mandar 2x no dia)

@@ -157,10 +157,13 @@ Crie um arquivo `.env` dentro de `backend/`:
 
 ```
 SECRET_KEY=uma_chave_longa_e_aleatoria_sua
+SUPERADMIN_PASSWORD=a_senha_do_admin
 GITHUB_TOKEN=opcional_so_pra_integracao_com_github
 ```
 
-O `SECRET_KEY` é o que assina os tokens de login. Sem ele o sistema sobe com uma chave padrão que está no código — serve pra rodar local, mas não use assim em rede.
+O `SECRET_KEY` é o que assina os tokens de login (pelo menos 32 caracteres). Se faltar, o servidor gera uma chave aleatória e guarda em `backend/.secret_key` (fora do git). `SUPERADMIN_PASSWORD` é a senha do `admin`. O `GITHUB_TOKEN`, se usar, deve ser um token *fine-grained* só de leitura e só nos repositórios necessários.
+
+A documentação automática da API (`/docs`) fica desligada; pra desenvolver, ponha `KYNDO_DOCS=1` no `.env`.
 
 Pra ligar o envio de e-mail, acrescente no mesmo `.env`:
 
@@ -205,13 +208,23 @@ Na raiz do projeto tem o `iniciar.bat`, que sobe backend e frontend em segundo p
 
 ### Acesso Inicial
 
-A rotina de inicialização do backend cria uma conta de administração padrão caso o banco de dados esteja vazio:
+A rotina de inicialização do backend cria a conta `admin` caso o banco esteja vazio, com a senha do `SUPERADMIN_PASSWORD` do `.env`. Sem essa variável, o login com a senha padrão `admin` é recusado.
 
-Usuário: admin
+**Esqueceu a senha do admin (ou de qualquer pessoa)?** No computador do servidor:
 
-Senha: admin
+```
+cd backend
+venv\Scripts\python redefinir_senha.py admin
+```
 
-Troque essa senha antes de deixar o sistema acessível pra qualquer pessoa na rede.
+O script pede a nova senha duas vezes, sem mostrar na tela. Ele só roda na máquina do servidor, então não abre nenhuma brecha pela internet. Com e-mail configurado, o "Esqueci a senha" da tela de login também funciona para o admin, se ele tiver e-mail cadastrado.
+
+Regras de acesso:
+- senha com pelo menos 8 caracteres;
+- o login vale 12 horas, e o "Sair" encerra a sessão no servidor;
+- depois de 10 senhas erradas em 15 minutos, o usuário fica travado por 15 minutos;
+- quem está com senha temporária só consegue trocar a senha;
+- usuário sem nenhum cargo não vê nenhuma coluna.
 
 ---
 

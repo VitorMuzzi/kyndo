@@ -4,6 +4,7 @@ como alteração de conteúdo (não acende o aviso de não-visto)."""
 from tests.conftest import auth
 
 
+# Cria um card e devolve o JSON.
 def _create_card(client, token, autor, **overrides):
     payload = {"titulo": "Card etapas", "status": "col-1", "autor": autor, **overrides}
     r = client.post("/cards", json=payload, headers=auth(token))
@@ -11,11 +12,13 @@ def _create_card(client, token, autor, **overrides):
     return r.json()
 
 
+# Busca um card na lista (None se não achar).
 def _get_card(client, token, card_id):
     r = client.get("/cards", headers=auth(token))
     return next((c for c in r.json() if c["id"] == card_id), None)
 
 
+# Salva o card com overrides e devolve como ficou.
 def _put(client, token, card, **overrides):
     payload = {
         "titulo": card["titulo"], "status": card["status"], "autor": card["autor"],
@@ -29,6 +32,7 @@ def _put(client, token, card, **overrides):
     return _get_card(client, token, card["id"])
 
 
+# Log de auditoria do card.
 def _log(client, token, card_id):
     r = client.get(f"/audit-log?card_id={card_id}", headers=auth(token))
     assert r.status_code == 200, r.text
@@ -42,25 +46,30 @@ def _ids_do_log(client, token, card_id):
     return {l["id"] for l in _log(client, token, card_id)}
 
 
+# Ações do log que surgiram depois da marca `ids_antes`.
 def _acoes_novas(client, token, card_id, ids_antes):
     return [l["acao"] for l in _log(client, token, card_id) if l["id"] not in ids_antes]
 
 
+# Só os nomes das ações de uma lista de logs.
 def _acoes(logs):
     return [l["acao"] for l in logs]
 
 
+# Monta uma etapa (com sub-etapas opcionais).
 def _etapa(iid, texto, subetapas=None, **extra):
     return {"id": iid, "texto": texto, "concluido": False, "criador": "admin",
             "subetapas": subetapas or [], **extra}
 
 
+# Monta uma sub-etapa.
 def _sub(sid, texto):
     return {"id": sid, "texto": texto, "concluido": False, "criador": "admin"}
 
 
 # --- indentar / desindentar --------------------------------------------------
 
+# Indentar loga "indentada", não exclusão + criação.
 def test_indentar_nao_registra_exclusao(client, admin_token):
     card = _create_card(client, admin_token, "admin")
     card = _put(client, admin_token, card, checklist=[
@@ -80,6 +89,7 @@ def test_indentar_nao_registra_exclusao(client, admin_token):
     assert "subetapa_criada" not in acoes, "indentar foi registrado como criacao"
 
 
+# Desindentar loga "desindentada", não criação + exclusão.
 def test_desindentar_nao_registra_criacao(client, admin_token):
     card = _create_card(client, admin_token, "admin")
     card = _put(client, admin_token, card, checklist=[
@@ -120,6 +130,7 @@ def test_indentar_com_filhas_registra_movimentacao_das_filhas(client, admin_toke
     assert "subetapa_criada" not in acoes
 
 
+# Trocar sub-etapa de pai loga uma movimentação citando os dois pais.
 def test_trocar_subetapa_de_pai(client, admin_token):
     card = _create_card(client, admin_token, "admin")
     card = _put(client, admin_token, card, checklist=[
@@ -144,6 +155,7 @@ def test_trocar_subetapa_de_pai(client, admin_token):
 
 # --- reordenar ---------------------------------------------------------------
 
+# Reordenar gera uma entrada só no log.
 def test_reordenar_registra_uma_entrada_so(client, admin_token):
     card = _create_card(client, admin_token, "admin")
     card = _put(client, admin_token, card, checklist=[
@@ -176,6 +188,7 @@ def test_reordenar_nao_acende_aviso_de_nao_visto(client, admin_token, joao):
     assert _get_card(client, joao["token"], card["id"])["nao_visto"] is False
 
 
+# Indentar também não acende o badge.
 def test_indentar_nao_acende_aviso_de_nao_visto(client, admin_token, joao):
     card = _create_card(client, admin_token, "admin")
     card = _put(client, admin_token, card, checklist=[
@@ -192,6 +205,7 @@ def test_indentar_nao_acende_aviso_de_nao_visto(client, admin_token, joao):
 
 # --- o que continua funcionando como antes ----------------------------------
 
+# Excluir de verdade continua logando exclusão.
 def test_exclusao_de_verdade_continua_sendo_exclusao(client, admin_token):
     card = _create_card(client, admin_token, "admin")
     card = _put(client, admin_token, card, checklist=[
@@ -206,6 +220,7 @@ def test_exclusao_de_verdade_continua_sendo_exclusao(client, admin_token):
     assert "etapa_indentada" not in acoes
 
 
+# Criar de verdade continua logando criação.
 def test_criacao_de_verdade_continua_sendo_criacao(client, admin_token):
     card = _create_card(client, admin_token, "admin")
     card = _put(client, admin_token, card, checklist=[_etapa("c-1", "Uma")])
@@ -219,6 +234,7 @@ def test_criacao_de_verdade_continua_sendo_criacao(client, admin_token):
     assert "etapas_reordenadas" not in acoes
 
 
+# Reordenar + renomear acende o badge (renomear é conteúdo).
 def test_editar_texto_junto_com_reordenar_ainda_conta_como_conteudo(client, admin_token, joao):
     card = _create_card(client, admin_token, "admin")
     card = _put(client, admin_token, card, checklist=[

@@ -13,4 +13,5 @@ MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 20MB — dá pra print/PDF sem encher o d
 
 
 def caminho_do_anexo(nome_arquivo: str) -> str:
+    """Caminho completo do arquivo no disco (nome_arquivo é o gerado pelo servidor)."""
     return os.path.join(UPLOAD_DIR, nome_arquivo)

@@ -1,14 +1,20 @@
+// Botão "Filtros" do topo do quadro e o painel que abre com filtros e ordenação.
+// A lógica de filtrar/ordenar fica em ../filtrosQuadro.js.
+
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Filter, X } from 'lucide-react';
 import { hasPermission } from '../constants.jsx';
 import { ATRIBUTOS, FILTRO_VAZIO, ORDENACOES, PRAZOS, PRIORIDADES, qtdFiltrosAtivos } from '../filtrosQuadro.js';
 
+// cor da bolinha de cada prioridade
 const PONTO = { Urgente: 'bg-red-500', Alta: 'bg-orange-500', Normal: 'bg-amber-400', Baixa: 'bg-emerald-500' };
 
+// classes do chip de filtro (ligado/desligado)
 const chip = (ativo) => `flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors ${ativo
   ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200'
   : 'border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500'}`;
 
+// bloco do painel: título + chips
 function Secao({ titulo, children }) {
   return (
     <div className="space-y-1.5">
@@ -20,8 +26,8 @@ function Secao({ titulo, children }) {
 
 // Botão do topo do quadro + painel com os filtros combináveis e a ordenação.
 export default function FiltrosQuadro({ filtro, onFiltro, ordenacao, onOrdenacao, user, pessoas, visiveis, total }) {
-  const [aberto, setAberto] = useState(false);
-  const caixa = useRef(null);
+  const [aberto, setAberto] = useState(false);  // painel aberto?
+  const caixa = useRef(null);  // botão + painel, pra saber o que é clique "fora"
   const ativos = qtdFiltrosAtivos(filtro);
 
   // Fecha com clique em qualquer lugar fora (inclusive no menu lateral) ou Esc.
@@ -33,13 +39,16 @@ export default function FiltrosQuadro({ filtro, onFiltro, ordenacao, onOrdenacao
     document.addEventListener('keydown', tecla);
     return () => { document.removeEventListener('mousedown', fora); document.removeEventListener('keydown', tecla); };
   }, [aberto]);
+  // liga/desliga um valor num filtro de lista (prioridades, pessoas, atributos)
   const alternarNaLista = (campo, val) => onFiltro({
     ...filtro, [campo]: filtro[campo].includes(val) ? filtro[campo].filter(x => x !== val) : [...filtro[campo], val],
   });
+  // só os atributos que a pessoa pode usar
   const atributos = ATRIBUTOS.filter(a => !a.permissao || hasPermission(user, a.permissao));
 
   return (
     <div ref={caixa} className="relative">
+      {/* botão do topo, com o contador de filtros ativos */}
       <button onClick={() => setAberto(a => !a)} title="Filtrar e ordenar" aria-label={ativos ? `Filtros (${ativos} ativos)` : 'Filtros'}
         className={`flex items-center gap-2 p-2 md:px-3 rounded-xl border transition-colors ${ativos
           ? 'bg-emerald-500/10 border-emerald-500/50 text-emerald-100'
@@ -54,6 +63,7 @@ export default function FiltrosQuadro({ filtro, onFiltro, ordenacao, onOrdenacao
         <>
           {/* No celular o botão não fica colado na borda: o painel ocupa a largura da tela. */}
           <div className="fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto sm:top-full sm:mt-2 sm:right-0 sm:w-[380px] max-h-[75dvh] flex flex-col bg-slate-900 rounded-2xl shadow-2xl shadow-black/50 border border-slate-700 z-50">
+            {/* topo do painel: quantos cards aparecem e limpar */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
               <div className="text-xs text-slate-400">
                 Mostrando <span className="font-bold text-slate-100">{visiveis}</span> de {total} cards
@@ -91,6 +101,7 @@ export default function FiltrosQuadro({ filtro, onFiltro, ordenacao, onOrdenacao
               )}
 
               <Secao titulo="Prazo">
+                {/* prazo é um só: clicar no ativo desliga */}
                 {PRAZOS.map(p => (
                   <button key={p.val} onClick={() => onFiltro({ ...filtro, prazo: filtro.prazo === p.val ? '' : p.val })} className={chip(filtro.prazo === p.val)}>
                     {p.label}
@@ -106,6 +117,7 @@ export default function FiltrosQuadro({ filtro, onFiltro, ordenacao, onOrdenacao
                 ))}
               </Secao>
 
+              {/* ordenação: escolhe uma só */}
               <div className="space-y-1">
                 <div className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Ordenação</div>
                 {ORDENACOES.map(o => (

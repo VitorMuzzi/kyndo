@@ -1,3 +1,5 @@
+// Preferências da pessoa salvas no localStorage (ler, gravar e um hook de estado).
+
 import { useState } from 'react';
 
 // Preferências de quem olha, guardadas no navegador. Sem armazenamento

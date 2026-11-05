@@ -1,3 +1,5 @@
+/* CSS global: carrega o Tailwind, fundo escuro da página e a classe
+   custom-scrollbar (rola mas esconde a barra de rolagem). */
 @import "tailwindcss";
 
 body {
@@ -8,5 +10,6 @@ body {
   height: 100vh;
 }
 
+/* esconde a barra de rolagem (Chrome/Safari e Firefox/Edge antigo) */
 .custom-scrollbar::-webkit-scrollbar { display: none; }
 .custom-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }

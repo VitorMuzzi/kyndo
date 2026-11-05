@@ -1,3 +1,6 @@
+"""Métricas do quadro (GET /metrics): cards por coluna/prioridade/responsável,
+atrasados, tempo médio até concluir e números das sugestões. Só conta o que
+está nas colunas que a pessoa vê."""
 from collections import defaultdict
 from datetime import datetime
 
@@ -13,10 +16,10 @@ router = APIRouter()
 
 
 def _tempo_medio_conclusao_dias(db, card_ids_concluidos, concluido_ids):
-    """Average days from a card's creation to the most recent time it moved
-    into a 'concluído' column, over cards currently sitting in one. Reads the
-    audit log server-side only — the raw entries never leave this function,
-    just the aggregate number, so this doesn't require ver_log_auditoria."""
+    """Média de dias entre a criação do card e a última vez que ele entrou numa
+    coluna de 'concluído', só dos cards que estão numa agora. Lê o log de
+    auditoria só no servidor — os registros não saem daqui, só o número
+    agregado, por isso não exige ver_log_auditoria."""
     if not card_ids_concluidos:
         return None
     logs = db.query(AuditLogDB).filter(
@@ -29,7 +32,7 @@ def _tempo_medio_conclusao_dias(db, card_ids_concluidos, concluido_ids):
         if log.acao == "card_criado":
             criado_em.setdefault(log.card_id, log.data)
         elif log.acao == "status_alterado" and log.valor_novo in concluido_ids:
-            concluido_em[log.card_id] = log.data  # keep overwriting — last move into "concluído" wins
+            concluido_em[log.card_id] = log.data  # vai sobrescrevendo — vale a última entrada em "concluído"
 
     dias_list = []
     for card_id, inicio in criado_em.items():
@@ -46,6 +49,7 @@ def _tempo_medio_conclusao_dias(db, card_ids_concluidos, concluido_ids):
     return round(sum(dias_list) / len(dias_list), 1) if dias_list else None
 
 
+# números da tela de métricas — qualquer logado (filtrado pelas colunas visíveis)
 @router.get("/metrics")
 def get_metrics(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     visible = get_visible_column_ids(db, current_user.id)
@@ -67,6 +71,7 @@ def get_metrics(db: Session = Depends(get_db), current_user: UserDB = Depends(ge
     for card in cards:
         cards_por_prioridade[card.prioridade or "Normal"] += 1
 
+    # atrasado = prazo vencido e fora de coluna de concluído
     atrasados = []
     for card in cards:
         if not card.prazo or card.status in concluido_ids:
@@ -86,13 +91,14 @@ def get_metrics(db: Session = Depends(get_db), current_user: UserDB = Depends(ge
     por_responsavel = defaultdict(lambda: {"total": 0, "atrasados": 0})
     for card in cards:
         for nome in (card.responsaveis or ([card.autor] if card.autor else [])):
-            nome = (nome or "").strip()  # tolerate stray whitespace in older data so it doesn't split one person into two rows
+            nome = (nome or "").strip()  # tolera espaço sobrando em dado antigo, senão uma pessoa vira duas linhas
             if not nome:
                 continue
             por_responsavel[nome]["total"] += 1
             if card.id in atrasado_ids:
                 por_responsavel[nome]["atrasados"] += 1
 
+    # sugestões só dos cards visíveis: contagem por status e por quem decidiu
     sugestoes = (
         db.query(SuggestionDB).join(CardDB, SuggestionDB.card_id == CardDB.id)
         .filter(CardDB.status.in_(col_ids)).all()

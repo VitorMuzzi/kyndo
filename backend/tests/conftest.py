@@ -1,3 +1,4 @@
+"""Base dos testes: banco SQLite temporário, cliente HTTP e usuários prontos (admin, maria, joao)."""
 import os
 import sys
 import tempfile
@@ -5,7 +6,7 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# Must be set BEFORE importing main/database so the app binds to an isolated DB.
+# Tem que vir ANTES de importar main/database, pro app usar um banco isolado.
 _db_path = os.path.join(tempfile.gettempdir(), f"kyndo_test_{uuid.uuid4().hex}.db")
 os.environ["DATABASE_URL"] = f"sqlite:///{_db_path}"
 os.environ["SECRET_KEY"] = "t" * 64
@@ -26,44 +27,71 @@ import security
 from main import app
 
 
+# Zera o limite de tentativas de login antes de cada teste.
 @pytest.fixture(autouse=True)
 def _reset_rate_limit():
     security._login_attempts.clear()
+    security._falhas_conta.clear()
     yield
 
 
+# Cliente HTTP da API, um só pra sessão inteira.
 @pytest.fixture(scope="session")
 def client():
     with TestClient(app) as c:
         yield c
 
 
+# Monta o header Authorization com o token.
 def auth(token):
     return {"Authorization": f"Bearer {token}"}
 
 
+# Faz login e devolve o JSON (nome, role, token...).
 def login(client, nome, senha):
     r = client.post("/login", json={"nome": nome, "senha": senha})
     assert r.status_code == 200, r.text
     return r.json()
 
 
+# Token do superadmin padrão.
 @pytest.fixture(scope="session")
 def admin_token(client):
     return login(client, "admin", "admin")["token"]
 
 
+# id do cargo base "Usuário" — criar usuário exige pelo menos um cargo
+def cargo_base(client, admin_token):
+    roles = client.get("/roles", headers=auth(admin_token)).json()
+    return [next(r["id"] for r in roles if r["nome"] == "Usuário")]
+
+
+# Cria um usuário pelo admin e já devolve o login dele. Como na vida real, a
+# senha nasce temporária e a API só libera depois da troca — então troca
+# (pela mesma senha) e entra de novo.
 def create_user(client, admin_token, nome, senha="senha123", role="usuario"):
-    r = client.post("/users", json={"nome": nome, "senha": senha, "role": role}, headers=auth(admin_token))
+    r = client.post("/users", json={"nome": nome, "senha": senha, "role": role, "role_ids": cargo_base(client, admin_token)},
+                    headers=auth(admin_token))
+    assert r.status_code == 200, r.text
+    return primeiro_login(client, nome, senha)
+
+
+# Primeiro login de quem acabou de ser criado: troca a senha temporária
+# (pela mesma) e devolve o login já liberado.
+def primeiro_login(client, nome, senha="senha123"):
+    primeiro = login(client, nome, senha)
+    r = client.put(f"/users/{primeiro['id']}/password", json={"nova_senha": senha}, headers=auth(primeiro["token"]))
     assert r.status_code == 200, r.text
     return login(client, nome, senha)
 
 
+# Usuária comum compartilhada entre os testes.
 @pytest.fixture(scope="session")
 def maria(client, admin_token):
     return create_user(client, admin_token, "maria")
 
 
+# Outro usuário comum compartilhado.
 @pytest.fixture(scope="session")
 def joao(client, admin_token):
     return create_user(client, admin_token, "joao")

@@ -1,10 +1,13 @@
+# Acesso a itens pessoais compartilháveis (anotações e desenhos): quem pode
+# ver/editar cada item e quem pode mexer no compartilhamento.
 from fastapi import HTTPException
 
 from models import UserDB
 
 
 def compute_permission(item, current_user: UserDB, cards_by_id: dict):
-    """Owner > explicit share > public-via-linked-card's responsáveis > no access."""
+    """Nível de acesso ao item: 'owner', o nível do compartilhamento, 'editar' ou None.
+    Ordem: dono > compartilhado direto > público via responsáveis do card vinculado > sem acesso."""
     if item.user_id == current_user.id:
         return 'owner'
     for share in (item.compartilhado_com or []):
@@ -17,6 +20,7 @@ def compute_permission(item, current_user: UserDB, cards_by_id: dict):
     return None
 
 
+# barra a edição de quem só vê, e só deixa o dono mexer em compartilhamento/público/card vinculado
 def check_share_fields_change(payload, db_item, perm: str):
     if perm == 'owner':
         return

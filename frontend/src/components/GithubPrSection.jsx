@@ -1,14 +1,18 @@
+// Seção "GitHub" dentro do card: se o card tem link do GitHub, mostra os dados
+// buscados pelo servidor — commits do repositório ou status/commits da pull request.
 import React, { useEffect, useState } from 'react';
 import { GitPullRequest, GitMerge, XCircle, ExternalLink, GitBranch, Lock, AlertTriangle } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 import { GitHubIcon } from '../constants.jsx';
 
+// ícone, cores e rótulo de cada estado da PR
 const ESTADO_STYLE = {
   aberta: { icon: GitPullRequest, classes: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20', label: 'Aberta' },
   mergeada: { icon: GitMerge, classes: 'bg-purple-500/10 text-purple-300 border-purple-500/20', label: 'Mergeada' },
   fechada: { icon: XCircle, classes: 'bg-red-500/10 text-red-300 border-red-500/20', label: 'Fechada' },
 };
 
+// data ISO → dd/mm/aaaa (vazio se inválida)
 function formatarDataHora(iso) {
   if (!iso) return '';
   const d = new Date(iso);
@@ -16,6 +20,7 @@ function formatarDataHora(iso) {
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
+// título "GitHub" com espaço à direita pra um link
 const Cabecalho = ({ children }) => (
   <div className="flex items-center justify-between flex-wrap gap-2">
     <div className="flex items-center gap-2 text-slate-300 font-bold text-sm"><GitHubIcon size={16}/> GitHub</div>
@@ -23,6 +28,7 @@ const Cabecalho = ({ children }) => (
   </div>
 );
 
+// lista de commits (cada um abre no GitHub)
 const ListaCommits = ({ commits }) => (
   <div className="space-y-1 max-h-40 overflow-y-auto custom-scrollbar pr-1">
     {commits.map(c => (
@@ -37,16 +43,18 @@ const ListaCommits = ({ commits }) => (
 );
 
 export default function GithubPrSection({ cardId }) {
-  const [info, setInfo] = useState(null);
+  const [info, setInfo] = useState(null);  // resposta do servidor sobre o link do GitHub
 
+  // busca os dados do GitHub quando troca de card
   useEffect(() => {
     if (!cardId) return;
     setInfo(null);
     authFetch(`${API}/cards/${cardId}/github`).then(r => (r.ok ? r.json() : null)).then(setInfo);
   }, [cardId]);
 
-  if (!info || !info.linked) return null;
+  if (!info || !info.linked) return null;  // card sem link: some a seção
 
+  // servidor sem token do GitHub
   if (!info.configurado) {
     return (
       <div className="space-y-2">

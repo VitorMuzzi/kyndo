@@ -14,6 +14,7 @@ CHAVES_DE_NOME = {
     "autor", "criador", "concluidoPor", "usuario", "responsaveis",
     "enviado_por", "decidido_por", "excluido_por", "revertido_por",
 }
+# limite de caracteres do nome de usuário
 TAMANHO_MAXIMO = 40
 
 
@@ -33,6 +34,7 @@ def validar_nome(db, nome, user_id=None):
     return nome
 
 
+# troca o nome num valor de CHAVES_DE_NOME (nome solto ou lista de nomes)
 def _no_valor(v, antigo, novo):
     if v == antigo:
         return novo
@@ -51,6 +53,7 @@ def trocar_nome_em(x, antigo, novo):
     return x
 
 
+# troca o nome numa lista simples de nomes
 def _na_lista(lista, antigo, novo):
     return [novo if e == antigo else e for e in lista]
 
@@ -62,6 +65,7 @@ def _no_texto_de_lista(texto, antigo, novo):
     return ", ".join(_na_lista(texto.split(", "), antigo, novo))
 
 
+# troca o nome numa coluna JSON da linha, só regravando se mudou algo
 def _atualizar_json(linha, attr, antigo, novo, funcao=trocar_nome_em):
     atual = getattr(linha, attr)
     if atual is None:
@@ -72,6 +76,7 @@ def _atualizar_json(linha, attr, antigo, novo, funcao=trocar_nome_em):
         setattr(linha, attr, trocado)
 
 
+# troca o nome no `reversao` de um registro da auditoria
 def _reversao_de_log(reversao, antigo, novo, acao):
     trocado = trocar_nome_em(reversao, antigo, novo)
     if acao == "responsaveis_alterados":
@@ -87,6 +92,7 @@ def renomear_usuario(db, user, novo):
     antigo = user.nome
     user.nome = novo
 
+    # cards: autor, responsáveis e o JSON de etapas/comentários
     for card in db.query(CardDB).all():
         if card.autor == antigo:
             card.autor = novo
@@ -100,6 +106,7 @@ def renomear_usuario(db, user, novo):
     db.query(AttachmentDB).filter(AttachmentDB.enviado_por == antigo).update({"enviado_por": novo})
     db.query(TimeEntryDB).filter(TimeEntryDB.user_id == user.id).update({"usuario": novo})
 
+    # auditoria: quem fez, quem desfez, o título dos registros sobre a conta e os dados de desfazer
     db.query(AuditLogDB).filter(AuditLogDB.usuario == antigo).update({"usuario": novo})
     db.query(AuditLogDB).filter(AuditLogDB.revertido_por == antigo).update({"revertido_por": novo})
     db.query(AuditLogDB).filter(AuditLogDB.alvo_tipo == "usuario", AuditLogDB.alvo_id == user.id).update({"card_titulo": novo})
@@ -109,6 +116,7 @@ def renomear_usuario(db, user, novo):
         log.valor_antigo = _no_texto_de_lista(log.valor_antigo, antigo, novo)
         log.valor_novo = _no_texto_de_lista(log.valor_novo, antigo, novo)
 
+    # lixeira: quem excluiu e as fotografias guardadas
     db.query(LixeiraDB).filter(LixeiraDB.excluido_por == antigo).update({"excluido_por": novo})
     for item in db.query(LixeiraDB).all():
         _atualizar_json(item, "dados", antigo, novo)

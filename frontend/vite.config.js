@@ -1,3 +1,4 @@
+// Configuração do Vite (servidor de desenvolvimento e build do frontend React).
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
@@ -5,7 +6,7 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   server: {
-    host: true,
-    port: 5176,
+    host: true,   // escuta na rede toda, pra abrir de outros PCs/celular
+    port: 5176,   // porta do front (iniciar.bat/parar.bat usam a mesma)
   }
 })

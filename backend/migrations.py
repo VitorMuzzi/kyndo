@@ -1,18 +1,23 @@
+"""Migrações do banco, rodadas toda vez que o servidor sobe (main.py).
+
+Sem Alembic: cada passo é idempotente (confere antes de mexer), então rodar
+de novo num banco já atualizado não faz nada. SQL escrito pra SQLite."""
 import uuid
 from datetime import datetime
 
 from sqlalchemy import text
 
 from database import Base, engine, SessionLocal
-from models import CardDB, ItemSeenDB, RoleDB, UserDB, UserRoleDB
+from models import CardDB, ConfigDB, ItemSeenDB, RoleDB, UserDB, UserRoleDB
 from rbac import PERMISSIONS
 
 
 def _migrate_drawings_table():
-    """The old 'drawings' table was a singleton (user_id as PK, no id/titulo).
-    create_all() never touches an existing table, so rename it out of the way
-    first; the new schema gets created fresh below, then legacy rows get
-    copied in by _copy_legacy_drawings(). Idempotent: no-ops once already migrated."""
+    """A tabela 'drawings' antiga era um desenho só por pessoa (user_id como PK,
+    sem id/titulo). O create_all() nunca mexe numa tabela que já existe, então
+    primeiro ela é renomeada pra sair do caminho; o esquema novo é criado do
+    zero depois e as linhas antigas são copiadas por _copy_legacy_drawings().
+    Idempotente: não faz nada se já migrou."""
     with engine.connect() as conn:
         exists = conn.execute(text(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='drawings'"
@@ -23,13 +28,15 @@ def _migrate_drawings_table():
         if 'id' in cols:
             return
         conn.execute(text("ALTER TABLE drawings RENAME TO drawings_old_singleton"))
-        # SQLite keeps index names attached across a table rename; drop it so
-        # create_all() below can create a same-named index on the new table.
+        # O SQLite mantém o nome do índice ao renomear a tabela; apaga ele pro
+        # create_all() conseguir criar um índice de mesmo nome na tabela nova.
         conn.execute(text("DROP INDEX IF EXISTS ix_drawings_user_id"))
         conn.commit()
 
 
 def _copy_legacy_drawings():
+    """Copia cada desenho da tabela antiga pra nova como "Meu Desenho" (pula
+    vazio e quem já tem desenho na nova, pra não duplicar)."""
     with engine.connect() as conn:
         old = conn.execute(text(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='drawings_old_singleton'"
@@ -59,6 +66,8 @@ def _copy_legacy_drawings():
 
 
 def _run_schema_migrations():
+    """Colunas que chegaram depois que a tabela já existia (o create_all não
+    adiciona coluna em tabela existente). Coluna nova de model = linha nova aqui."""
     for stmt in [
         "ALTER TABLE cards ADD COLUMN responsaveis TEXT",
         "ALTER TABLE cards ADD COLUMN github_url VARCHAR",
@@ -79,6 +88,8 @@ def _run_schema_migrations():
         "ALTER TABLE cards ADD COLUMN recorrencia_coluna_reset VARCHAR",
         "ALTER TABLE cards ADD COLUMN recorrencia_proximo_reset VARCHAR",
         "ALTER TABLE users ADD COLUMN senha_versao INTEGER DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN sessao_versao INTEGER DEFAULT 0",
+        "ALTER TABLE notificacoes ADD COLUMN vista BOOLEAN DEFAULT 0",
         "ALTER TABLE audit_log ADD COLUMN alvo_tipo VARCHAR",
         "ALTER TABLE audit_log ADD COLUMN alvo_id VARCHAR",
         "ALTER TABLE audit_log ADD COLUMN reversao TEXT",
@@ -96,14 +107,14 @@ def _run_schema_migrations():
                 conn.execute(text(stmt))
                 conn.commit()
             except Exception:
-                pass
+                pass  # coluna já existe — é o caso normal depois da primeira vez
 
 
 def _backfill_card_notifications():
-    """Cards created before the notification feature shipped have no
-    updated_em/card_seen rows. Backfill both with the SAME timestamp so
-    nobody gets a flood of false 'changed' badges on pre-existing cards —
-    only edits made after this point should ever trigger a badge."""
+    """Cards criados antes de existir o aviso de alteração não têm updated_em
+    nem linhas em card_seen. Preenche os dois com o MESMO horário pra ninguém
+    receber uma enxurrada de badges falsas de "alterado" em cards antigos —
+    só edições feitas daqui pra frente devem acender a badge."""
     now_iso = datetime.now().isoformat()
     with engine.connect() as conn:
         conn.execute(text("UPDATE cards SET updated_em = :now WHERE updated_em IS NULL OR updated_em = ''"), {"now": now_iso})
@@ -157,6 +168,7 @@ def _backfill_item_notifications():
         db.close()
 
 
+# Permissões que o cargo "Admin" ganha ao ser semeado (o resto fica False).
 ADMIN_ROLE_PERMS = {
     "gerenciar_usuarios", "gerenciar_colunas", "reordenar_cards", "criar_card_coluna_privada",
     "editar_card", "excluir_card", "editar_prioridade", "editar_prazo",
@@ -164,11 +176,12 @@ ADMIN_ROLE_PERMS = {
 }
 
 
+# Superadmin (protegido, tudo), Admin (ADMIN_ROLE_PERMS) e Usuário (nada).
 def _seed_default_roles():
-    """Seeds the 3 baseline cargos (idempotent). Doesn't touch users — the seed
-    admin user doesn't exist yet at this point (init_data.py runs after
-    run_migrations() in main.py), so assigning cargos to existing users has to
-    happen separately, in assign_default_user_roles() below."""
+    """Cria os 3 cargos básicos (idempotente). Não mexe em usuários — o admin
+    do seed ainda não existe aqui (init_data.py roda depois de
+    run_migrations() no main.py), então dar cargo aos usuários existentes
+    fica separado, em assign_default_user_roles() abaixo."""
     db = SessionLocal()
     try:
         if not db.query(RoleDB).filter(RoleDB.nome == "Superadmin").first():
@@ -192,12 +205,17 @@ def _seed_default_roles():
 
 
 def assign_default_user_roles():
-    """Assigns each existing user the cargo matching their legacy `role` value,
-    once (idempotent) — must run AFTER init_data.py's init_db() has created the
-    seed admin user, so it's called separately from main.py, not from
-    run_migrations()."""
+    """Dá a cada usuário sem cargo o cargo que corresponde ao `role` legado,
+    uma vez só (idempotente) — precisa rodar DEPOIS do init_db() do
+    init_data.py ter criado o admin, por isso o main.py chama à parte, não
+    dentro de run_migrations()."""
     db = SessionLocal()
     try:
+        # Roda uma vez por banco. Antes rodava a cada subida e devolvia o cargo
+        # base a quem o admin tinha deixado sem cargo de propósito — e sem cargo
+        # agora quer dizer "não vê nada" (rbac.get_visible_column_ids).
+        if db.query(ConfigDB).filter(ConfigDB.chave == "cargos_padrao_atribuidos").first():
+            return
         role_by_legacy = {
             "superadmin": db.query(RoleDB).filter(RoleDB.nome == "Superadmin").first(),
             "admin": db.query(RoleDB).filter(RoleDB.nome == "Admin").first(),
@@ -210,19 +228,18 @@ def assign_default_user_roles():
             target = role_by_legacy.get(user.role) or usuario
             if target:
                 db.add(UserRoleDB(user_id=user.id, role_id=target.id))
+        db.add(ConfigDB(chave="cargos_padrao_atribuidos", valor=True))
         db.commit()
     finally:
         db.close()
 
 
 def _backfill_ver_etapas_permission():
-    """'ver_etapas' was added after cargos already existed in production/dev
-    databases — without this, every pre-existing cargo would silently lose
-    visibility of the Etapas tab (missing permission key == False), even
-    though showing it to everyone was the behavior before this permission
-    existed. Only touches cargos that have never seen this key; once an admin
-    explicitly saves a cargo with it unchecked, the key is present (False)
-    and this backfill leaves it alone."""
+    """'ver_etapas' chegou quando os cargos já existiam nos bancos de produção/
+    dev — sem isso, todo cargo antigo perderia sem aviso a aba Etapas (chave
+    ausente == False), mesmo que antes da permissão existir todo mundo visse.
+    Só mexe em cargo que nunca teve essa chave; quando um admin salva o cargo
+    com ela desmarcada, a chave passa a existir (False) e isto não mexe mais."""
     db = SessionLocal()
     try:
         changed = False
@@ -254,6 +271,7 @@ def _sync_superadmin_permissions():
 
 
 def run_migrations():
+    """Roda tudo na ordem certa (renomear antes do create_all, copiar depois)."""
     _migrate_drawings_table()
     Base.metadata.create_all(bind=engine)
     _copy_legacy_drawings()

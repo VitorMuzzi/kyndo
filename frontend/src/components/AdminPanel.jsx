@@ -1,3 +1,5 @@
+// Tela de Administração: abas Minha conta (todo mundo), Usuários, Cargos,
+// Log de Auditoria e E-mails — cada aba só aparece pra quem tem a permissão.
 import React, { useEffect, useState } from 'react';
 import { User, Users, Trash2, ScrollText, Shield, Lock, KeyRound, MoreHorizontal, ChevronDown, Pencil, Mail, UserCircle } from 'lucide-react';
 import { API, authFetch } from '../api.js';
@@ -27,6 +29,7 @@ function SeletorCargos({ usuario, roles, possoRepassar, travado, onSalvo }) {
   const atuais = usuario.roles || [];
   const ids = atuais.map(r => r.id);
 
+  // dá/tira um cargo e salva na hora
   const alternar = async (roleId) => {
     setSalvando(true);
     setErro('');
@@ -57,6 +60,7 @@ function SeletorCargos({ usuario, roles, possoRepassar, travado, onSalvo }) {
       </button>
       {aberto && (
         <>
+          {/* fundo invisível: clicar fora fecha */}
           <div className="fixed inset-0 z-40" onClick={() => setAberto(false)}/>
           <div className="absolute right-0 top-full mt-1 w-60 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl z-50 p-1.5">
             {roles.map(r => {
@@ -80,6 +84,7 @@ function SeletorCargos({ usuario, roles, possoRepassar, travado, onSalvo }) {
   );
 }
 
+// Menu "..." de ações do usuário (senha, e-mail, renomear, excluir).
 function MenuAcoes({ itens }) {
   const [aberto, setAberto] = useState(false);
   if (itens.length === 0) return <span className="w-6 shrink-0"/>;
@@ -108,13 +113,14 @@ function MenuAcoes({ itens }) {
 }
 
 export default function AdminPanel({ user, currentUsers, refreshUsers }) {
+  // permissões de quem está olhando
   const canManageUsers = hasPermission(user, 'gerenciar_usuarios');
   const canDeleteUsers = hasPermission(user, 'excluir_usuarios');
   const canManageRoles = hasPermission(user, 'gerenciar_cargos');
   const canViewAuditLog = hasPermission(user, 'ver_log_auditoria');
   const canChangePasswords = hasPermission(user, 'trocar_senha_outros');
-  // Seeing the user list only makes sense if you can act on it somehow —
-  // create/delete/rename a user, reset a password, or assign cargos.
+  // Ver a lista de usuários só faz sentido se dá pra fazer algo nela —
+  // criar/excluir/renomear, trocar senha ou dar cargos.
   const canSeeUsersTab = canManageUsers || canDeleteUsers || canManageRoles || canChangePasswords;
   const canConfigEmails = hasPermission(user, 'configurar_emails');
   // Quem gerencia cargos não mexe no próprio acesso e só repassa o que tem
@@ -122,32 +128,38 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
   const eu = currentUsers.find(u => u.id === user.id);
   const meusCargos = (eu?.roles || []).map(r => r.id);
   const souSuperadmin = user.role === 'superadmin' || (eu?.roles || []).some(r => r.protegido);
+  // só dá/tira um cargo se tiver todas as permissões dele
   const possoRepassar = (role) => souSuperadmin
     || Object.entries(role.permissoes || {}).every(([k, v]) => !v || hasPermission(user, k));
 
   // "Minha conta" é de todo mundo; o resto depende das permissões.
   const [aba, setAba] = useState(() => (canSeeUsersTab ? 'usuarios' : 'conta'));
+  // formulário de novo usuário
   const [novoNome, setNovoNome] = useState('');
   const [novoEmail, setNovoEmail] = useState('');
   const [novaSenha, setNovaSenha] = useState('');
-  const [msg, setMsg] = useState('');
+  const [novosCargos, setNovosCargos] = useState([]);  // cargos do usuário novo (pelo menos um)
+  const [msg, setMsg] = useState('');  // aviso de sucesso/erro do formulário
   const [rolesDisponiveis, setRolesDisponiveis] = useState([]);
-  // Renomear / definir senha temporária: um painel aberto por vez, embaixo do usuário.
-  const [editando, setEditando] = useState(null);  // { id, tipo: 'nome' | 'senha' }
+  // Renomear / e-mail / definir senha temporária: um painel aberto por vez, embaixo do usuário.
+  const [editando, setEditando] = useState(null);  // { id, tipo: 'nome' | 'email' | 'senha' }
   const [valorEdicao, setValorEdicao] = useState('');
   const [erroEdicao, setErroEdicao] = useState('');
   const [senhaDefinida, setSenhaDefinida] = useState(null);  // { nome, senha } para mostrar depois de salvar
-  const [pedidosSenha, setPedidosSenha] = useState([]);
+  const [pedidosSenha, setPedidosSenha] = useState([]);  // pedidos de "esqueci a senha"
 
+  // carrega os cargos (pra quem dá cargos ou cria usuários — criar já exige escolher)
   useEffect(() => {
-    if (canManageRoles) authFetch(`${API}/roles`).then(r => (r.ok ? r.json() : [])).then(setRolesDisponiveis);
-  }, [canManageRoles]);
+    if (canManageRoles || canManageUsers) authFetch(`${API}/roles`).then(r => (r.ok ? r.json() : [])).then(setRolesDisponiveis);
+  }, [canManageRoles, canManageUsers]);
 
+  // pedidos de nova senha (só pra quem pode trocar senha dos outros)
   const carregarPedidos = () => {
     if (canChangePasswords) authFetch(`${API}/pedidos-senha`).then(r => (r.ok ? r.json() : [])).then(setPedidosSenha);
   };
   useEffect(carregarPedidos, [canChangePasswords]);
 
+  // senha temporária aleatória de 8 caracteres
   const gerarSenha = () => {
     // Sem caracteres que se confundem (0/O, 1/l/I) — a pessoa vai digitar o que ouviu.
     const letras = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -155,6 +167,7 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
     return Array.from(bytes, b => letras[b % letras.length]).join('');
   };
 
+  // abre/fecha o painel de edição; senha já vem gerada
   const abrirEdicao = (u, tipo) => {
     if (editando?.id === u.id && editando.tipo === tipo) { setEditando(null); return; }
     setErroEdicao('');
@@ -163,6 +176,7 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
     setValorEdicao(tipo === 'nome' ? u.nome : tipo === 'email' ? (u.email || '') : gerarSenha());
   };
 
+  // salva nome, e-mail ou senha conforme o painel aberto
   const salvarEdicao = async (u) => {
     setErroEdicao('');
     const [url, corpo] = {
@@ -178,27 +192,30 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
     refreshUsers();
   };
 
+  // some com um pedido de senha sem atender
   const descartarPedido = async (pedido) => {
     await authFetch(`${API}/pedidos-senha/${pedido.id}`, { method: 'DELETE' });
     carregarPedidos();
   };
 
+  // cria o usuário do formulário
   const criarUsuario = async (e) => {
     e.preventDefault();
     const res = await authFetch(`${API}/users`, {
       method: 'POST',
-      body: JSON.stringify({ nome: novoNome, senha: novaSenha, email: novoEmail }),
+      body: JSON.stringify({ nome: novoNome, senha: novaSenha, email: novoEmail, role_ids: novosCargos }),
     });
     if (res.ok) {
-      setNovoNome(''); setNovaSenha(''); setNovoEmail(''); setMsg('Usuário criado com sucesso!');
+      setNovoNome(''); setNovaSenha(''); setNovoEmail(''); setNovosCargos([]); setMsg('Usuário criado com sucesso!');
       refreshUsers();
       setTimeout(() => setMsg(''), 3000);
     } else {
-      const data = await res.json();
-      setMsg(`Erro: ${data.detail}`);
+      const data = await res.json().catch(() => ({}));
+      setMsg(`Erro: ${data.detail || 'não foi possível criar'}`);
     }
   };
 
+  // exclui depois de confirmar
   const deletarUsuario = async (id) => {
     if (!window.confirm('Certeza que deseja excluir este usuário?')) return;
     const res = await authFetch(`${API}/users/${id}`, { method: 'DELETE' });
@@ -212,6 +229,7 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
   return (
     <div className="h-full overflow-y-auto custom-scrollbar p-3 md:p-6">
       <div className="max-w-4xl mx-auto bg-slate-900 border border-slate-800 rounded-2xl shadow-xl flex flex-col">
+        {/* botões das abas */}
         <div className="flex flex-wrap gap-2 px-4 md:px-8 pt-6">
           <button onClick={() => setAba('conta')} className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-colors ${aba === 'conta' ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'}`}>
             <UserCircle size={16}/> Minha conta
@@ -238,6 +256,7 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
           )}
         </div>
 
+        {/* conteúdo da aba (confere a permissão de novo) */}
         {aba === 'conta' ? (
           <div className="p-8">
             <MinhaConta user={user}/>
@@ -256,6 +275,7 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
           </div>
         ) : aba === 'usuarios' && canSeeUsersTab ? (
         <div className="p-8 grid grid-cols-1 md:grid-cols-2 gap-8">
+          {/* avisos: senha recém-definida e pedidos de nova senha */}
           {(pedidosSenha.length > 0 || senhaDefinida) && (
             <div className="md:col-span-2 space-y-3">
               {senhaDefinida && (
@@ -290,6 +310,7 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
               )}
             </div>
           )}
+          {/* formulário de novo usuário */}
           {canManageUsers && (
             <div className="bg-slate-800 p-6 rounded-xl border border-slate-700">
               <h3 className="text-lg font-bold text-slate-100 mb-4 flex items-center gap-2"><User size={20}/> Novo Usuário</h3>
@@ -307,12 +328,33 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
                   <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Senha Temporária</label>
                   <input type="text" value={novaSenha} onChange={e => setNovaSenha(e.target.value)} className="w-full p-2 bg-slate-900 text-slate-100 border border-slate-700 rounded-lg outline-none focus:border-emerald-500" required />
                 </div>
-                <p className="text-xs text-slate-500">O usuário nasce com o cargo base "Usuário" — atribua outros cargos depois, na lista ao lado.</p>
-                <button type="submit" className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 rounded-lg transition-colors">Criar Usuário</button>
+                {/* cargos: obrigatório escolher pelo menos um (sem cargo a pessoa não vê nada) */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Cargos</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {rolesDisponiveis.map(r => {
+                      const marcado = novosCargos.includes(r.id);
+                      const pode = possoRepassar(r);
+                      return (
+                        <button key={r.id} type="button" disabled={!pode}
+                          title={pode ? '' : 'Este cargo tem permissões que você não tem'}
+                          onClick={() => setNovosCargos(c => (marcado ? c.filter(x => x !== r.id) : [...c, r.id]))}
+                          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${marcado
+                            ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200' : 'border-slate-600 text-slate-300 hover:border-slate-400'}`}>
+                          <span className="w-2 h-2 rounded-full" style={{ background: r.cor }}/> {r.nome}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-1.5 text-xs text-slate-500">Escolha pelo menos um. Sem cargo a pessoa entra mas não vê nenhuma coluna.</p>
+                </div>
+                <button type="submit" disabled={novosCargos.length === 0}
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-2 rounded-lg transition-colors">Criar Usuário</button>
               </form>
             </div>
           )}
 
+          {/* lista de usuários */}
           <div>
             <h3 className="text-lg font-bold text-slate-100 mb-4 flex items-center gap-2"><Users size={20}/> Usuários Cadastrados</h3>
             <div className="space-y-2">
@@ -322,7 +364,7 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
                 // Superadmin só é renomeado ou tem a senha trocada por outro Superadmin.
                 const podeRenomear = canManageUsers && u.nome !== 'admin' && (!isProtected || souSuperadmin);
                 const podeTrocarSenha = canChangePasswords && u.id !== user.id && (!isProtected || souSuperadmin);
-                const aberto = editando?.id === u.id ? editando.tipo : null;
+                const aberto = editando?.id === u.id ? editando.tipo : null;  // painel aberto neste usuário
                 // O próprio e-mail se troca em "Minha conta" (lá pede a senha atual).
                 const acoes = [
                   podeTrocarSenha && { rotulo: 'Definir senha', icone: KeyRound, acao: () => abrirEdicao(u, 'senha') },
@@ -345,12 +387,14 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
                           </div>
                         )}
                       </div>
+                      {/* cargos: editáveis pra quem gerencia cargos, senão só etiquetas */}
                       {canManageRoles && (
                         <SeletorCargos usuario={u} roles={rolesDisponiveis} possoRepassar={possoRepassar}
                           travado={u.id === user.id && !souSuperadmin} onSalvo={refreshUsers}/>
                       )}
                       <MenuAcoes itens={acoes}/>
                     </div>
+                    {/* painel de edição (nome / e-mail / senha) */}
                     {aberto && (
                       <div className="mt-3 pt-3 border-t border-slate-700 space-y-2">
                         <label className="block text-xs font-bold text-slate-400 uppercase">{EDICOES[aberto].rotulo}</label>

@@ -1,3 +1,5 @@
+// Tela de Gestão (só quem tem "acessar_gestao"): horas da equipe, quem está
+// trabalhando agora, andamento dos cards e a ficha de cada pessoa.
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Briefcase, Check, CheckCircle2, ChevronDown, ChevronRight, Clock, RefreshCw, Search, Timer, User, Users } from 'lucide-react';
 import { API, authFetch } from '../api.js';
@@ -7,6 +9,7 @@ import { formatarDuracao, formatarRelogio, segundosDesde, useAgora } from '../cr
 // Datas no fuso de quem olha, no formato que o backend espera (AAAA-MM-DD).
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
+// períodos rápidos; `calc` devolve [início, fim] (semana começa na segunda)
 const PERIODOS = [
   { key: 'hoje', label: 'Hoje', calc: (h) => [h, h] },
   { key: 'semana', label: 'Semana', calc: (h) => { const ini = new Date(h); ini.setDate(h.getDate() - ((h.getDay() + 6) % 7)); return [ini, h]; } },
@@ -14,6 +17,7 @@ const PERIODOS = [
   { key: 'personalizado', label: 'Personalizado' },
 ];
 
+// filtros da lista "Andamento dos cards"
 const FILTROS_CARDS = [
   { key: 'abertos', label: 'Em aberto', teste: c => !c.concluido },
   { key: 'atrasados', label: 'Atrasados', teste: c => c.atrasado },
@@ -22,17 +26,20 @@ const FILTROS_CARDS = [
   { key: 'todos', label: 'Todos', teste: () => true },
 ];
 
+// ordenações da mesma lista (sem prazo/sem etapas vão pro fim/início)
 const ORDENACOES = [
   { key: 'tempo', label: 'Mais horas no período', cmp: (a, b) => b.segundos_periodo - a.segundos_periodo || b.segundos_total - a.segundos_total },
   { key: 'prazo', label: 'Prazo mais próximo', cmp: (a, b) => (a.prazo || '9999').localeCompare(b.prazo || '9999') },
   { key: 'progresso', label: 'Menos avançados', cmp: (a, b) => (a.progresso ?? -1) - (b.progresso ?? -1) },
 ];
 
+// "dd/mm hh:mm" (vazio se a data for inválida)
 const formatarHorario = (isoStr) => {
   const d = new Date(isoStr);
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 };
 
+// quadro de número grande (tom = cor do número)
 function StatTile({ icon, label, value, sub, tom = 'text-slate-100' }) {
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-1">
@@ -43,6 +50,7 @@ function StatTile({ icon, label, value, sub, tom = 'text-slate-100' }) {
   );
 }
 
+// caixa com título e botões à direita
 function Bloco({ titulo, icone, acoes, children }) {
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3 min-w-0">
@@ -55,6 +63,7 @@ function Bloco({ titulo, icone, acoes, children }) {
   );
 }
 
+// barrinha horizontal de %
 function Barra({ pct, cor = '#10b981' }) {
   return (
     <div className="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden">
@@ -63,6 +72,7 @@ function Barra({ pct, cor = '#10b981' }) {
   );
 }
 
+// progresso das etapas do card (null = card sem etapas)
 function Progresso({ valor }) {
   if (valor == null) return <span className="text-[10px] text-slate-600">sem etapas</span>;
   return (
@@ -73,6 +83,7 @@ function Progresso({ valor }) {
   );
 }
 
+// botões Hoje/Semana/Mês/Personalizado (+ datas no personalizado)
 function SeletorPeriodo({ periodo, setPeriodo, inicio, fim, setInicio, setFim }) {
   return (
     <div className="flex items-center gap-2 flex-wrap">
@@ -97,6 +108,7 @@ function SeletorPeriodo({ periodo, setPeriodo, inicio, fim, setInicio, setFim })
   );
 }
 
+// linha de um card: coluna, responsáveis, progresso, horas e prazo; clicar abre o card
 function LinhaCard({ c, onAbrirCard, segundos }) {
   return (
     <button onClick={() => onAbrirCard(c.id)}
@@ -125,8 +137,9 @@ function LinhaCard({ c, onAbrirCard, segundos }) {
   );
 }
 
+// quem está com cronômetro ligado, com o relógio contando na tela
 function TrabalhandoAgora({ lista, recebido, onAbrirCard, onVerFuncionario }) {
-  const agora = useAgora(lista.length > 0);
+  const agora = useAgora(lista.length > 0);  // tique de 1s só se tiver alguém rodando
   if (lista.length === 0) return <p className="text-xs text-slate-500">Ninguém com cronômetro ligado agora.</p>;
   return (
     <div className="space-y-1.5">
@@ -150,9 +163,10 @@ function TrabalhandoAgora({ lista, recebido, onAbrirCard, onVerFuncionario }) {
   );
 }
 
+// visão geral da equipe (quando nenhuma pessoa está selecionada)
 function VisaoEquipe({ dados, onAbrirCard, onVerFuncionario }) {
-  const [filtro, setFiltro] = useState('abertos');
-  const [ordem, setOrdem] = useState('tempo');
+  const [filtro, setFiltro] = useState('abertos');  // filtro da lista de cards
+  const [ordem, setOrdem] = useState('tempo');  // ordenação da lista de cards
 
   const maxHoras = Math.max(1, ...dados.funcionarios.map(f => f.segundos));
   const filtroAtual = FILTROS_CARDS.find(f => f.key === filtro);
@@ -162,6 +176,7 @@ function VisaoEquipe({ dados, onAbrirCard, onVerFuncionario }) {
 
   return (
     <>
+      {/* números do topo */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <StatTile icon={<Clock size={14}/>} label="Horas no período" value={formatarDuracao(dados.total_segundos)}
           sub={`${dados.funcionarios.filter(f => f.segundos > 0).length} pessoa(s) registraram tempo`}/>
@@ -175,6 +190,7 @@ function VisaoEquipe({ dados, onAbrirCard, onVerFuncionario }) {
           <TrabalhandoAgora lista={dados.trabalhando_agora} recebido={dados} onAbrirCard={onAbrirCard} onVerFuncionario={onVerFuncionario}/>
         </Bloco>
 
+        {/* horas de cada pessoa — clicar abre a ficha */}
         <Bloco titulo="Horas por funcionário" icone={<Users size={14} className="text-indigo-400"/>}
           acoes={<span className="text-[10px] text-slate-500">clique para ver a ficha</span>}>
           <div className="space-y-1">
@@ -195,6 +211,7 @@ function VisaoEquipe({ dados, onAbrirCard, onVerFuncionario }) {
         </Bloco>
       </div>
 
+      {/* lista de cards com filtro e ordenação */}
       <Bloco titulo="Andamento dos cards" icone={<Briefcase size={14} className="text-teal-400"/>}
         acoes={
           <div className="flex items-center gap-2 flex-wrap">
@@ -224,8 +241,9 @@ function VisaoEquipe({ dados, onAbrirCard, onVerFuncionario }) {
   );
 }
 
+// ficha de uma pessoa: horas por dia, por card, registros e cards dela
 function FichaFuncionario({ ficha, onVoltar, onAbrirCard }) {
-  const [verTodos, setVerTodos] = useState(false);
+  const [verTodos, setVerTodos] = useState(false);  // mostra todos os registros (senão só 10)
   const maxDia = Math.max(1, ...ficha.por_dia.map(d => d.segundos));
   // Atividades fora de card (saída de campo...) entram na mesma lista, em roxo.
   const porItem = [
@@ -236,10 +254,11 @@ function FichaFuncionario({ ficha, onVoltar, onAbrirCard }) {
   const diasComTempo = ficha.por_dia.filter(d => d.segundos > 0).length;
   const atrasados = ficha.cards_responsavel.filter(c => c.atrasado).length;
   const registros = verTodos ? ficha.registros : ficha.registros.slice(0, 10);
-  const muitosDias = ficha.por_dia.length > 31;
+  const muitosDias = ficha.por_dia.length > 31;  // período longo: gráfico rola e some a legenda dos dias
 
   return (
     <>
+      {/* voltar, nome e o que está fazendo agora */}
       <div className="flex items-center gap-3 flex-wrap">
         <button onClick={onVoltar} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 bg-slate-900 border border-slate-800 hover:bg-slate-800 transition-colors">
           <ArrowLeft size={14}/> Equipe
@@ -261,6 +280,7 @@ function FichaFuncionario({ ficha, onVoltar, onAbrirCard }) {
           sub={`de ${ficha.cards_responsavel.filter(c => !c.concluido).length} card(s) em aberto sob responsabilidade`}/>
       </div>
 
+      {/* gráfico de colunas das horas por dia */}
       <Bloco titulo="Horas por dia" icone={<Clock size={14} className="text-indigo-400"/>}>
         <div className="overflow-x-auto custom-scrollbar">
           <div className="flex items-end gap-1 h-40 pt-4" style={{ minWidth: muitosDias ? ficha.por_dia.length * 14 : undefined }}>
@@ -296,6 +316,7 @@ function FichaFuncionario({ ficha, onVoltar, onAbrirCard }) {
           )}
         </Bloco>
 
+        {/* cada período cronometrado no intervalo */}
         <Bloco titulo="Registros do período" icone={<Timer size={14} className="text-emerald-400"/>}>
           {ficha.registros.length === 0 ? <p className="text-xs text-slate-500">Nenhum registro.</p> : (
             <div className="space-y-0.5">
@@ -318,6 +339,7 @@ function FichaFuncionario({ ficha, onVoltar, onAbrirCard }) {
         </Bloco>
       </div>
 
+      {/* cards em que a pessoa é responsável, com as horas dela no período */}
       <Bloco titulo="Cards sob responsabilidade" icone={<Users size={14} className="text-indigo-400"/>}>
         {ficha.cards_responsavel.length === 0 ? <p className="text-xs text-slate-500">Não é responsável por nenhum card.</p> : (
           <div className="space-y-1.5">
@@ -332,6 +354,7 @@ function FichaFuncionario({ ficha, onVoltar, onAbrirCard }) {
   );
 }
 
+// menu com busca pra escolher uma pessoa (ou "Toda a equipe")
 function SeletorPessoa({ usuarios, rodando, selecionado, onSelecionar }) {
   const [aberto, setAberto] = useState(false);
   const [busca, setBusca] = useState('');
@@ -350,6 +373,7 @@ function SeletorPessoa({ usuarios, rodando, selecionado, onSelecionar }) {
       </button>
       {aberto && (
         <>
+          {/* fundo invisível: clicar fora fecha */}
           <div className="fixed inset-0 z-40" onClick={() => setAberto(false)}/>
           <div className="absolute top-full mt-1 left-0 sm:left-auto sm:right-0 w-64 bg-slate-800 rounded-xl shadow-2xl border border-slate-700 z-50 overflow-hidden">
             <div className="p-2 border-b border-slate-700 flex items-center gap-2">
@@ -382,20 +406,24 @@ function SeletorPessoa({ usuarios, rodando, selecionado, onSelecionar }) {
   );
 }
 
+// Tela principal da Gestão: escolhe pessoa e período e mostra a visão certa.
 export default function GestaoView({ onAbrirCard, allUsers }) {
   const [periodo, setPeriodo] = useState('semana');
+  // datas do período personalizado
   const [inicioPers, setInicioPers] = useState(() => iso(new Date()));
   const [fimPers, setFimPers] = useState(() => iso(new Date()));
-  const [funcionarioId, setFuncionarioId] = useState(null);
-  const [dados, setDados] = useState(null);
-  const [ficha, setFicha] = useState(null);
+  const [funcionarioId, setFuncionarioId] = useState(null);  // null = toda a equipe
+  const [dados, setDados] = useState(null);  // visão da equipe
+  const [ficha, setFicha] = useState(null);  // ficha da pessoa selecionada
   const [erro, setErro] = useState('');
-  const [recarga, setRecarga] = useState(0);
+  const [recarga, setRecarga] = useState(0);  // muda pra forçar recarregar
 
+  // datas efetivas do período escolhido
   const [inicio, fim] = periodo === 'personalizado'
     ? [inicioPers, fimPers]
     : PERIODOS.find(p => p.key === periodo).calc(new Date()).map(iso);
 
+  // carrega a visão da equipe ou a ficha da pessoa; `cancelado` descarta resposta velha
   useEffect(() => {
     let cancelado = false;
     const url = funcionarioId
@@ -418,6 +446,7 @@ export default function GestaoView({ onAbrirCard, allUsers }) {
     return () => clearInterval(t);
   }, []);
 
+  // abre a ficha de alguém (limpa a anterior pra não mostrar dados de outra pessoa)
   const verFuncionario = (id) => { if (id !== funcionarioId) { setFicha(null); setFuncionarioId(id); } };
   const usuarios = [...(allUsers || [])].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   const rodandoIds = new Set((dados?.trabalhando_agora || []).map(r => r.user_id));
@@ -425,6 +454,7 @@ export default function GestaoView({ onAbrirCard, allUsers }) {
 
   return (
     <div className="absolute inset-0 overflow-y-auto custom-scrollbar px-4 md:px-8 py-6 space-y-6">
+      {/* título + pessoa, período e atualizar */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <h2 className="text-lg font-black text-slate-100 flex items-center gap-2"><Users size={18} className="text-emerald-400"/> Gestão</h2>
         <div className="flex items-center gap-2 flex-wrap">
@@ -440,6 +470,7 @@ export default function GestaoView({ onAbrirCard, allUsers }) {
       {erro && <div className="text-sm text-red-400">{erro}</div>}
       {carregando && !erro && <div className="text-white/40 text-sm font-bold">Carregando...</div>}
 
+      {/* ficha da pessoa ou visão da equipe */}
       {!carregando && (funcionarioId
         ? <FichaFuncionario ficha={ficha} onVoltar={() => setFuncionarioId(null)} onAbrirCard={onAbrirCard}/>
         : <VisaoEquipe dados={dados} onAbrirCard={onAbrirCard} onVerFuncionario={verFuncionario}/>)}

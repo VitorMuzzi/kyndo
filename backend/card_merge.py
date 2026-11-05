@@ -16,6 +16,7 @@ from lixeira import linha_para_dict
 # o caps lock.
 CONFIRMACAO = "CONFIRMO"
 
+# linha que separa o bloco da fusão na descrição do destino
 SEPARADOR = "─" * 24
 
 # Campos do destino que a fusão pode mexer — fotografados antes e depois pra
@@ -26,10 +27,12 @@ CAMPOS_DESTINO = (
 )
 
 
+# fotografia dos CAMPOS_DESTINO do card (usado também pelo desfazer)
 def campos_destino(card):
     return {c: getattr(card, c) for c in CAMPOS_DESTINO}
 
 
+# confere se o admin digitou a palavra de confirmação
 def confirmacao_valida(texto: str) -> bool:
     return (texto or "").strip().upper() == CONFIRMACAO
 
@@ -49,6 +52,7 @@ def _remap_checklist(origem_checklist, destino_checklist):
 
     remap = {}
 
+    # devolve o próprio id se estiver livre; senão gera um novo e anota no remap
     def _unico(old_id):
         if old_id not in usados:
             usados.add(old_id)
@@ -135,6 +139,7 @@ def fundir_cards(db, origem: CardDB, destino: CardDB, usuario: str):
 
     # Fotografia pra desfazer: a origem inteira, o destino antes, e quais
     # linhas de outras tabelas a fusão vai mover.
+    # ids das linhas de `model` que pertencem à origem
     def _ids(model):
         return [r.id for r in db.query(model).filter(model.card_id == origem.id).all()]
 
@@ -178,6 +183,7 @@ def fundir_cards(db, origem: CardDB, destino: CardDB, usuario: str):
     comentarios_origem = _remap_comentarios(origem.comentarios, destino.comentarios)
     destino.comentarios = list(destino.comentarios or []) + comentarios_origem
 
+    # responsáveis: junta os dois sem repetir
     responsaveis = list(destino.responsaveis or [])
     for nome in origem.responsaveis or []:
         if nome not in responsaveis:
@@ -225,6 +231,7 @@ def fundir_cards(db, origem: CardDB, destino: CardDB, usuario: str):
     # precisa enxergar como não vista no destino.
     db.query(CardSeenDB).filter(CardSeenDB.card_id == origem.id).delete(synchronize_session=False)
 
+    # contagem do que foi movido — volta pro endpoint e vai pro log
     resumo = {
         "etapas": len(checklist_origem),
         "comentarios": len(comentarios_origem),

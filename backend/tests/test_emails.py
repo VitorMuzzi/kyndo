@@ -8,10 +8,12 @@ import pytest
 import email_envio
 import notificacoes
 from database import SessionLocal
-from tests.conftest import auth, create_user, login
+from models import UserDB
+from tests.conftest import auth, cargo_base, create_user, login
 from tests.test_reversao import _create_card, _desfazer, _put, _ultimo
 
 
+# Liga o SMTP de mentira e guarda os e-mails numa lista.
 @pytest.fixture
 def caixa(monkeypatch):
     enviados = []
@@ -22,20 +24,33 @@ def caixa(monkeypatch):
     return enviados
 
 
+# E-mails enviados pra um endereço.
 def _para(caixa, email):
     return [m for m in caixa if m["To"] == email]
 
 
+# Corpo em texto puro da mensagem.
 def _texto(msg):
     return msg.get_body(preferencelist=("plain",)).get_content()
 
 
+# Cria usuário já com e-mail e faz login.
 def _com_email(client, admin_token, nome, email):
-    r = client.post("/users", json={"nome": nome, "senha": "senha123", "email": email}, headers=auth(admin_token))
+    r = client.post("/users", json={"nome": nome, "senha": "senha123", "email": email,
+                                    "role_ids": cargo_base(client, admin_token)}, headers=auth(admin_token))
     assert r.status_code == 200, r.text
+    # Libera a senha temporária direto no banco: trocar pela API mandaria o
+    # aviso de "senha alterada" e bagunçaria a contagem de e-mails dos testes.
+    db = SessionLocal()
+    try:
+        db.query(UserDB).filter(UserDB.nome == nome).update({"senha_temporaria": False})
+        db.commit()
+    finally:
+        db.close()
     return login(client, nome, "senha123")
 
 
+# Muda o modo dos avisos na config geral (opcional/obrigatório/desligado).
 def _modos(client, admin_token, **modos):
     r = client.put("/config/emails", json={"modos": modos}, headers=auth(admin_token))
     assert r.status_code == 200, r.text
@@ -43,6 +58,7 @@ def _modos(client, admin_token, **modos):
 
 # --------------------------------------------------------- esqueci a senha
 
+# Esqueci a senha manda link de uso único; senha nova vale e o link morre.
 def test_forgot_password_sends_single_use_link(client, admin_token, caixa):
     _com_email(client, admin_token, "link_por_email", "Link.Por@Email.Teste")
     # Pelo e-mail (sem diferenciar maiúsculas) também acha a pessoa.
@@ -63,6 +79,7 @@ def test_forgot_password_sends_single_use_link(client, admin_token, caixa):
     assert any("foi alterada" in m["Subject"] for m in _para(caixa, "link.por@email.teste"))
 
 
+# Sem e-mail cadastrado, vira pedido pro admin.
 def test_forgot_password_without_email_falls_back_to_admin(client, admin_token, caixa):
     create_user(client, admin_token, "sem_email_cadastrado")
     client.post("/esqueci-senha", json={"nome": "sem_email_cadastrado"})
@@ -70,18 +87,21 @@ def test_forgot_password_without_email_falls_back_to_admin(client, admin_token, 
     assert [p for p in client.get("/pedidos-senha", headers=auth(admin_token)).json() if p["nome"] == "sem_email_cadastrado"]
 
 
+# Sem SMTP configurado, também vira pedido pro admin.
 def test_forgot_password_without_smtp_falls_back_to_admin(client, admin_token):
     _com_email(client, admin_token, "smtp_desligado", "smtp.desligado@email.teste")
     client.post("/esqueci-senha", json={"nome": "smtp_desligado"})
     assert [p for p in client.get("/pedidos-senha", headers=auth(admin_token)).json() if p["nome"] == "smtp_desligado"]
 
 
+# Token inventado/expirado é recusado.
 def test_bad_or_expired_token_is_rejected(client):
     assert client.post("/redefinir-senha", json={"token": "inventado", "nova_senha": "qualquer"}).status_code == 400
 
 
 # ------------------------------------------------------------- cadastro
 
+# Troca de e-mail: pede senha, valida, avisa os dois endereços e dá pra desfazer.
 def test_email_change_rules_and_undo(client, admin_token, maria, caixa):
     pessoa = _com_email(client, admin_token, "troca_email", "antigo@email.teste")
     url = f"/users/{pessoa['id']}/email"
@@ -108,12 +128,14 @@ def test_email_change_rules_and_undo(client, admin_token, maria, caixa):
 
 # ----------------------------------------------------------------- avisos
 
+# Salva as preferências de aviso do usuário.
 def _prefs(client, token, entrega=None, **avisos):
     r = client.put("/me/preferencias", json={"avisos": avisos, "entrega": entrega}, headers=auth(token))
     assert r.status_code == 200, r.text
     return r.json()
 
 
+# Novo responsável recebe e-mail; preferência e modo da config mandam.
 def test_new_responsible_gets_email_unless_opted_out(client, admin_token, caixa):
     resp = _com_email(client, admin_token, "vira_responsavel", "responsavel@email.teste")
     card = _create_card(client, admin_token, titulo="Card com aviso")
@@ -144,6 +166,7 @@ def test_new_responsible_gets_email_unless_opted_out(client, admin_token, caixa)
     _modos(client, admin_token, responsavel="opcional")
 
 
+# Seguir o card e o alcance escolhido decidem quem é avisado.
 def test_follow_and_reach_decide_who_hears_about_a_card(client, admin_token, caixa):
     gestor = _com_email(client, admin_token, "gestor_acompanha", "gestor@email.teste")
     card = _create_card(client, admin_token, titulo="Card do gestor", prioridade="Baixa")
@@ -172,6 +195,7 @@ def test_follow_and_reach_decide_who_hears_about_a_card(client, admin_token, cai
     assert len(_para(caixa, "gestor@email.teste")) == 2
 
 
+# Avisos de card criado e card concluído.
 def test_done_and_new_card_events(client, admin_token, caixa):
     gestor = _com_email(client, admin_token, "gestor_concluidos", "concluidos@email.teste")
     _prefs(client, gestor["token"], concluido="todos", card_criado="todos")
@@ -181,6 +205,7 @@ def test_done_and_new_card_events(client, admin_token, caixa):
     assert "Card concluído" in _texto(_para(caixa, "concluidos@email.teste")[-1])
 
 
+# Entrega em resumo junta tudo num e-mail só.
 def test_daily_delivery_queues_and_sends_one_digest(client, admin_token, caixa):
     pessoa = _com_email(client, admin_token, "prefere_resumo", "resumo@email.teste")
     _prefs(client, pessoa["token"], entrega="resumo", prioridade="todos")
@@ -198,6 +223,7 @@ def test_daily_delivery_queues_and_sends_one_digest(client, admin_token, caixa):
     assert "Baixa → Alta" in _texto(msgs[0]) and "Alta → Urgente" in _texto(msgs[0])
 
 
+# Autor da sugestão recebe a decisão (com o motivo).
 def test_suggestion_author_hears_the_decision(client, admin_token, caixa):
     autora = _com_email(client, admin_token, "autora_sugestao", "autora@email.teste")
     card = _create_card(client, admin_token, titulo="Card com sugestao decidida", status="col-1")
@@ -210,6 +236,7 @@ def test_suggestion_author_hears_the_decision(client, admin_token, caixa):
     assert len(msgs) == 1 and "Sem verba" in _texto(msgs[0])
 
 
+# Gestor pode receber o resumo semanal da equipe.
 def test_weekly_team_summary_for_managers(client, admin_token, caixa):
     gestor = _com_email(client, admin_token, "gestor_semanal", "semanal@email.teste")
     cargo = client.post("/roles", json={"nome": "Gestao semanal", "permissoes": {"acessar_gestao": True}},
@@ -228,6 +255,7 @@ def test_weekly_team_summary_for_managers(client, admin_token, caixa):
     assert len(msgs) == 1 and "Horas registradas" in _texto(msgs[0])
 
 
+# Comentário avisa o responsável; sugestão avisa quem decide.
 def test_comment_and_suggestion_notify(client, admin_token, caixa):
     _com_email(client, admin_token, "recebe_comentario", "comentario@email.teste")
     decisor = _com_email(client, admin_token, "decide_sugestao", "decisor@email.teste")
@@ -249,6 +277,7 @@ def test_comment_and_suggestion_notify(client, admin_token, caixa):
     assert len(msgs) == 1 and "Mudar a cor" in _texto(msgs[0])
 
 
+# Resumo de prazos lista só o que venceu ou está perto.
 def test_daily_deadline_digest(client, admin_token, caixa):
     _com_email(client, admin_token, "tem_prazo", "prazo@email.teste")
     ontem = (date.today() - timedelta(days=1)).isoformat()
@@ -268,6 +297,7 @@ def test_daily_deadline_digest(client, admin_token, caixa):
 
 # --------------------------------------------------------- configuração
 
+# Config de e-mails exige permissão, valida modo e dá pra desfazer.
 def test_email_config_needs_permission_and_can_be_undone(client, admin_token, maria):
     assert client.get("/config/emails", headers=auth(maria["token"])).status_code == 403
     assert client.put("/config/emails", json={"modos": {"prazo": "desligado"}}, headers=auth(maria["token"])).status_code == 403
@@ -280,6 +310,7 @@ def test_email_config_needs_permission_and_can_be_undone(client, admin_token, ma
     assert next(t["modo"] for t in tipos if t["tipo"] == "prazo") == "opcional"
 
 
+# E-mail de teste sem SMTP configurado dá 400.
 def test_test_email_reports_missing_config(client, admin_token):
     r = client.post("/config/emails/teste", headers=auth(admin_token))
     assert r.status_code == 400
@@ -298,6 +329,7 @@ def _envelhecer_card(card_id, dias):
         db.close()
 
 
+# Roda a checagem de cards parados.
 def _rodar_parados():
     db = SessionLocal()
     try:
@@ -306,10 +338,12 @@ def _rodar_parados():
         db.close()
 
 
+# E-mails de "card parado" do card de teste pra um endereço.
 def _parados(caixa, email):
     return [m for m in _para(caixa, email) if "parado" in m["Subject"] and "Card esquecido" in _texto(m)]
 
 
+# Card parado avisa responsável e gestor interessado, uma vez por parada.
 def test_stale_card_warns_responsibles_and_interested_managers(client, admin_token, caixa):
     resp = _com_email(client, admin_token, "resp_parado", "resp.parado@email.teste")
     gestor = _com_email(client, admin_token, "gestor_parado", "gestor.parado@email.teste")
@@ -343,6 +377,7 @@ def test_stale_card_warns_responsibles_and_interested_managers(client, admin_tok
     assert len(_parados(caixa, "resp.parado@email.teste")) == 2
 
 
+# Cronômetro ligado há mais de 12h avisa o dono uma vez só.
 def test_timer_left_running_for_12_hours_warns_its_owner_once(client, admin_token, caixa):
     from datetime import datetime
     from models import TimeEntryDB

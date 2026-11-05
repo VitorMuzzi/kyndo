@@ -1,3 +1,5 @@
+// Menu de configurações de uma coluna (lista) do quadro: pública/privada,
+// novo card, automações, arquivar e cor. Só aparece pra quem gerencia colunas.
 import React, { useEffect, useRef } from 'react';
 import { X, Plus, Archive, Palette, Settings, CheckCircle2, Circle, Lock, Unlock } from 'lucide-react';
 import { hasPermission } from '../constants.jsx';
@@ -5,6 +7,7 @@ import { hasPermission } from '../constants.jsx';
 export default function ListActionsMenu({ col, user, onClose, onAddCard, onArchiveList, onUpdateCol }) {
   const menuRef = useRef();
 
+  // fecha ao clicar fora do menu
   useEffect(() => {
     const handleClickOutside = (e) => { if (menuRef.current && !menuRef.current.contains(e.target)) onClose(); };
     document.addEventListener('mousedown', handleClickOutside);
@@ -20,6 +23,7 @@ export default function ListActionsMenu({ col, user, onClose, onAddCard, onArchi
         <button onClick={onClose} className="text-slate-500 hover:text-slate-200 rounded-full p-1 hover:bg-slate-700"><X size={16}/></button>
       </div>
 
+      {/* pública/privada */}
       <button onClick={() => { onUpdateCol({ ...col, publica: !col.publica }); onClose(); }} className="w-full text-left px-3 py-2 rounded-lg text-sm flex items-center gap-3 text-slate-100 hover:bg-slate-700 transition-colors font-semibold">
         {col.publica ? <Lock size={16} className="text-orange-400"/> : <Unlock size={16} className="text-emerald-400"/>}
         {col.publica ? 'Tornar Privada' : 'Tornar Pública'}
@@ -29,6 +33,7 @@ export default function ListActionsMenu({ col, user, onClose, onAddCard, onArchi
         <Plus size={16} className="text-slate-400"/> Adicionar cartão
       </button>
 
+      {/* automações: a coluna puxa sozinha cards que começaram (>0%) ou terminaram (100%) */}
       <div className="pt-2 mt-2 border-t border-slate-700">
         <div className="flex items-center gap-2 text-xs text-slate-500 font-bold uppercase tracking-wider mb-1 px-1"><Settings size={14}/> Automações</div>
         <button onClick={() => onUpdateCol({ ...col, auto_andamento: !col.auto_andamento })} className="w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center justify-between text-slate-300 hover:bg-slate-700 transition-colors">
@@ -45,6 +50,7 @@ export default function ListActionsMenu({ col, user, onClose, onAddCard, onArchi
         <Archive size={16} className="text-red-400"/> Arquivar lista
       </button>
 
+      {/* paleta de cores da coluna */}
       <div className="pt-3 mt-2 border-t border-slate-700 space-y-2">
         <div className="flex items-center gap-2 text-sm text-slate-300 font-medium"><Palette size={16} className="text-slate-400"/> Cor da Lista</div>
         <div className="grid grid-cols-6 gap-2 pt-1">

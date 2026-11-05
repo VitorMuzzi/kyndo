@@ -1,27 +1,32 @@
+// Editor de mapa mental (nota tipo "canvas"): balões (nodes) arrastáveis e
+// redimensionáveis, ligações (edges) curvas entre eles, pan/zoom e balões que
+// linkam pra outras notas. Salva via onChange depois de parar de mexer.
 import React, { useState, useEffect, useRef } from 'react';
 import { NODE_COLORS } from '../constants.jsx';
 
 export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenNote, readOnly = false }) {
-  const [nodes, setNodes]           = useState(() => data?.nodes || []);
-  const [edges, setEdges]           = useState(() => data?.edges || []);
-  const [pan, setPan]               = useState({ x: 100, y: 60 });
+  const [nodes, setNodes]           = useState(() => data?.nodes || []);  // balões
+  const [edges, setEdges]           = useState(() => data?.edges || []);  // setas entre balões
+  const [pan, setPan]               = useState({ x: 100, y: 60 });        // deslocamento da tela
   const [zoom, setZoom]             = useState(1);
-  const [selected, setSelected]     = useState(null);
-  const [connecting, setConnecting] = useState(null);
-  const [editingId, setEditingId]   = useState(null);
-  const [linkVal, setLinkVal]       = useState('');
+  const [selected, setSelected]     = useState(null);   // { type: 'node' | 'edge', id }
+  const [connecting, setConnecting] = useState(null);   // id do balão de onde sai a seta sendo criada
+  const [editingId, setEditingId]   = useState(null);   // balão com o texto em edição
+  const [linkVal, setLinkVal]       = useState('');     // valor do select "+ Link de Nota"
 
   const containerRef = useRef(null);
+  // refs espelhando nodes/edges pra ler o valor mais novo dentro de timers e listeners
   const nodesRef     = useRef(nodes);
   const edgesRef     = useRef(edges);
   const saveTimer    = useRef(null);
   const panStart     = useRef(null);
-  const panning      = useRef(false);
-  const editTextRef  = useRef('');
+  const panning      = useRef(false);   // arrastando o fundo
+  const editTextRef  = useRef('');      // texto sendo digitado no balão (fora do state pra não re-renderizar a cada tecla)
 
   useEffect(() => { nodesRef.current = nodes; }, [nodes]);
   useEffect(() => { edgesRef.current = edges; }, [edges]);
 
+  // trocou de nota: recarrega balões/setas e reseta seleção, pan e zoom
   useEffect(() => {
     const ns = data?.nodes || [], es = data?.edges || [];
     setNodes(ns); nodesRef.current = ns;
@@ -30,18 +35,22 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
     setPan({ x: 100, y: 60 }); setZoom(1);
   }, [noteId]);
 
+  // avisa o pai 600ms depois da última mudança
   const doSave = () => {
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => onChange({ nodes: nodesRef.current, edges: edgesRef.current }), 600);
   };
 
+  // id simples: timestamp + 3 letras aleatórias
   const genId = () => `${Date.now()}${Math.random().toString(36).slice(2, 5)}`;
 
+  // converte posição da tela pra coordenada do mapa (desconta pan e zoom)
   const toCanvas = (sx, sy) => {
     const r = containerRef.current.getBoundingClientRect();
     return { x: (sx - r.left - pan.x) / zoom, y: (sy - r.top - pan.y) / zoom };
   };
 
+  // termina a edição do texto do balão e salva
   const finishEdit = (id) => {
     const target = id ?? editingId;
     if (!target) return;
@@ -51,11 +60,14 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
     editTextRef.current = '';
   };
 
+  // entra no modo edição do texto de um balão
   const startEdit = (node) => {
     editTextRef.current = node.text || '';
     setEditingId(node.id);
   };
 
+  // ref do div editável: na 1ª vez põe o texto, foca e joga o cursor pro fim
+  // (o data-ce-init evita repetir isso a cada render e perder o que foi digitado)
   const editDivRef = (el) => {
     if (!el || el.hasAttribute('data-ce-init')) return;
     el.setAttribute('data-ce-init', '1');
@@ -70,6 +82,7 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
     } catch (_) {}
   };
 
+  // eventos do fundo: clicar (desseleciona/começa pan), arrastar, scroll = zoom, 2× clique = balão novo
   const onBgDown = (e) => {
     if (e.button !== 0) return;
     if (editingId) { finishEdit(editingId); return; }
@@ -90,6 +103,7 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
     startEdit(n);
   };
 
+  // clicou num balão: termina conexão pendente, ou seleciona e deixa arrastar
   const onNodeDown = (e, node) => {
     e.stopPropagation();
     if (readOnly) { setSelected({ type: 'node', id: node.id }); return; }
@@ -103,6 +117,7 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
       setConnecting(null); return;
     }
     setSelected({ type: 'node', id: node.id });
+    // arrastar: só conta como movimento depois de 3px, pra clique simples não mexer
     const sx = e.clientX, sy = e.clientY, ox = node.x, oy = node.y;
     let moved = false;
     const mv = (ev) => {
@@ -115,6 +130,7 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
     document.addEventListener('mouseup', up);
   };
 
+  // 2× clique no balão: abre a nota linkada, ou edita o texto
   const onNodeDbl = (e, node) => {
     e.stopPropagation();
     if (node.linkedNoteId) { onOpenNote(node.linkedNoteId); return; }
@@ -122,6 +138,7 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
     startEdit(node);
   };
 
+  // redimensiona o balão pelas alças: 'e' = largura, 's' = altura, 'se' = os dois
   const startResize = (e, node, dir) => {
     if (readOnly) return;
     e.stopPropagation();
@@ -142,6 +159,7 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
     document.addEventListener('mouseup', up);
   };
 
+  // atalhos de teclado: Esc cancela edição/conexão, Delete/Backspace apaga o selecionado
   useEffect(() => {
     const kd = (e) => {
       if (editingId) { if (e.key === 'Escape') finishEdit(editingId); return; }
@@ -164,12 +182,14 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
     return () => window.removeEventListener('keydown', kd);
   }, [editingId, selected, readOnly]);
 
+  // muda a cor do balão selecionado
   const changeColor = (color) => {
     if (readOnly || !selected || selected.type !== 'node') return;
     const nxt = nodesRef.current.map(n => n.id === selected.id ? { ...n, color } : n);
     setNodes(nxt); nodesRef.current = nxt; doSave();
   };
 
+  // botão "+ Balão": cria um balão meio em cascata pra não empilhar no mesmo lugar
   const addNode = () => {
     if (readOnly) return;
     const id = genId();
@@ -178,6 +198,7 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
     startEdit(n);
   };
 
+  // cria um balão que aponta pra outra nota (2× clique abre ela)
   const addNoteLink = (note) => {
     if (readOnly || !note) return;
     const id = genId();
@@ -185,6 +206,7 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
     const nxt = [...nodesRef.current, n]; setNodes(nxt); nodesRef.current = nxt; doSave();
   };
 
+  // apaga o selecionado (balão leva junto as setas ligadas nele)
   const deleteSelected = () => {
     if (readOnly || !selected) return;
     if (selected.type === 'node') {
@@ -198,6 +220,7 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
     doSave(); setSelected(null);
   };
 
+  // posição da bolinha do meio da seta (a que entorta a curva)
   const getMidHandle = (f, t, bend) => {
     const bx = bend?.x || 0, by = bend?.y || 0;
     const fx = f.x + (f.w || 120) / 2, fy = f.y + 24;
@@ -205,6 +228,7 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
     return { x: (fx + tx) / 2 + bx * 0.75, y: (fy + ty) / 2 + by * 0.75 };
   };
 
+  // arrastar a bolinha do meio entorta a seta (4/3 compensa o 0.75 do getMidHandle)
   const startBendDrag = (e, edge) => {
     if (readOnly) return;
     e.stopPropagation();
@@ -220,6 +244,7 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
     document.addEventListener('mouseup', up);
   };
 
+  // caminho SVG (curva de Bézier) da seta entre dois balões
   const getPath = (fromId, toId, bend) => {
     const f = nodes.find(n => n.id === fromId), t = nodes.find(n => n.id === toId);
     if (!f || !t) return null;
@@ -229,10 +254,11 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
     return `M ${fx} ${fy} C ${fx + dx * 0.5 + bx} ${fy + by}, ${tx - dx * 0.5 + bx} ${ty + by}, ${tx} ${ty}`;
   };
 
-  const selNode = selected?.type === 'node' ? nodes.find(n => n.id === selected.id) : null;
+  const selNode = selected?.type === 'node' ? nodes.find(n => n.id === selected.id) : null; // balão selecionado (pra barra de cores)
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
+      {/* barra de ferramentas: + balão, link de nota, cores e apagar */}
       <div className="shrink-0 flex items-center gap-1.5 px-3 py-2 border-b border-white/5 bg-black/10 flex-wrap">
         {readOnly ? (
           <span className="text-white/25 text-[11px] font-bold uppercase tracking-widest">Somente leitura</span>
@@ -263,6 +289,7 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
         </>)}
       </div>
 
+      {/* área do mapa: fundo pontilhado que acompanha pan/zoom */}
       <div ref={containerRef} className="flex-1 relative overflow-hidden select-none"
         style={{ backgroundImage: 'radial-gradient(circle, rgba(255,255,255,0.09) 1.5px, transparent 1.5px)', backgroundSize: `${24 * zoom}px ${24 * zoom}px`, backgroundPosition: `${pan.x}px ${pan.y}px`, backgroundColor: 'rgba(0,0,0,0.15)', cursor: connecting ? 'crosshair' : 'default' }}
         onMouseDown={onBgDown} onMouseMove={onBgMove} onMouseUp={onBgUp} onMouseLeave={onBgUp} onWheel={onWheel} onDoubleClick={onBgDbl}>
@@ -272,7 +299,9 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
             <p className="text-white/10 text-xs">Clique em "+ Balão" ou dê duplo clique na tela</p>
           </div>
         )}
+        {/* camada que se move/escala com pan e zoom */}
         <div style={{ transform: `translate(${pan.x}px,${pan.y}px) scale(${zoom})`, transformOrigin: '0 0', position: 'absolute', left: 0, top: 0, width: 4000, height: 4000 }}>
+          {/* setas (SVG); cada uma tem um traço invisível grosso pra facilitar o clique */}
           <svg width="100%" height="100%" style={{ position: 'absolute', inset: 0, overflow: 'visible', pointerEvents: 'none' }}>
             <defs>
               <marker id="arrN" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><path d="M0 0 L10 3.5 L0 7z" fill="rgba(255,255,255,0.7)"/></marker>
@@ -290,6 +319,7 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
               );
             })}
           </svg>
+          {/* bolinhas do meio das setas (arrastar entorta) */}
           {edges.map(edge => {
             const f = nodes.find(n => n.id === edge.from), t = nodes.find(n => n.id === edge.to);
             if (!f || !t) return null;
@@ -300,24 +330,26 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
                 onMouseDown={e => { e.stopPropagation(); startBendDrag(e, edge); }}/>
             );
           })}
+          {/* balões */}
           {nodes.map(node => {
             const c = NODE_COLORS[node.color] || NODE_COLORS.blue;
             const isSel = selected?.type === 'node' && selected.id === node.id;
             const isConn = connecting === node.id;
             const isEditing = editingId === node.id;
             const nodeW = node.w, nodeH = node.h;
-            // Fixed, not scaled by size: resizing the balloon only changes how the text wraps, so
-            // it's never a choice between "readable" and "fits the box" — the box is what adapts
-            // (width floors at 140px, height has no cap — see below), never the font.
+            // Fonte fixa, não acompanha o tamanho: redimensionar o balão só muda a quebra do
+            // texto, então nunca é escolher entre "legível" e "cabe na caixa" — quem se adapta
+            // é a caixa (largura mín. 140px, altura sem teto — ver abaixo), nunca a fonte.
             const nodeFontSize = 13;
             return (
               <div key={node.id}
-                // nodeH is a floor (minHeight), never a hard cap: a manually-shrunk height must
-                // never be able to force text out of view. Letting the box grow past nodeH when
-                // content needs more room means it never has to clip or overflow to fit.
+                // nodeH é piso (minHeight), nunca teto: uma altura diminuída na mão nunca pode
+                // esconder texto. Deixando a caixa crescer além do nodeH quando o conteúdo
+                // precisa, ela nunca tem que cortar nem vazar pra caber.
                 style={{ position: 'absolute', left: node.x, top: node.y, minWidth: nodeW || 140, maxWidth: nodeW || 320, minHeight: nodeH || 36, backgroundColor: c.bg, border: `2px solid ${isSel ? '#60a5fa' : isConn ? '#10b981' : c.border}`, borderRadius: 12, padding: '8px 12px', boxShadow: isSel ? '0 0 0 3px rgba(96,165,250,0.28), 0 4px 14px rgba(0,0,0,0.22)' : '0 2px 8px rgba(0,0,0,0.18)', cursor: connecting ? 'crosshair' : 'grab', display: 'inline-flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', transition: 'border-color 0.1s, box-shadow 0.1s', boxSizing: 'border-box' }}
                 onMouseDown={e => onNodeDown(e, node)} onDoubleClick={e => onNodeDbl(e, node)}>
                 {node.linkedNoteId && <span style={{ fontSize: 10, marginBottom: 2, opacity: 0.65 }}>🔗</span>}
+                {/* texto do balão: div editável (texto puro via textContent) ou só leitura */}
                 {isEditing ? (
                   <div ref={editDivRef} contentEditable suppressContentEditableWarning
                     onInput={e => { editTextRef.current = e.currentTarget.textContent || ''; }}
@@ -331,12 +363,13 @@ export default function CanvasEditor({ noteId, data, allNotes, onChange, onOpenN
                   </span>
                 )}
                 {!readOnly && isSel && !isEditing && !connecting && (
-                  // right: -32 (was -20) so this doesn't overlap the "Largura" resize handle
-                  // (right: -5, width 9 → spans to right+5) — they used to share a few px and
-                  // the arrow's z-index:10 always won, silently swallowing resize-handle clicks.
+                  // botão → de conectar. right: -32 (era -20) pra não encostar na alça "Largura"
+                  // (right: -5, largura 9 → vai até right+5) — dividiam uns px e o z-index:10
+                  // da seta sempre ganhava, engolindo calado os cliques da alça.
                   <div style={{ position: 'absolute', right: -32, top: '50%', transform: 'translateY(-50%)', width: 20, height: 20, borderRadius: '50%', background: '#10b981', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: 13, fontWeight: 900, boxShadow: '0 2px 6px rgba(0,0,0,0.3)', zIndex: 10 }}
                     onMouseDown={e => { e.stopPropagation(); setConnecting(node.id); }} title="Conectar a outro balão">→</div>
                 )}
+                {/* alças de redimensionar + medida atual */}
                 {!readOnly && isSel && !isEditing && (<>
                   <div style={{ position: 'absolute', right: -5, top: '50%', transform: 'translateY(-50%)', width: 9, height: 30, borderRadius: 5, background: '#60a5fa', cursor: 'e-resize', boxShadow: '0 1px 4px rgba(0,0,0,0.35)', opacity: 0.9 }} onMouseDown={e => startResize(e, node, 'e')} title="Largura"/>
                   <div style={{ position: 'absolute', bottom: -5, left: '50%', transform: 'translateX(-50%)', width: 30, height: 9, borderRadius: 5, background: '#60a5fa', cursor: 's-resize', boxShadow: '0 1px 4px rgba(0,0,0,0.35)', opacity: 0.9 }} onMouseDown={e => startResize(e, node, 's')} title="Altura"/>

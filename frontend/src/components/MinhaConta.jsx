@@ -1,22 +1,26 @@
+// Aba "Minha conta" das Configurações: e-mail do usuário e preferências de avisos (sininho e e-mail).
 import React, { useEffect, useState } from 'react';
 import { Lock, Mail } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 
+// classe dos campos de texto
 const CAMPO = 'w-full p-2 bg-slate-900 text-slate-100 border border-slate-700 rounded-lg outline-none focus:border-emerald-500 text-sm';
 
 // Aba "Minha conta" das Configurações — aberta a todos: o próprio e-mail e
 // quais avisos receber por e-mail.
 export default function MinhaConta({ user }) {
-  const [conta, setConta] = useState(null);
-  const [editandoEmail, setEditandoEmail] = useState(false);
+  const [conta, setConta] = useState(null);   // { email, preferencias, entrega, ... } vindo do servidor
+  const [editandoEmail, setEditandoEmail] = useState(false);  // formulário de e-mail aberto
   const [novoEmail, setNovoEmail] = useState('');
-  const [senhaAtual, setSenhaAtual] = useState('');
+  const [senhaAtual, setSenhaAtual] = useState('');  // pedida pra confirmar troca de e-mail
   const [erro, setErro] = useState('');
   const [aviso, setAviso] = useState('');
 
+  // busca os dados da conta (ao abrir a aba e depois de salvar o e-mail)
   const carregar = () => authFetch(`${API}/me/conta`).then(r => (r.ok ? r.json() : null)).then(setConta);
   useEffect(() => { carregar(); }, []);
 
+  // abre o formulário de e-mail já com o atual preenchido
   const abrirEdicao = () => {
     setNovoEmail(conta?.email || '');
     setSenhaAtual('');
@@ -25,6 +29,7 @@ export default function MinhaConta({ user }) {
     setEditandoEmail(true);
   };
 
+  // salva o e-mail novo (em branco = remove), exige a senha atual
   const salvarEmail = async (e) => {
     e.preventDefault();
     setErro('');
@@ -38,6 +43,7 @@ export default function MinhaConta({ user }) {
     carregar();
   };
 
+  // salva a forma de entrega ou o alcance de um aviso e atualiza a tela com a resposta
   const gravarPreferencias = async (corpo) => {
     const res = await authFetch(`${API}/me/preferencias`, { method: 'PUT', body: JSON.stringify(corpo) });
     if (res.ok) {
@@ -58,6 +64,7 @@ export default function MinhaConta({ user }) {
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+      {/* bloco "Meu e-mail": mostra ou edita */}
       <div className="bg-slate-800 p-6 rounded-xl border border-slate-700 space-y-4">
         <h3 className="text-lg font-bold text-slate-100 flex items-center gap-2"><Mail size={20}/> Meu e-mail</h3>
         <p className="text-xs text-slate-400">É por ele que chegam os avisos e o link de "Esqueci a senha".</p>
@@ -91,19 +98,22 @@ export default function MinhaConta({ user }) {
         {aviso && <p className="text-xs font-bold text-emerald-400">{aviso}</p>}
       </div>
 
+      {/* bloco "Avisos": vale pro sininho e pro e-mail — como receber + alcance de cada aviso */}
       <div className="md:col-span-2 bg-slate-800 p-6 rounded-xl border border-slate-700 space-y-4">
         <div>
-          <h3 className="text-lg font-bold text-slate-100">Avisos por e-mail</h3>
+          <h3 className="text-lg font-bold text-slate-100">Avisos</h3>
           <p className="text-xs text-slate-400 mt-1">
+            Os avisos chegam no sininho do topo e, se você tiver e-mail, também por e-mail.
             Para cada aviso, escolha de quais cards quer receber. "Meus cards" são os que você é responsável ou criou;
             "os que sigo" são os que você marcou com <span className="font-bold text-slate-300">Seguir</span> dentro do card.
           </p>
         </div>
-        {!conta.email && <p className="text-xs text-amber-300/80">Cadastre um e-mail para receber estes avisos.</p>}
+        {!conta.email && <p className="text-xs text-amber-300/80">Sem e-mail cadastrado, os avisos chegam só no sininho.</p>}
         {!conta.email_ativo && <p className="text-xs text-slate-500">O envio de e-mails ainda não foi configurado no servidor.</p>}
 
+        {/* na hora ou resumo diário */}
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-xs font-bold text-slate-400 uppercase mr-1">Como receber</span>
+          <span className="text-xs font-bold text-slate-400 uppercase mr-1">E-mail</span>
           {[
             { val: 'imediato', label: 'Na hora', dica: 'um e-mail a cada acontecimento' },
             { val: 'resumo', label: `Resumo do dia (${conta.hora_resumo_avisos}h)`, dica: 'tudo junto num e-mail só' },
@@ -115,6 +125,7 @@ export default function MinhaConta({ user }) {
           ))}
         </div>
 
+        {/* lista de avisos por grupo; obrigatório (pelo admin) não deixa escolher "nenhum" */}
         {grupos.map(g => (
           <div key={g.nome} className="space-y-1">
             <div className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{g.nome}</div>

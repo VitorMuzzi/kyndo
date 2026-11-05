@@ -1,13 +1,17 @@
+// Seção "Sugestões" dentro do card: lista as sugestões (com aceitar/recusar/apagar
+// pra quem decide) e o formulário pra mandar uma nova, com menções e proposta de mudança de campo.
 import React, { useEffect, useRef, useState } from 'react';
 import { Lightbulb, Link2, Check, X, Trash2 } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 import { mentionToken, renderSuggestionText, userColor, autorRoleChips } from '../constants.jsx';
 
+// nomes amigáveis dos campos e cores/rótulos de cada status
 const CAMPO_LABELS = { titulo: 'Título', descricao: 'Descrição', prioridade: 'Prioridade', prazo: 'Prazo', github_url: 'Repositório GitHub' };
 const STATUS_STYLE = { pendente: 'bg-yellow-500/10 border-yellow-500/20', aceita: 'bg-emerald-500/10 border-emerald-500/20', rejeitada: 'bg-red-500/10 border-red-500/20' };
 const STATUS_BADGE = { pendente: 'bg-yellow-500/20 text-yellow-300', aceita: 'bg-emerald-500/20 text-emerald-300', rejeitada: 'bg-red-500/20 text-red-300' };
 const STATUS_LABEL = { pendente: 'Pendente', aceita: 'Aceita', rejeitada: 'Recusada' };
 
+// nome do campo que a sugestão quer mudar ('etapa:<id>' vira "Etapa: <texto>")
 function campoLabel(campoAlvo, checklist) {
   if (!campoAlvo) return '';
   if (campoAlvo.startsWith('etapa:')) {
@@ -19,24 +23,30 @@ function campoLabel(campoAlvo, checklist) {
 
 export default function SuggestionsSection({ cardId, checklist, allCards, allUsers, user, canDecide, onNavigateToCard, onNavigateToEtapa }) {
   const [sugestoes, setSugestoes] = useState([]);
+  // formulário da sugestão nova
   const [novoTexto, setNovoTexto] = useState('');
-  const [identificacao, setIdentificacao] = useState('');
-  const [mostrarProposta, setMostrarProposta] = useState(false);
+  const [identificacao, setIdentificacao] = useState('');  // nome que a pessoa digita ("Seu nome")
+  const [mostrarProposta, setMostrarProposta] = useState(false);  // mostra o "propor mudança de campo"
   const [campoAlvo, setCampoAlvo] = useState('titulo');
   const [valorProposto, setValorProposto] = useState('');
+  // popup de menção (etapa ou card)
   const [mencaoAberta, setMencaoAberta] = useState(false);
   const [mencaoBusca, setMencaoBusca] = useState('');
+  // aceitar/recusar em andamento: pede prazo (aceite) ou motivo (recusa)
   const [decidindo, setDecidindo] = useState(null); // { id, status } | null
   const [prazoEntrega, setPrazoEntrega] = useState('');
   const [motivoRecusa, setMotivoRecusa] = useState('');
   const textareaRef = useRef(null);
 
+  // busca as sugestões do card
   const recarregar = () => {
     authFetch(`${API}/cards/${cardId}/suggestions`).then(r => (r.ok ? r.json() : [])).then(setSugestoes);
   };
 
+  // recarrega quando troca de card
   useEffect(() => { if (cardId) recarregar(); }, [cardId]);
 
+  // põe o token da menção onde está o cursor do textarea
   const inserirMencao = (tipo, id, label) => {
     const token = mentionToken(tipo, id, label) + ' ';
     const ta = textareaRef.current;
@@ -49,6 +59,7 @@ export default function SuggestionsSection({ cardId, checklist, allCards, allUse
     setTimeout(() => { ta?.focus(); if (ta) ta.selectionStart = ta.selectionEnd = start + token.length; }, 0);
   };
 
+  // manda a sugestão (com a proposta de mudança, se tiver) e limpa o formulário
   const enviarSugestao = () => {
     if (!novoTexto.trim() || !identificacao.trim()) return;
     const body = { texto: novoTexto.trim(), identificacao: identificacao.trim() };
@@ -63,6 +74,7 @@ export default function SuggestionsSection({ cardId, checklist, allCards, allUse
   const abrirDecisao = (id, status) => { setDecidindo({ id, status }); setPrazoEntrega(''); setMotivoRecusa(''); };
   const cancelarDecisao = () => setDecidindo(null);
 
+  // confirma aceite (exige prazo) ou recusa (exige motivo)
   const confirmarDecisao = () => {
     const body = { status: decidindo.status };
     if (decidindo.status === 'aceita') {
@@ -81,11 +93,13 @@ export default function SuggestionsSection({ cardId, checklist, allCards, allUse
     authFetch(`${API}/cards/${cardId}/suggestions/${id}`, { method: 'DELETE' }).then(recarregar);
   };
 
+  // cards que dá pra mencionar (menos o próprio), filtrados pela busca
   const outrosCards = (allCards || []).filter(c => c.id !== cardId && c.titulo?.toLowerCase().includes(mencaoBusca.toLowerCase()));
 
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2 text-slate-300 font-bold text-sm"><Lightbulb size={16}/> Sugestões</div>
+      {/* lista das sugestões */}
       <div className="space-y-3">
         {sugestoes.map(s => (
           <div key={s.id} className={`p-3 rounded-xl border ${STATUS_STYLE[s.status] || 'bg-slate-800 border-slate-700'}`}>
@@ -111,6 +125,7 @@ export default function SuggestionsSection({ cardId, checklist, allCards, allUse
             {s.status === 'rejeitada' && s.motivo_recusa && (
               <p className="mt-1 text-xs text-red-400">Motivo da recusa: <span className="font-bold">{s.motivo_recusa}</span></p>
             )}
+            {/* botões de decidir (só quem pode) */}
             {canDecide && decidindo?.id !== s.id && (
               <div className="flex gap-2 mt-2">
                 {s.status !== 'aceita' && (
@@ -122,6 +137,7 @@ export default function SuggestionsSection({ cardId, checklist, allCards, allUse
                 <button onClick={() => apagarSugestao(s.id)} className="flex items-center gap-1 px-2 py-1 bg-slate-800 border border-slate-700 hover:bg-red-500/10 text-red-400 rounded-lg text-xs font-bold transition-colors"><Trash2 size={12}/> Apagar</button>
               </div>
             )}
+            {/* decidindo esta: campo de prazo ou de motivo */}
             {canDecide && decidindo?.id === s.id && (
               <div className="flex flex-wrap items-center gap-2 mt-2 bg-slate-800 border border-slate-700 rounded-xl p-2">
                 {decidindo.status === 'aceita' ? (
@@ -143,10 +159,12 @@ export default function SuggestionsSection({ cardId, checklist, allCards, allUse
         ))}
       </div>
 
+      {/* formulário de sugestão nova */}
       <div className="space-y-2">
         <input value={identificacao} onChange={e => setIdentificacao(e.target.value)} className="w-full p-2 bg-slate-800 text-slate-100 border border-slate-700 rounded-xl text-sm outline-none focus:border-emerald-400" placeholder="Seu nome"/>
         <textarea ref={textareaRef} value={novoTexto} onChange={e => setNovoTexto(e.target.value)} className="w-full h-16 p-3 bg-slate-800 text-slate-100 border border-slate-700 rounded-xl text-sm outline-none focus:border-emerald-400 resize-none" placeholder="Escreva uma sugestão..."/>
         <div className="flex flex-wrap items-center gap-2">
+          {/* botão Mencionar + popup com etapas e outros cards */}
           <div className="relative">
             <button onClick={() => setMencaoAberta(true)} className="flex items-center gap-1 px-2 py-1 bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-lg text-xs font-bold transition-colors"><Link2 size={12}/> Mencionar</button>
             {mencaoAberta && (
@@ -179,6 +197,7 @@ export default function SuggestionsSection({ cardId, checklist, allCards, allUse
           </button>
         </div>
 
+        {/* proposta de mudança: escolhe o campo e o valor novo (input muda conforme o campo) */}
         {mostrarProposta && (
           <div className="flex flex-wrap gap-2 items-center bg-slate-800 border border-slate-700 rounded-xl p-2">
             <select value={campoAlvo} onChange={e => { setCampoAlvo(e.target.value); setValorProposto(''); }} className="text-xs bg-slate-900 text-slate-100 border border-slate-700 rounded-lg px-2 py-1.5 outline-none focus:border-emerald-400">

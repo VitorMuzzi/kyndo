@@ -8,6 +8,7 @@ Diferenças que definem o comportamento:
 from tests.conftest import auth, create_user
 
 
+# Cria um card e devolve o JSON.
 def _create_card(client, token, autor, **overrides):
     payload = {"titulo": "Card sugestao", "status": "col-1", "autor": autor, **overrides}
     r = client.post("/cards", json=payload, headers=auth(token))
@@ -15,12 +16,14 @@ def _create_card(client, token, autor, **overrides):
     return r.json()
 
 
+# Busca um card na lista (None se não achar).
 def _get_card(client, token, card_id):
     r = client.get("/cards", headers=auth(token))
     assert r.status_code == 200
     return next((c for c in r.json() if c["id"] == card_id), None)
 
 
+# Manda uma sugestão no card.
 def _sugerir(client, token, card_id, texto="por favor mude isso"):
     r = client.post(f"/cards/{card_id}/suggestions",
                     json={"texto": texto, "identificacao": "quem escreveu"},
@@ -29,6 +32,7 @@ def _sugerir(client, token, card_id, texto="por favor mude isso"):
     return r.json()
 
 
+# Sugestão nova acende o aviso pra quem decide.
 def test_sugestao_pendente_aparece_para_quem_decide(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     assert _get_card(client, admin_token, card["id"])["sugestoes_pendentes"] == 0
@@ -38,6 +42,7 @@ def test_sugestao_pendente_aparece_para_quem_decide(client, admin_token, maria):
     assert _get_card(client, admin_token, card["id"])["sugestoes_pendentes"] == 1
 
 
+# O número acompanha quantas estão pendentes.
 def test_contagem_acompanha_varias_sugestoes(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     _sugerir(client, maria["token"], card["id"], "primeira")
@@ -47,6 +52,7 @@ def test_contagem_acompanha_varias_sugestoes(client, admin_token, maria):
     assert _get_card(client, admin_token, card["id"])["sugestoes_pendentes"] == 3
 
 
+# Sem decidir_sugestoes, não vê o aviso (nem quem sugeriu).
 def test_quem_nao_decide_nao_recebe_o_aviso(client, admin_token, maria, joao):
     card = _create_card(client, admin_token, "admin")
     _sugerir(client, maria["token"], card["id"])
@@ -70,6 +76,7 @@ def test_ler_o_card_NAO_apaga_o_aviso(client, admin_token, maria):
     assert d["sugestoes_pendentes"] == 1, "o de sugestao NAO podia sumir por leitura"
 
 
+# Aceitar apaga o aviso.
 def test_aceitar_apaga_o_aviso(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     sug = _sugerir(client, maria["token"], card["id"])
@@ -82,6 +89,7 @@ def test_aceitar_apaga_o_aviso(client, admin_token, maria):
     assert _get_card(client, admin_token, card["id"])["sugestoes_pendentes"] == 0
 
 
+# Recusar apaga o aviso.
 def test_recusar_apaga_o_aviso(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     sug = _sugerir(client, maria["token"], card["id"])
@@ -94,6 +102,7 @@ def test_recusar_apaga_o_aviso(client, admin_token, maria):
     assert _get_card(client, admin_token, card["id"])["sugestoes_pendentes"] == 0
 
 
+# Excluir a sugestão apaga o aviso.
 def test_apagar_a_sugestao_apaga_o_aviso(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     sug = _sugerir(client, maria["token"], card["id"])
@@ -104,6 +113,7 @@ def test_apagar_a_sugestao_apaga_o_aviso(client, admin_token, maria):
     assert _get_card(client, admin_token, card["id"])["sugestoes_pendentes"] == 0
 
 
+# Decidir uma de duas deixa o aviso da outra.
 def test_decidir_uma_de_duas_deixa_a_outra_acesa(client, admin_token, maria):
     card = _create_card(client, admin_token, "admin")
     a = _sugerir(client, maria["token"], card["id"], "primeira")
@@ -139,6 +149,7 @@ def test_reabrir_uma_decisao_reacende_o_aviso(client, admin_token, maria):
     assert _get_card(client, admin_token, card["id"])["sugestoes_pendentes"] == 1
 
 
+# A contagem é por card, sem vazar pros outros.
 def test_aviso_conta_por_card_e_nao_vaza_entre_cards(client, admin_token, maria):
     com_sugestao = _create_card(client, admin_token, "admin")
     sem_sugestao = _create_card(client, admin_token, "admin")
