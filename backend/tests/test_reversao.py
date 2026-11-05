@@ -375,6 +375,7 @@ def test_change_and_back_to_same_value_still_blocks_undo(client, admin_token):
 
 
 def test_undo_dedent_never_drops_an_observation(client, admin_token):
+    """Sub-etapa agora guarda descrição: voltar a ser sub-etapa leva o texto junto."""
     card = _create_card(client, admin_token, checklist=[_etapa("p1", "Pai", [{"id": "s1", "texto": "Sub", "concluido": False}])])
     _put(client, admin_token, card["id"], checklist=[_etapa("p1", "Pai"), _etapa("s1", "Sub")])
     log = _ultimo(client, admin_token, "etapa_desindentada", card["id"])
@@ -382,9 +383,22 @@ def test_undo_dedent_never_drops_an_observation(client, admin_token):
     next(i for i in cl if i["id"] == "s1")["notas"] = "observacao importante"
     _put(client, admin_token, card["id"], checklist=cl)
 
-    assert _desfazer(client, admin_token, log["id"]).status_code == 409
+    assert _desfazer(client, admin_token, log["id"]).status_code == 200
     cl = _get_card(client, admin_token, card["id"])["checklist"]
-    assert next(i for i in cl if i["id"] == "s1")["notas"] == "observacao importante"
+    assert [i["id"] for i in cl] == ["p1"]
+    assert cl[0]["subetapas"][0]["notas"] == "observacao importante"
+
+
+def test_undo_step_assignee_and_deadline(client, admin_token):
+    sub = {"id": "s1", "texto": "Sub", "concluido": False}
+    card = _create_card(client, admin_token, checklist=[_etapa("p1", "Pai", [sub])])
+    _put(client, admin_token, card["id"], checklist=[
+        {**_etapa("p1", "Pai", [{**sub, "responsavel": "admin", "prazo": "2026-12-01", "notas": "detalhe"}]), "prazo": "2026-12-10"}])
+    for acao in ("subetapa_responsavel_alterado", "subetapa_prazo_alterado", "subetapa_observacao_editada", "etapa_prazo_alterado"):
+        assert _desfazer(client, admin_token, _ultimo(client, admin_token, acao, card["id"])["id"]).status_code == 200, acao
+    item = _get_card(client, admin_token, card["id"])["checklist"][0]
+    assert "prazo" not in item
+    assert not any(k in item["subetapas"][0] for k in ("responsavel", "prazo")) and not item["subetapas"][0].get("notas")
 
 
 def test_undo_card_creation_blocked_by_tracked_time(client, admin_token):

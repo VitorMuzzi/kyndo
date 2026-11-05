@@ -8,7 +8,9 @@ import AttachmentsSection from './AttachmentsSection.jsx';
 import GithubPrSection from './GithubPrSection.jsx';
 import MergeCardDialog from './MergeCardDialog.jsx';
 import EtapasEditor from './EtapasEditor.jsx';
+import EtapasLista from './EtapasLista.jsx';
 import TempoSection from './TempoSection.jsx';
+import { usePreferencia } from '../preferencias.js';
 
 // Bloco da barra lateral: um rótulo pequeno e o conteúdo. Fica fora do
 // componente — definido dentro, ele remontaria os campos a cada tecla.
@@ -85,6 +87,8 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
   const [githubUrlTemp, setGithubUrlTemp] = useState('');
   const [mergeAberto, setMergeAberto] = useState(false);
   const [organizando, setOrganizando] = useState(false);
+  // Layout novo das etapas em teste: o antigo continua a um clique.
+  const [layoutEtapas, setLayoutEtapas] = usePreferencia('kyndo_etapas_layout', 'novo');
 
   // Etapas minimizadas ficam no navegador de cada pessoa, por card: é
   // preferência de leitura, não dado do card — não faz sentido a minimização
@@ -498,11 +502,30 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
               )}
             </div>
 
-            {mostrarEtapas && (
+            {mostrarEtapas && layoutEtapas === 'novo' && !organizando && (
+              <div className={PAINEL}>
+                <EtapasLista
+                  card={card} checklist={checklist} setChecklist={setChecklist} user={user}
+                  pessoas={[...new Set([...responsaveis, ...(allUsers || []).map(u => u.nome).sort((a, b) => a.localeCompare(b, 'pt-BR'))])]}
+                  canManage={canManageEtapas} canComplete={canCompleteEtapas} novoId={novoId} percentual={percentual}
+                  colapsadas={colapsadas} alternarColapso={alternarColapso} definirColapsoDeTodas={definirColapsoDeTodas}
+                  ocultarConcluidas={ocultarConcluidas} alternarOcultarConcluidas={alternarOcultarConcluidas}
+                  onEditar={() => setOrganizando(true)} onLayoutAntigo={() => setLayoutEtapas('antigo')}
+                />
+              </div>
+            )}
+
+            {mostrarEtapas && (layoutEtapas !== 'novo' || organizando) && (
               <div className={`${PAINEL} space-y-4`}>
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-slate-300 font-bold text-sm shrink-0"><CheckSquare size={16}/> Etapas</div>
                   <div className="flex items-center gap-1 min-w-0">
+                    {!organizando && (
+                      <button onClick={() => setLayoutEtapas('novo')} title="Experimentar o layout novo das etapas"
+                        className="px-2 py-1 rounded-lg text-[10px] font-bold text-emerald-400 hover:bg-slate-800 transition-colors">
+                        Testar layout novo
+                      </button>
+                    )}
                     {!organizando && checklist.some(i => i.concluido || (i.subetapas || []).some(s => s.concluido)) && (
                       <button onClick={alternarOcultarConcluidas}
                         title={ocultarConcluidas ? 'Mostrar etapas concluídas' : 'Ocultar etapas concluídas'}

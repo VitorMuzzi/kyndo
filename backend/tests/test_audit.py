@@ -1,6 +1,6 @@
 from database import SessionLocal
 from models import CardDB
-from tests.conftest import auth
+from tests.conftest import auth, create_user
 
 
 def _create_card(client, token, autor, **overrides):
@@ -134,3 +134,53 @@ def test_item_seen_clears_badge_and_editor_never_sees_own(client, admin_token, m
     admin_view = _get_card(client, admin_token, card["id"])
     admin_item = next(i for i in admin_view["checklist"] if i["id"] == "sub-notas-1")
     assert admin_item["notas_nao_vista"] is False
+
+
+def test_substep_description_badge_and_seen(client, admin_token, joao):
+    sub = {"id": "s-desc", "texto": "Sub", "concluido": False}
+    card = _create_card(client, admin_token, "admin", checklist=[{"id": "p", "texto": "Pai", "concluido": False, "subetapas": [sub]}])
+    card = _put_card(client, admin_token, card, checklist=[
+        {"id": "p", "texto": "Pai", "concluido": False, "subetapas": [{**sub, "notas": "detalhe da sub-etapa"}]}])
+
+    sub_joao = lambda: _get_card(client, joao["token"], card["id"])["checklist"][0]["subetapas"][0]  # noqa: E731
+    assert sub_joao()["notas"] == "detalhe da sub-etapa"
+    assert sub_joao()["notas_nao_vista"] is True
+    assert client.post(f"/cards/{card['id']}/items/s-desc/seen", headers=auth(joao["token"])).status_code == 200
+    assert sub_joao()["notas_nao_vista"] is False
+    admin_sub = _get_card(client, admin_token, card["id"])["checklist"][0]["subetapas"][0]
+    assert admin_sub["notas_nao_vista"] is False
+    assert any(l["acao"] == "subetapa_observacao_editada" for l in _audit_log(client, admin_token, card["id"]))
+
+
+def test_step_assignee_and_deadline_are_validated_and_logged(client, admin_token, maria):
+    card = _create_card(client, admin_token, "admin", checklist=[
+        {"id": "p", "texto": "Pai", "concluido": False, "subetapas": [{"id": "s", "texto": "Sub", "concluido": False}]}])
+    card = _put_card(client, admin_token, card, checklist=[
+        {"id": "p", "texto": "Pai", "concluido": False, "responsavel": maria["nome"], "prazo": "2026-12-01",
+         "subetapas": [{"id": "s", "texto": "Sub", "concluido": False, "responsavel": "  ", "prazo": "amanhã"}]},
+    ])
+    item = _get_card(client, admin_token, card["id"])["checklist"][0]
+    assert (item["responsavel"], item["prazo"]) == (maria["nome"], "2026-12-01")
+    assert "responsavel" not in item["subetapas"][0] and "prazo" not in item["subetapas"][0]
+    acoes = {l["acao"] for l in _audit_log(client, admin_token, card["id"])}
+    assert {"etapa_responsavel_alterado", "etapa_prazo_alterado"} <= acoes
+
+
+def test_complete_only_role_cannot_assign_steps(client, admin_token):
+    pessoa = create_user(client, admin_token, "so_conclui_etapa")
+    card = _create_card(client, admin_token, "admin", checklist=[{"id": "p", "texto": "Pai", "concluido": False}])
+    perfil = client.post("/roles", json={"nome": "So conclui etapa", "permissoes": {"ver_etapas": True, "concluir_etapas": True}},
+                         headers=auth(admin_token))
+    assert perfil.status_code == 200, perfil.text
+    uid = next(u["id"] for u in client.get("/users", headers=auth(admin_token)).json() if u["nome"] == "so_conclui_etapa")
+    r = client.put(f"/users/{uid}/roles", json={"role_ids": [perfil.json()["id"]]}, headers=auth(admin_token))
+    assert r.status_code == 200, r.text
+    atual = _get_card(client, admin_token, card["id"])
+    r = client.put(f"/cards/{card['id']}", headers=auth(pessoa["token"]), json={
+        **{k: atual[k] for k in ("titulo", "status", "autor", "comentarios", "responsaveis")},
+        "checklist": [{"id": "p", "texto": "Pai", "concluido": True, "responsavel": "so_conclui_etapa", "prazo": "2026-12-01"}],
+    })
+    assert r.status_code == 200, r.text
+    item = _get_card(client, admin_token, card["id"])["checklist"][0]
+    assert item["concluido"] is True
+    assert "responsavel" not in item and "prazo" not in item

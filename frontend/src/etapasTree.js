@@ -58,19 +58,10 @@ export const podeIndentar = (linhas, i) =>
 export const podeDesindentar = (linhas, i) => linhas[i]?.nivel === 1;
 
 // Indentar leva as filhas junto, achatadas no mesmo nível (só há 2 níveis).
-// `notas` é descartada de propósito: sub-etapa não guarda observação, e o
-// componente avisa antes de chamar isso.
+// Descrição, responsável e prazo vão junto: sub-etapa também guarda os três.
 export const indentar = (linhas, i) => {
   const tam = tamanhoDoBloco(linhas, i);
-  return linhas.map((l, idx) => {
-    if (idx === i) {
-      const semNotas = { ...l, nivel: 1 };
-      delete semNotas.notas;
-      return semNotas;
-    }
-    if (idx > i && idx < i + tam) return { ...l, nivel: 1 };
-    return l;
-  });
+  return linhas.map((l, idx) => (idx >= i && idx < i + tam ? { ...l, nivel: 1 } : l));
 };
 
 export const desindentar = (linhas, i) =>

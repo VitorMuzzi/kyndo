@@ -111,13 +111,25 @@ def _revert_unauthorized_fields(db, db_card, card, current_user):
         card.recorrencia_dias = db_card.recorrencia_dias
 
 
+def _nos_do_checklist(checklist):
+    """Etapas e sub-etapas, na ordem de leitura."""
+    for item in checklist or []:
+        yield item
+        yield from item.get("subetapas") or []
+
+
 def _annotate_checklist(checklist, item_seen_map):
+    def anotar(no):
+        no = dict(no)
+        versao = no.get("notas_versao", 0) or 0
+        visto = item_seen_map.get(no.get("id"), 0)
+        no["notas_nao_vista"] = bool((no.get("notas") or "").strip()) and versao > visto
+        return no
+
     annotated = []
     for item in checklist or []:
-        item = dict(item)
-        versao = item.get("notas_versao", 0) or 0
-        visto = item_seen_map.get(item.get("id"), 0)
-        item["notas_nao_vista"] = bool((item.get("notas") or "").strip()) and versao > visto
+        item = anotar(item)
+        item["subetapas"] = [anotar(s) for s in item.get("subetapas") or []]
         annotated.append(item)
     return annotated
 
@@ -347,7 +359,9 @@ def update_card(card_id: str, card: CardSchema, db: Session = Depends(get_db), c
             db.add(CardSeenDB(card_id=card_id, user_id=current_user.id, visto_em=now_iso, visto_versao=db_card.alteracoes))
         # The editor just reviewed every step's notes in the modal — anchor their
         # per-item baseline so they don't see a badge for their own edit.
-        for item in sanitized_checklist:
+        for item in _nos_do_checklist(sanitized_checklist):
+            if "notas_versao" not in item:
+                continue  # sub-etapa que nunca teve descrição
             versao = item.get("notas_versao", 0) or 0
             item_row = db.query(ItemSeenDB).filter(
                 ItemSeenDB.card_id == card_id, ItemSeenDB.item_id == item["id"], ItemSeenDB.user_id == current_user.id
@@ -455,7 +469,7 @@ def mark_item_seen(card_id: str, item_id: str, db: Session = Depends(get_db), cu
     if not db_card:
         raise HTTPException(status_code=404, detail="Card não encontrado")
     _assert_card_visible(db, current_user, db_card)
-    item = next((i for i in (db_card.checklist or []) if i.get("id") == item_id), None)
+    item = next((i for i in _nos_do_checklist(db_card.checklist) if i.get("id") == item_id), None)
     if not item:
         raise HTTPException(status_code=404, detail="Etapa não encontrada")
     versao = item.get("notas_versao", 0) or 0

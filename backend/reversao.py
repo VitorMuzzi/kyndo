@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 
 from fastapi import HTTPException
 
-from audit import SIMPLE_CARD_FIELDS, SIMPLE_CARD_FIELDS_MAP, SUBETAPA_FIELDS, _mk_log, posicao_em
+from audit import CAMPOS_DA_ETAPA, SIMPLE_CARD_FIELDS, SIMPLE_CARD_FIELDS_MAP, SUBETAPA_FIELDS, _mk_log, posicao_em
 from card_merge import campos_destino
 from lixeira import (
     PRAZO_DIAS, linha_para_dict, RecuperacaoImpossivel, dict_para_linha, excluir_card, excluir_cargo, excluir_linha,
@@ -354,20 +354,35 @@ def _desfazer_conclusao(ctx):
     ctx.registrar(card.id, card.titulo, acao, reversao={"item_id": item["id"], "antes": atual, "depois": antes})
 
 
-def _desfazer_observacao(ctx):
-    card = _card(ctx)
-    checklist = _copia(card.checklist or [])
-    _, _, item = _item_existente(ctx, card, checklist)
-    quem = _quem_mexeu_no_item(ctx, card.id, item["id"], ("etapa_observacao_editada",))
-    if quem or (item.get("notas") or "") != (ctx.r["depois"] or ""):
-        raise Conflito(f"A observação foi alterada de novo depois{quem}.")
-    atual = item.get("notas")
-    item["notas"] = ctx.r["antes"]
-    item["notas_versao"] = (item.get("notas_versao") or 0) + 1
-    card.checklist = checklist
-    _mexeu(card)
-    ctx.registrar(card.id, card.titulo, "etapa_observacao_editada", valor_antigo=atual, valor_novo=ctx.r["antes"],
-                  reversao={"item_id": item["id"], "antes": atual, "depois": ctx.r["antes"]})
+# Descrição, responsável e prazo da etapa/sub-etapa desfazem do mesmo jeito.
+_ROTULO_CAMPO_DA_ETAPA = {"notas": "A descrição foi alterada", "responsavel": "O responsável foi alterado",
+                          "prazo": "O prazo foi alterado"}
+
+
+def _desfazer_campo_da_etapa(sufixo):
+    campo = CAMPOS_DA_ETAPA[sufixo]
+    acoes = (f"etapa_{sufixo}", f"subetapa_{sufixo}")
+
+    def tratador(ctx):
+        card = _card(ctx)
+        checklist = _copia(card.checklist or [])
+        pai_id, _, item = _item_existente(ctx, card, checklist)
+        quem = _quem_mexeu_no_item(ctx, card.id, item["id"], acoes)
+        if quem or (item.get(campo) or "") != (ctx.r["depois"] or ""):
+            raise Conflito(f"{_ROTULO_CAMPO_DA_ETAPA[campo]} de novo depois{quem}.")
+        atual = item.get(campo)
+        if ctx.r["antes"]:
+            item[campo] = ctx.r["antes"]
+        else:
+            item.pop(campo, None)
+        if campo == "notas":
+            item["notas_versao"] = (item.get("notas_versao") or 0) + 1
+        card.checklist = checklist
+        _mexeu(card)
+        nivel = "subetapa" if pai_id else "etapa"
+        ctx.registrar(card.id, card.titulo, f"{nivel}_{sufixo}", valor_antigo=atual, valor_novo=ctx.r["antes"],
+                      reversao={"item_id": item["id"], "antes": atual, "depois": ctx.r["antes"]})
+    return tratador
 
 
 def _desfazer_movimento(ctx):
@@ -380,9 +395,6 @@ def _desfazer_movimento(ctx):
     destino_pai = ctx.r["antes"]["pai_id"]
     if destino_pai is not None and item.get("subetapas"):
         raise Conflito(f'"{item.get("texto")}" agora tem sub-etapas — não dá para ela voltar a ser sub-etapa.')
-    if destino_pai is not None and (item.get("notas") or "").strip():
-        raise Conflito(f'"{item.get("texto")}" tem observação agora, e sub-etapa não guarda observação — '
-                       "voltar a ser sub-etapa apagaria a observação.")
     destino = _lista(checklist, destino_pai)
     if destino is None:
         raise Conflito("A etapa-mãe de antes não existe mais.")
@@ -390,7 +402,7 @@ def _desfazer_movimento(ctx):
     if destino_pai is None:
         movido = {**item, "subetapas": item.get("subetapas") or []}
     else:
-        movido = {k: item[k] for k in SUBETAPA_FIELDS if k in item}
+        movido = {k: item[k] for k in (*SUBETAPA_FIELDS, "notas_versao") if k in item}
     indice = ctx.r["antes"].get("indice")
     destino.insert(min(indice if indice is not None else len(destino), len(destino)), movido)
     card.checklist = checklist
@@ -881,7 +893,8 @@ TRATADORES = {
     "etapa_reaberta": _desfazer_conclusao,
     "subetapa_concluida": _desfazer_conclusao,
     "subetapa_reaberta": _desfazer_conclusao,
-    "etapa_observacao_editada": _desfazer_observacao,
+    **{f"{nivel}_{sufixo}": _desfazer_campo_da_etapa(sufixo)
+       for sufixo in CAMPOS_DA_ETAPA for nivel in ("etapa", "subetapa")},
     "etapa_indentada": _desfazer_movimento,
     "etapa_desindentada": _desfazer_movimento,
     "subetapa_movida": _desfazer_movimento,

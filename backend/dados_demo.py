@@ -44,9 +44,11 @@ hoje = date.today()
 dia = lambda n: (hoje + timedelta(days=n)).isoformat()  # noqa: E731
 
 
-def etapa(texto, concluido=False, subetapas=()):
-    return {"id": f"e-{uuid.uuid4().hex[:8]}", "texto": texto, "concluido": concluido,
-            "subetapas": [{"id": f"s-{uuid.uuid4().hex[:8]}", "texto": t, "concluido": c} for t, c in subetapas]}
+def etapa(texto, concluido=False, subetapas=(), **extra):
+    """Sub-etapa: (texto, concluido) ou (texto, concluido, {notas/responsavel/prazo})."""
+    return {"id": f"e-{uuid.uuid4().hex[:8]}", "texto": texto, "concluido": concluido, **extra,
+            "subetapas": [{"id": f"s-{uuid.uuid4().hex[:8]}", "texto": s[0], "concluido": s[1], **(s[2] if len(s) > 2 else {})}
+                          for s in subetapas]}
 
 
 CARDS = [
@@ -54,11 +56,19 @@ CARDS = [
         "titulo": "Instalação CFTV — Condomínio Jardins", "status": "col-3", "prioridade": "Alta",
         "prazo": dia(6), "responsaveis": ["Ana Souza", "Bruno Lima", "Carla Dias"],
         "checklist": [
-            etapa("Visita técnica e levantamento", True),
+            etapa("Visita técnica e levantamento", True,
+                  notas="Síndico: Sr. Paulo (61) 99999-0000. Portaria libera acesso das 8h às 17h."),
             etapa("Projeto e lista de materiais", True, [("Planta com posição das câmeras", True), ("Orçamento aprovado pelo síndico", True)]),
-            etapa("Passagem de cabos", False, [("Bloco A", True), ("Bloco B", False), ("Área da piscina e portaria", False)]),
-            etapa("Instalação e configuração do NVR"),
-            etapa("Treinamento do porteiro e entrega"),
+            etapa("Passagem de cabos", False, [
+                ("Bloco A", True),
+                ("Bloco B", False, {"notas": "Falta liberar o shaft com o zelador — pedir a chave na administração.",
+                                    "responsavel": "Bruno Lima", "prazo": dia(-1)}),
+                ("Área da piscina e portaria", False, {"prazo": dia(3)}),
+            ], notas="Usar cabo CAT6 blindado nos blocos A e B.\nEletroduto aparente só na garagem.",
+                responsavel="Bruno Lima", prazo=dia(3)),
+            etapa("Instalação e configuração do NVR", responsavel="Carla Dias", prazo=dia(5),
+                  notas="NVR de 16 canais, HD de 4 TB. Gravação contínua 15 dias."),
+            etapa("Treinamento do porteiro e entrega", responsavel="Ana Souza", prazo=dia(6)),
         ],
         "periodos": 34,
     },

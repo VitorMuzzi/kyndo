@@ -1,10 +1,21 @@
+import re
 import uuid
 from datetime import datetime
 
 from models import AuditLogDB
 
-CHECKLIST_ITEM_FIELDS = ("id", "texto", "concluido", "criador", "concluidoPor", "notas")
-SUBETAPA_FIELDS = ("id", "texto", "concluido", "criador", "concluidoPor")
+CHECKLIST_ITEM_FIELDS = ("id", "texto", "concluido", "criador", "concluidoPor", "notas", "responsavel", "prazo")
+SUBETAPA_FIELDS = ("id", "texto", "concluido", "criador", "concluidoPor", "notas", "responsavel", "prazo")
+
+# Campos de etapa/sub-etapa com o mesmo tratamento no histórico e no desfazer:
+# sufixo da ação (etapa_<sufixo> / subetapa_<sufixo>) -> campo no checklist.
+CAMPOS_DA_ETAPA = {
+    "observacao_editada": "notas",
+    "responsavel_alterado": "responsavel",
+    "prazo_alterado": "prazo",
+}
+
+_DATA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 SIMPLE_CARD_FIELDS = [
     ("titulo", "titulo_alterado"),
@@ -68,34 +79,59 @@ def _lista_do_pai(checklist, pai_id):
     return _filhas(checklist, pai_id)
 
 
-def _sanitize_subetapas(raw_subetapas):
+def _limpar_atribuicao(no):
+    """responsavel e prazo vêm do cliente: nome curto ou nada, data AAAA-MM-DD
+    ou nada. Vazio sai do dicionário em vez de virar None em toda etapa."""
+    resp = no.pop("responsavel", None)
+    if isinstance(resp, str) and resp.strip():
+        no["responsavel"] = resp.strip()[:100]
+    prazo = no.pop("prazo", None)
+    if isinstance(prazo, str) and _DATA_ISO.match(prazo):
+        no["prazo"] = prazo
+
+
+def _versionar_notas(no, antigo, sempre):
+    """notas_versao é recalculada aqui, nunca confiada do cliente. Etapa sempre
+    tem; sub-etapa só a partir da primeira descrição, pra não mudar o formato
+    das sub-etapas que nunca tiveram."""
+    old_notas = (antigo or {}).get("notas") or ""
+    new_notas = no.get("notas") or ""
+    base_versao = (antigo or {}).get("notas_versao", 0) or 0
+    if sempre or new_notas or base_versao:
+        no["notas_versao"] = base_versao + 1 if new_notas != old_notas else base_versao
+
+
+def _sanitize_subetapas(raw_subetapas, antigos):
     out = []
     for s in raw_subetapas or []:
         if isinstance(s, dict) and "id" in s:
-            out.append({k: s.get(k) for k in SUBETAPA_FIELDS if k in s})
+            sub = {k: s.get(k) for k in SUBETAPA_FIELDS if k in s}
+            _limpar_atribuicao(sub)
+            _versionar_notas(sub, antigos.get(s["id"]), sempre=False)
+            out.append(sub)
     return out
 
 
-def _sanitize_item(raw_item, old_item):
+def _sanitize_item(raw_item, antigos):
     item = {k: raw_item.get(k) for k in CHECKLIST_ITEM_FIELDS if k in raw_item}
-    item["subetapas"] = _sanitize_subetapas(raw_item.get("subetapas"))
-    old_notas = (old_item or {}).get("notas") or ""
-    new_notas = item.get("notas") or ""
-    base_versao = (old_item or {}).get("notas_versao", 0) or 0
-    item["notas_versao"] = base_versao + 1 if new_notas != old_notas else base_versao
+    _limpar_atribuicao(item)
+    item["subetapas"] = _sanitize_subetapas(raw_item.get("subetapas"), antigos)
+    _versionar_notas(item, antigos.get(raw_item["id"]), sempre=True)
     return item
 
 
 def sanitize_checklist(raw_checklist, old_checklist):
     """Rebuilds each checklist item from only the known business fields —
     discards client-computed keys (e.g. notas_nao_vista) and always recomputes
-    notas_versao server-side, never trusting a client-echoed value."""
-    old_by_id = {i["id"]: i for i in (old_checklist or []) if isinstance(i, dict) and "id" in i}
+    notas_versao server-side, never trusting a client-echoed value. O antigo é
+    procurado nos dois níveis: etapa que vira sub-etapa leva a versão junto."""
+    antigos = {iid: no for iid, (_, no, _) in _flatten_niveis(old_checklist).items()}
     result = []
     for raw in raw_checklist or []:
         if isinstance(raw, dict) and "id" in raw:
-            result.append(_sanitize_item(raw, old_by_id.get(raw["id"])))
+            result.append(_sanitize_item(raw, antigos))
     return result
+
 
 
 def _carimbar_no(no, antigo, usuario):
@@ -205,6 +241,18 @@ def _diff_estrutura(db, card_id, titulo, old_flat, new_flat, old_checklist, new_
     return movidos
 
 
+def _diff_campos_da_etapa(db, card_id, titulo, usuario, nivel, detalhe, old, novo):
+    """Descrição, responsável e prazo — um registro por campo que mudou."""
+    meaningful = False
+    for sufixo, campo in CAMPOS_DA_ETAPA.items():
+        antes, depois = old.get(campo), novo.get(campo)
+        if (antes or "") != (depois or ""):
+            _mk_log(db, card_id, titulo, usuario, f"{nivel}_{sufixo}", detalhe=detalhe, valor_antigo=antes, valor_novo=depois,
+                    reversao={"item_id": novo["id"], "antes": antes, "depois": depois})
+            meaningful = True
+    return meaningful
+
+
 def _diff_subetapas(db, card_id, titulo, item_texto, old_subs, new_subs, usuario, movidos=frozenset(), pai_id=None):
     old_by_id = {s["id"]: s for s in (old_subs or []) if isinstance(s, dict) and "id" in s}
     new_by_id = {s["id"]: s for s in (new_subs or []) if isinstance(s, dict) and "id" in s}
@@ -226,6 +274,8 @@ def _diff_subetapas(db, card_id, titulo, item_texto, old_subs, new_subs, usuario
             acao = "subetapa_concluida" if s.get("concluido") else "subetapa_reaberta"
             _mk_log(db, card_id, titulo, usuario, acao, detalhe=f"{item_texto} > {s.get('texto')}",
                     reversao={"item_id": sid, "antes": _estado_conclusao(old), "depois": _estado_conclusao(s)})
+            meaningful = True
+        if _diff_campos_da_etapa(db, card_id, titulo, usuario, "subetapa", f"{item_texto} > {s.get('texto')}", old, s):
             meaningful = True
     for sid, old in old_by_id.items():
         if sid not in new_by_id:
@@ -266,9 +316,7 @@ def diff_checklist(db, card_id, titulo, old_checklist, new_checklist, usuario):
             _mk_log(db, card_id, titulo, usuario, acao, detalhe=item.get("texto"),
                     reversao={"item_id": item["id"], "antes": _estado_conclusao(old), "depois": _estado_conclusao(item)})
             meaningful = True
-        if (old.get("notas") or "") != (item.get("notas") or ""):
-            _mk_log(db, card_id, titulo, usuario, "etapa_observacao_editada", detalhe=item.get("texto"), valor_antigo=old.get("notas"), valor_novo=item.get("notas"),
-                    reversao={"item_id": item["id"], "antes": old.get("notas"), "depois": item.get("notas")})
+        if _diff_campos_da_etapa(db, card_id, titulo, usuario, "etapa", item.get("texto"), old, item):
             meaningful = True
         if _diff_subetapas(db, card_id, titulo, item.get("texto"), old.get("subetapas"), item.get("subetapas"), usuario, movidos, pai_id=item["id"]):
             meaningful = True

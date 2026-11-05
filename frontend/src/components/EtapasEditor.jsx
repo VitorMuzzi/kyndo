@@ -26,18 +26,7 @@ export default function EtapasEditor({ checklist, onAplicar, onCancelar, novoId,
   const renomear = (i, texto) =>
     setLinhas(prev => prev.map((l, idx) => idx === i ? { ...l, texto } : l));
 
-  const aoIndentar = (i) => {
-    // Perder observação sem avisar seria pior que bloquear: sub-etapa não
-    // guarda `notas` no modelo do card, então o texto vai embora de vez.
-    if ((linhas[i].notas || '').trim()) {
-      const ok = window.confirm(
-        `"${linhas[i].texto}" tem observações, e sub-etapa não guarda observações.\n\n` +
-        'Indentar vai descartar esse texto. Continuar?'
-      );
-      if (!ok) return;
-    }
-    setLinhas(prev => indentar(prev, i));
-  };
+  const aoIndentar = (i) => setLinhas(prev => indentar(prev, i));
 
   const aoRemover = (i) => {
     const linha = linhas[i];
@@ -51,7 +40,7 @@ export default function EtapasEditor({ checklist, onAplicar, onCancelar, novoId,
         linhas.slice(i + 1, i + tam).map(l => `  • ${l.texto}`).join('\n');
     }
     if ((linha.notas || '').trim()) {
-      msg += '\n\nAs observações desta etapa também serão perdidas.';
+      msg += `\n\nA descrição desta ${oQue} também será perdida.`;
     }
     if (!window.confirm(msg)) return;
 
@@ -158,7 +147,7 @@ export default function EtapasEditor({ checklist, onAplicar, onCancelar, novoId,
                             </span>
                           )}
                           {linha.concluido && <span className="shrink-0 text-[10px] font-bold text-emerald-500" title="Concluída">✓</span>}
-                          {(linha.notas || '').trim() && <span className="shrink-0 text-[10px] text-amber-400" title="Tem observações">◆</span>}
+                          {(linha.notas || '').trim() && <span className="shrink-0 text-[10px] text-amber-400" title="Tem descrição">◆</span>}
 
                           <div className="flex items-center shrink-0 opacity-50 group-hover/linha:opacity-100 transition-opacity">
                             <button onClick={() => setLinhas(prev => moverParaCima(prev, i))} disabled={i === 0}
