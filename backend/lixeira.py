@@ -15,8 +15,9 @@ from datetime import datetime, timedelta
 from attachment_storage import caminho_do_anexo
 from models import (
     AttachmentDB, CardDB, CardSeenDB, CardSeguidorDB, ColumnDB, DrawingDB, ItemSeenDB, LixeiraDB,
-    RoleDB, SuggestionDB, TimeEntryDB, UserDB, UserNoteDB, UserRoleDB,
+    MembroDB, RoleDB, SuggestionDB, TimeEntryDB, UserDB, UserNoteDB, UserRoleDB,
 )
+from membros import eh_membro, entrar, sair
 
 # quanto tempo o item fica na lixeira antes de sumir de vez
 PRAZO_DIAS = 30
@@ -158,29 +159,47 @@ def recuperar_linha(db, tipo, dados):
 
 # manda o usuário pra lixeira junto com a lista de cargos dele
 def excluir_usuario(db, user, usuario):
+    """Tira a pessoa DESTE painel (a conta continua existindo, ela pode estar
+    em outros). Guarda a participação (chefe, permissões pessoais) e os cargos."""
     vinculos = db.query(UserRoleDB).filter(UserRoleDB.user_id == user.id).all()
-    dados = {"usuario": linha_para_dict(user), "cargos": [v.role_id for v in vinculos]}
-    for v in vinculos:
-        db.delete(v)
-    db.delete(user)
+    membro = db.query(MembroDB).filter(MembroDB.user_id == user.id).first()
+    dados = {"usuario": {"id": user.id, "nome": user.nome}, "membro": linha_para_dict(membro) if membro else None,
+             "cargos": [v.role_id for v in vinculos]}
+    sair(db, user.id)
     return _guardar(db, "usuario", user.id, user.nome, dados, usuario)
 
 
-# devolve o usuário e os cargos que ainda existem.
+# Põe a pessoa de volta no painel, com os cargos que ainda existem.
 # Retorna (user, True se algum cargo não voltou).
 def recuperar_usuario(db, dados):
     base = dados["usuario"]
-    if db.query(UserDB).filter(UserDB.id == base["id"]).first():
-        raise RecuperacaoImpossivel("Este usuário já existe — provavelmente já foi recuperado.")
-    if db.query(UserDB).filter(UserDB.nome == base["nome"]).first():
-        raise RecuperacaoImpossivel(f'Já existe outro usuário chamado "{base["nome"]}" — renomeie ou exclua esse antes.')
-    user = dict_para_linha(UserDB, base)
-    # Sessões abertas antes da exclusão não voltam a valer junto com a conta.
-    user.senha_versao = (user.senha_versao or 0) + 1
-    db.add(user)
+    user = db.query(UserDB).filter(UserDB.id == base["id"]).first()
+    if "membro" not in dados:
+        # Exclusão de antes da 3.0: lá a conta inteira era apagada. Recria a conta.
+        if user is None:
+            if db.query(UserDB).filter(UserDB.nome == base["nome"]).first():
+                raise RecuperacaoImpossivel(f'Já existe outro usuário chamado "{base["nome"]}" — renomeie ou exclua esse antes.')
+            user = dict_para_linha(UserDB, base)
+            # Sessões abertas antes da exclusão não voltam a valer junto com a conta.
+            user.senha_versao = (user.senha_versao or 0) + 1
+            db.add(user)
+            db.flush()
+        membro = {"user_id": user.id, "chefe_id": base.get("chefe_id"),
+                  "ve_so_subordinados": base.get("ve_so_subordinados"), "permissoes_pessoais": base.get("permissoes_pessoais")}
+    else:
+        if user is None:
+            raise RecuperacaoImpossivel("A conta desta pessoa não existe mais.")
+        membro = dados.get("membro") or {"user_id": user.id}
+    if eh_membro(db, user.id):
+        raise RecuperacaoImpossivel(f"{user.nome} já está no painel — provavelmente já foi recuperado.")
     cargos = [rid for rid in dados.get("cargos") or [] if db.query(RoleDB).filter(RoleDB.id == rid).first()]
-    for rid in cargos:
-        db.add(UserRoleDB(user_id=user.id, role_id=rid))
+    entrar(db, user.id, cargos=cargos)
+    db.flush()
+    linha = db.query(MembroDB).filter(MembroDB.user_id == user.id).first()
+    chefe = membro.get("chefe_id")
+    linha.chefe_id = chefe if chefe and eh_membro(db, chefe) else None
+    linha.ve_so_subordinados = bool(membro.get("ve_so_subordinados"))
+    linha.permissoes_pessoais = membro.get("permissoes_pessoais")
     return user, len(cargos) < len(dados.get("cargos") or [])
 
 
@@ -203,7 +222,7 @@ def recuperar_cargo(db, dados):
         raise RecuperacaoImpossivel(f'Já existe outro cargo chamado "{base["nome"]}" — renomeie esse antes.')
     role = dict_para_linha(RoleDB, base)
     db.add(role)
-    usuarios = [uid for uid in dados.get("usuarios") or [] if db.query(UserDB).filter(UserDB.id == uid).first()]
+    usuarios = [uid for uid in dados.get("usuarios") or [] if eh_membro(db, uid)]
     for uid in usuarios:
         db.add(UserRoleDB(user_id=uid, role_id=role.id))
     return role, usuarios
@@ -231,7 +250,7 @@ def purgar_lixeira(db):
         for nome in _arquivos(item):
             if not nome:
                 continue
-            caminho = caminho_do_anexo(nome)
+            caminho = caminho_do_anexo(nome, db.info.get("painel_id"))
             if os.path.isfile(caminho):
                 try:
                     os.remove(caminho)

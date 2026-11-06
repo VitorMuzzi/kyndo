@@ -1,40 +1,44 @@
-"""Monta um banco de demonstração (demandas_demo.db) com pessoas, cards,
-etapas e tempo registrado — pra testar telas sem mexer no demandas.db.
+"""Monta os bancos de demonstração (pasta dados_demo/) com pessoas, cards,
+etapas, tempo registrado e um segundo painel — pra testar telas sem mexer nos
+dados de verdade.
 
     venv\\Scripts\\python dados_demo.py
 
 Depois, suba o backend apontando pra ele (sem e-mails nem agendador):
 
-    set DATABASE_URL=sqlite:///demandas_demo.db
+    set KYNDO_DADOS=dados_demo
+    set DATABASE_URL=sqlite:///dados_demo/nao-existe.db
     set SUPERADMIN_PASSWORD=admin
     set SMTP_USER=
     set KYNDO_AGENDADOR=0
     venv\\Scripts\\python -m uvicorn main:app --host 0.0.0.0 --port 8095
 
 Login: admin / admin. As outras pessoas entram com a senha "demo1234".
-Rodar de novo apaga e recria o banco de demonstração."""
+Rodar de novo apaga e recria a demonstração."""
 import os
 import random
+import shutil
 import uuid
 from datetime import date, datetime, timedelta
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
-CAMINHO = os.path.join(AQUI, "demandas_demo.db")
+CAMINHO = os.path.join(AQUI, "dados_demo")
 
-# Antes de importar o app: banco, senha do admin e nada de e-mail de verdade.
-os.environ["DATABASE_URL"] = f"sqlite:///{CAMINHO}"
+# Antes de importar o app: pasta dos bancos, senha do admin e nada de e-mail de verdade.
+os.environ["KYNDO_DADOS"] = CAMINHO
+os.environ["DATABASE_URL"] = f"sqlite:///{os.path.join(CAMINHO, 'nao-existe.db')}"  # nada de banco antigo pra converter
 os.environ["SUPERADMIN_PASSWORD"] = "admin"
 os.environ["SMTP_USER"] = ""
 os.environ["SMTP_PASSWORD"] = ""
 os.environ["KYNDO_AGENDADOR"] = "0"
 
-# Sempre começa do zero (roda já no import, antes do main criar o banco).
+# Sempre começa do zero (roda já no import, antes do main criar os bancos).
 if os.path.exists(CAMINHO):
-    os.remove(CAMINHO)
+    shutil.rmtree(CAMINHO)
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from database import SessionLocal  # noqa: E402
+from database import sessao_principal as SessionLocal  # noqa: E402
 from main import app  # noqa: E402
 from models import TimeEntryDB, UserDB, UserRoleDB  # noqa: E402
 
@@ -155,7 +159,7 @@ def main():
     """Cria cargo, pessoas e cards pela própria API (mesmas regras do app) e
     grava os registros de tempo direto no banco."""
     random.seed(42)  # semente fixa: a demo sai sempre igual
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-Painel": "principal"})
     admin = client.post("/login", json={"nome": "admin", "senha": "admin"}).json()["token"]
     # Cargo que vê e mexe nas etapas — o cargo padrão de quem é criado não vê.
     tecnico = client.post("/roles", json={
@@ -168,6 +172,7 @@ def main():
 
     db = SessionLocal()
     usuarios = {u.nome: u for u in db.query(UserDB).all()}
+    id_de = {nome: u.id for nome, u in usuarios.items()}  # guardado: a sessão fecha antes do 2º painel
     # Pessoas de demonstração já entram direto (sem a troca da senha temporária).
     for nome in PESSOAS:
         usuarios[nome].senha_temporaria = False
@@ -215,7 +220,20 @@ def main():
     db.close()
     r = client.put(f"/cards/{ids['Instalação CFTV — Condomínio Jardins']}/seguir", json={"seguir": True}, headers=auth(admin))
     assert r.status_code == 200, r.text
-    print(f"Banco de demonstração criado em {CAMINHO}")
+
+    # Segundo painel: a Ana cria um e chama o Bruno (o admin fica de fora).
+    ana = client.post("/login", json={"nome": "Ana Souza", "senha": SENHA}).json()["token"]
+    painel = client.post("/paineis", json={"nome": "Projetos da Ana", "cor": "#8b5cf6"}, headers=auth(ana)).json()["id"]
+    no_painel = {**auth(ana), "X-Painel": painel}
+    usuario = next(x["id"] for x in client.get("/roles", headers=no_painel).json() if x["nome"] == "Admin")
+    r = client.post("/membros", json={"user_id": id_de["Bruno Lima"], "role_ids": [usuario]}, headers=no_painel)
+    assert r.status_code == 200, r.text
+    for titulo, resp in [("Planejar a feira de tecnologia", ["Ana Souza"]), ("Orçar estande", ["Bruno Lima"])]:
+        r = client.post("/cards", json={"titulo": titulo, "descricao": "", "status": "col-2", "prioridade": "Normal",
+                                        "autor": "Ana Souza", "checklist": [], "comentarios": [], "responsaveis": resp},
+                        headers=no_painel)
+        assert r.status_code == 200, r.text
+    print(f"Demonstração criada em {CAMINHO}")
     print(f"Login: admin / admin — pessoas: {', '.join(PESSOAS)} (senha {SENHA})")
 
 

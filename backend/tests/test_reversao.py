@@ -4,7 +4,7 @@ import os
 from datetime import datetime, timedelta
 
 from attachment_storage import caminho_do_anexo
-from database import SessionLocal
+from database import sessao_principal as SessionLocal
 from lixeira import purgar_lixeira
 from models import AttachmentDB, AuditLogDB, LixeiraDB, TimeEntryDB
 from tests.conftest import auth, create_user
@@ -279,7 +279,8 @@ def test_note_owner_recovers_from_own_trash(client, admin_token):
 
 # ------------------------------------------------------------- usuários e cargos
 
-# Usuário e cargo excluídos voltam; sessão antiga continua inválida.
+# Pessoa tirada do painel e cargo excluído voltam. Desde a 3.0 tirar do painel
+# não apaga a conta: fora do painel ela leva 403, e ao voltar o login dela vale de novo.
 def test_deleted_user_and_role_come_back(client, admin_token):
     pessoa = create_user(client, admin_token, "rev_pessoa")
     cargo = client.post("/roles", json={"nome": "Cargo rev", "permissoes": {"editar_card": True}}, headers=auth(admin_token)).json()
@@ -287,6 +288,7 @@ def test_deleted_user_and_role_come_back(client, admin_token):
 
     assert client.delete(f"/roles/{cargo['id']}", headers=auth(admin_token)).status_code == 200
     assert client.delete(f"/users/{pessoa['id']}", headers=auth(admin_token)).status_code == 200
+    assert client.get("/cards", headers=auth(pessoa["token"])).status_code == 403
 
     # Usuário volta primeiro (sem o cargo, que ainda está na lixeira), depois o cargo volta pra ele.
     assert _desfazer(client, admin_token, _ultimo(client, admin_token, "usuario_excluido")["id"]).status_code == 200
@@ -294,8 +296,7 @@ def test_deleted_user_and_role_come_back(client, admin_token):
     users = client.get("/users", headers=auth(admin_token)).json()
     volta = next(u for u in users if u["id"] == pessoa["id"])
     assert any(r["id"] == cargo["id"] for r in volta["roles"])
-    # Sessão de antes da exclusão não volta a valer.
-    assert client.get("/cards", headers=auth(pessoa["token"])).status_code == 401
+    assert client.get("/cards", headers=auth(pessoa["token"])).status_code == 200
 
 
 # Desfazer alteração de cargo volta nome e permissões.

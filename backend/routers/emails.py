@@ -13,6 +13,7 @@ import email_envio
 import notificacoes
 from audit import _mk_log
 from database import get_db
+from membros import membro
 from models import TokenSenhaDB, UserDB
 from rbac import get_user_permissions, is_superadmin, require_permission
 from security import get_current_user, verify_password
@@ -91,7 +92,7 @@ def minhas_preferencias(body: PreferenciasUpdate, db: Session = Depends(get_db),
 # troca e-mail: o próprio (com senha atual) ou de outro (trocar_senha_outros)
 @router.put("/users/{user_id}/email")
 def alterar_email(user_id: str, body: EmailUpdate, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
-    user = db.query(UserDB).filter(UserDB.id == user_id).first()
+    user = current_user if user_id == current_user.id else membro(db, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
     if user.id == current_user.id:
@@ -106,6 +107,8 @@ def alterar_email(user_id: str, body: EmailUpdate, db: Session = Depends(get_db)
             raise HTTPException(status_code=403, detail="Sem permissão para alterar o e-mail de outro usuário")
         if is_superadmin(db, user) and not is_superadmin(db, current_user):
             raise HTTPException(status_code=403, detail="Só um Superadmin pode alterar o e-mail de outro Superadmin")
+        from routers.users import _checar_conta  # e-mail é da conta: vale em todos os painéis dela
+        _checar_conta(db, current_user, user, "o e-mail")
     novo = validar_email(db, body.email, user.id)
     if novo == user.email:
         return {"email": novo}

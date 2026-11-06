@@ -1,6 +1,6 @@
 """Integração com o GitHub no card: link de PR ou de repositório, com a API falsa (sem rede)."""
 import routers.github as github_module
-from database import SessionLocal
+from database import sessao_principal as SessionLocal
 from models import CardDB
 from tests.conftest import auth
 

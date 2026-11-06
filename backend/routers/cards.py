@@ -14,12 +14,12 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models import CardDB, CardSeenDB, CardSeguidorDB, ColumnDB, ItemSeenDB, SuggestionDB, TimeEntryDB, UserDB
 from schemas import CardMergeRequest, CardReorderItem, CardSchema
-from security import get_current_user, require_admin
+from security import get_current_user
 from audit import _mk_log, carimbar_autoria_checklist, log_card_created, log_card_deleted, process_card_update
 from card_merge import CONFIRMACAO, confirmacao_valida, fundir_cards
 from lixeira import excluir_card
 import notificacoes
-from rbac import filter_checklist_for_permission, get_user_permissions, get_visible_column_ids, require_permission
+from rbac import filter_checklist_for_permission, get_user_permissions, get_visible_column_ids, is_superadmin, require_permission
 from routers.github import validar_github_url
 
 router = APIRouter()
@@ -450,11 +450,13 @@ def delete_card(card_id: str, db: Session = Depends(get_db), current_user: UserD
 
 
 @router.post("/cards/{card_id}/merge")
-def merge_card(card_id: str, req: CardMergeRequest, db: Session = Depends(get_db), current_user: UserDB = Depends(require_admin)):
+def merge_card(card_id: str, req: CardMergeRequest, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     """Funde `card_id` (a origem, que desaparece) no card `destino_id`.
-    Restrito a admin/superadmin e protegido por confirmação digitada — a
-    validação da palavra é feita aqui, não só na UI, porque a UI é só o
-    primeiro portão."""
+    Restrito ao Superadmin do painel (ou papel admin antigo) e protegido por
+    confirmação digitada — a validação da palavra é feita aqui, não só na UI,
+    porque a UI é só o primeiro portão."""
+    if current_user.role not in ("admin", "superadmin") and not is_superadmin(db, current_user):
+        raise HTTPException(status_code=403, detail="Acesso restrito a administradores")
     if not confirmacao_valida(req.confirmacao):
         raise HTTPException(status_code=400, detail=f'Digite "{CONFIRMACAO}" para confirmar a fusão')
     if card_id == req.destino_id:

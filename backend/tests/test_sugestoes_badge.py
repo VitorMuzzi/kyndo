@@ -129,7 +129,7 @@ def test_decidir_uma_de_duas_deixa_a_outra_acesa(client, admin_token, maria):
 def test_reabrir_uma_decisao_reacende_o_aviso(client, admin_token, maria):
     """Voltar a decisão pra pendente devolve o aviso — o estado do card é a
     fonte da verdade, não um marcador de leitura."""
-    from database import SessionLocal
+    from database import sessao_principal as SessionLocal
     from models import SuggestionDB
 
     card = _create_card(client, admin_token, "admin")

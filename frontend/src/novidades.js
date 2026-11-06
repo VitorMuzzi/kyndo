@@ -14,6 +14,20 @@
 // cada um { icone, titulo, texto } (ícones em MARCO_ICONES, no Sininho.jsx).
 export const NOVIDADES = [
   {
+    versao: 'v3.0.0-alpha.1',
+    data: '2026-11-06',
+    titulo: 'Vários painéis (primeira prévia da 3.0)',
+    itens: [
+      'Agora dá para ter vários painéis, cada um com seus próprios cards, colunas, cargos e pessoas. Eles ficam na barra fininha à esquerda.',
+      'Qualquer pessoa pode criar um painel pelo botão "+" da barra. Quem cria vira o dono.',
+      'Tudo o que já existia continua no painel "Principal".',
+      'Em Configurações → Usuários dá para adicionar ao painel quem já tem conta no Kyndo, e "Excluir" virou "Tirar do painel" (a conta da pessoa continua).',
+      'O dono muda o nome e a cor do painel em Configurações → Painel.',
+      'O sininho junta os avisos de todos os seus painéis e mostra de qual painel é cada um. Clicar num aviso de outro painel leva até ele.',
+      'Notas e desenhos são seus e aparecem em qualquer painel.',
+    ],
+  },
+  {
     versao: 'v2.0.0',
     data: '2026-11-06',
     destaque: true,

@@ -5,7 +5,7 @@ from fastapi import Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import RoleDB, UserDB, UserRoleDB
+from models import MembroDB, RoleDB, UserRoleDB
 from security import get_current_user
 
 # chave da permissão -> texto que aparece na tela de cargos (e no erro 403)
@@ -49,7 +49,7 @@ def permissoes_dos_cargos(db: Session, user_id: str) -> set:
 # o que vale de verdade: cargos + permissões pessoais por cima (True libera, False bloqueia)
 def get_user_permissions(db: Session, user_id: str) -> set:
     perms = permissoes_dos_cargos(db, user_id)
-    pessoais = db.query(UserDB.permissoes_pessoais).filter(UserDB.id == user_id).scalar() or {}
+    pessoais = db.query(MembroDB.permissoes_pessoais).filter(MembroDB.user_id == user_id).scalar() or {}
     for chave, liberada in pessoais.items():
         if chave not in PERMISSIONS:
             continue
@@ -61,10 +61,9 @@ def get_user_permissions(db: Session, user_id: str) -> set:
 
 
 def is_superadmin(db: Session, user) -> bool:
-    """Superadmin é quem tem o cargo protegido — ou o papel legado
-    'superadmin' que o init_data dá ao usuário admin."""
-    if user.role == "superadmin":
-        return True
+    """Superadmin DO PAINEL: quem tem o cargo protegido daqui (o dono tem).
+    Não confundir com a administração do site (security.eh_admin_do_site),
+    que não manda em painel nenhum por si só."""
     return db.query(UserRoleDB).join(RoleDB, RoleDB.id == UserRoleDB.role_id).filter(
         UserRoleDB.user_id == user.id, RoleDB.protegido == True,  # noqa: E712
     ).first() is not None

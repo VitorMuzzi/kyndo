@@ -187,7 +187,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
   const isAuthor = card?.autor === user.nome;
   // Fundir apaga um card inteiro e mexe em sete tabelas — fica no cargo mais
   // forte do sistema, não numa permissão de cargo. O backend revalida.
-  const isAdmin = user?.role === 'admin' || user?.role === 'superadmin';
+  const isAdmin = user?.role === 'admin' || user?.role === 'superadmin' || !!user?.superadminDoPainel;  // fundir cards
   const podeFundir = isAdmin && card?.id && (allCards || []).some(c => c.id !== card.id);
 
   // Mantido igual a antes dos cargos (RBAC): o autor ainda edita o próprio card

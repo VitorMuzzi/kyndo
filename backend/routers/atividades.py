@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from database import get_db
+from membros import membros_q
 from models import AtividadeDB, TimeEntryDB, UserDB
 from routers.tempo import _em_andamento, _parar, _segundos, _serializar_atual
 from security import get_current_user
@@ -158,7 +159,7 @@ def listar(inicio: str, fim: str, db: Session = Depends(get_db), current_user: U
             return True
         return any(e.inicio < fi.isoformat() and (e.fim is None or e.fim > ini.isoformat()) for e in por_atv.get(a.id, []))
 
-    nomes = {u.id: u.nome for u in db.query(UserDB).all()}
+    nomes = {u.id: u.nome for u in membros_q(db).all()}
     return [_serializar(a, por_atv.get(a.id, []), nomes, agora, current_user)
             for a in db.query(AtividadeDB).all() if cai_na_janela(a)]
 

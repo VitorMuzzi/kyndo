@@ -29,6 +29,7 @@ from models import (
     AtividadeDB, AuditLogDB, CardDB, CardSeguidorDB, ColumnDB, ConfigDB, FilaAvisoDB, NotificacaoDB, TimeEntryDB, UserDB,
 )
 from equipe import equipe_visivel
+from membros import membro, membro_por_nome, membros_q
 from rbac import get_user_permissions, get_visible_column_ids
 
 log = logging.getLogger("kyndo.email")
@@ -200,8 +201,11 @@ def seguidores(db, card_id):
 
 
 def _link_card(card):
-    """Link que abre o card direto no Kyndo."""
-    return email_envio.link(f"/?card={card.id}")
+    """Link que abre o card direto no Kyndo (no painel dele)."""
+    from sqlalchemy.orm import object_session
+    sessao = object_session(card)
+    painel = sessao.info.get("painel_id") if sessao is not None else None
+    return email_envio.link(f"/?card={card.id}" + (f"&painel={painel}" if painel else ""))
 
 
 def _data_br(iso):
@@ -215,7 +219,7 @@ def _data_br(iso):
 def registrar(db, user, tipo, titulo, linhas, card=None, destino=None, ator=None):
     """Põe o aviso no sininho da pessoa (sem commit)."""
     db.add(NotificacaoDB(
-        id=uuid.uuid4().hex, user_id=user.id, tipo=tipo, titulo=(titulo or "")[:300],
+        id=uuid.uuid4().hex, user_id=user.id, painel_id=db.info.get("painel_id"), tipo=tipo, titulo=(titulo or "")[:300],
         texto="\n".join(linhas)[:4000], card_id=card.id if card else None, destino=destino,
         ator=ator.nome if ator else None, criado_em=datetime.now().isoformat(), vista=False, lida=False,
     ))
@@ -248,7 +252,7 @@ def avisar_card(db, card, ator, mudancas, candidatos=None):
         return
     por_email = email_envio.configurado()
     segs = seguidores(db, card.id)
-    for u in candidatos if candidatos is not None else db.query(UserDB).all():
+    for u in candidatos if candidatos is not None else membros_q(db).all():
         if (ator and u.id == ator.id) or not _ve_card(db, u, card):
             continue
         # Recebe a linha se o alcance escolhido cobre a relação dela com o card
@@ -341,7 +345,7 @@ def card_salvo(db, card, ator, antes):
 
     # Responsável novo é aviso pessoal (e-mail separado, só pra quem entrou).
     novos = [n for n in card.responsaveis or [] if n not in antes["responsaveis"]]
-    for u in db.query(UserDB).filter(UserDB.nome.in_(novos)).all() if novos else []:
+    for u in membros_q(db).filter(UserDB.nome.in_(novos)).all() if novos else []:
         avisar_pessoa(db, u, "responsavel", card, ator,
                       f"{ator.nome} colocou você como responsável." + (f" Prazo: {_data_br(card.prazo)}." if card.prazo else ""),
                       f'Você é responsável por "{card.titulo}"')
@@ -356,14 +360,14 @@ def card_criado(db, card, ator):
 
 def sugestao_nova(db, card, ator, sugestao):
     """Avisa só quem pode decidir sugestões."""
-    decisores = [u for u in db.query(UserDB).all() if "decidir_sugestoes" in get_user_permissions(db, u.id)]
+    decisores = [u for u in membros_q(db).all() if "decidir_sugestoes" in get_user_permissions(db, u.id)]
     quem = sugestao.identificacao or ator.nome
     avisar_card(db, card, ator, [("sugestao", f"{quem} sugeriu: “{(sugestao.texto or '')[:600]}”")], candidatos=decisores)
 
 
 def sugestao_decidida(db, card, ator, sugestao):
     """Avisa quem enviou a sugestão que ela foi aceita (com prazo) ou recusada (com motivo)."""
-    autor = db.query(UserDB).filter(UserDB.nome == sugestao.autor).first()
+    autor = membro_por_nome(db, sugestao.autor)
     if sugestao.status == "aceita":
         linha = f"{ator.nome} aceitou sua sugestão “{(sugestao.texto or '')[:300]}”. Prazo de entrega: {_data_br(sugestao.prazo_entrega)}."
     else:
@@ -396,7 +400,7 @@ def enviar_resumo_de_prazos(db, hoje=None):
     segs = {c.id: seguidores(db, c.id) for c in cards}
 
     enviados = 0
-    for u in db.query(UserDB).all():
+    for u in membros_q(db).all():
         quero = NIVEL[alcance(db, u, "prazo", atuais)]
         if quero == 0:
             continue
@@ -485,7 +489,7 @@ def enviar_cards_parados(db, agora=None):
     segs = {c.id: seguidores(db, c.id) for c in cards}
 
     enviados = 0
-    for u in db.query(UserDB).all():
+    for u in membros_q(db).all():
         quero = NIVEL[alcance(db, u, "parado", atuais)]
         if quero == 0:
             continue
@@ -528,7 +532,7 @@ def avisar_cronometros_longos(db, agora=None):
 
     enviados = 0
     for e in longos:
-        u = db.query(UserDB).filter(UserDB.id == e.user_id).first()
+        u = membro(db, e.user_id)
         if not u or alcance(db, u, "cronometro", atuais) == "nenhum":
             continue
         inicio = datetime.fromisoformat(e.inicio)
@@ -568,7 +572,7 @@ def enviar_fila_de_avisos(db):
         por_pessoa.setdefault(item.user_id, []).append(item)
     enviados = 0
     for user_id, itens in por_pessoa.items():
-        user = db.query(UserDB).filter(UserDB.id == user_id).first()
+        user = membro(db, user_id)
         if user and user.email:
             paragrafos = [f"Olá, {user.nome}.", "O que aconteceu hoje nos cards que você acompanha:"]
             por_card = {}
@@ -616,7 +620,7 @@ def enviar_resumo_semanal(db, hoje=None):
                                           AuditLogDB.data < fim.isoformat()).all()
 
     enviados = 0
-    for u in db.query(UserDB).all():
+    for u in membros_q(db).all():
         if not u.email or alcance(db, u, "resumo_semanal", atuais) == "nenhum":
             continue
         visiveis = get_visible_column_ids(db, u.id)
@@ -684,17 +688,21 @@ def rodar_agendados(fabrica_sessao, agora=None):
         db.close()
 
 
-def iniciar_agendador(fabrica_sessao, intervalo=60):
-    """Confere a cada `intervalo` segundos se já é hora de algum resumo ou
-    envio de relatório agendado (esses saem mesmo sem e-mail configurado:
-    o gestor recebe no Kyndo)."""
+def iniciar_agendador(intervalo=60):
+    """Confere a cada `intervalo` segundos, painel por painel, se já é hora de
+    algum resumo ou envio de relatório agendado (esses saem mesmo sem e-mail
+    configurado: o gestor recebe no Kyndo)."""
     import relatorios_envio  # import tardio: relatorios_envio importa este módulo
+    from database import fabrica_do_painel
+    from paineis import ids_dos_paineis
 
     def laco():
         # thread daemon: morre junto com o servidor
         while True:
-            relatorios_envio.processar_com_log(fabrica_sessao)
-            rodar_agendados(fabrica_sessao)
+            for painel_id in ids_dos_paineis():
+                fabrica_sessao = fabrica_do_painel(painel_id)
+                relatorios_envio.processar_com_log(fabrica_sessao)
+                rodar_agendados(fabrica_sessao)
             time.sleep(intervalo)
     threading.Thread(target=laco, name="kyndo-resumos", daemon=True).start()
 

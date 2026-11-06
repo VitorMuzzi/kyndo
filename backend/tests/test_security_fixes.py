@@ -125,7 +125,7 @@ def test_empty_responsaveis_falls_back_to_stored_author(client, admin_token, mar
     """O fallback só dispara quando o card já está com `responsaveis` vazio —
     aí `_revert_unauthorized_fields` não vê diferença nenhuma e deixa passar,
     e o código antigo caía no `autor` que veio do cliente."""
-    from database import SessionLocal
+    from database import sessao_principal as SessionLocal
     from models import CardDB
 
     card = _create_card(client, admin_token, "admin", responsaveis=["admin"])
@@ -175,7 +175,7 @@ def test_deleting_a_card_removes_its_attachments_and_files(client, admin_token):
 def test_orphan_attachment_is_not_downloadable(client, admin_token, maria):
     """Órfão pré-existente (linha sem card) não pode escapar da checagem de
     visibilidade — antes o `if db_card:` simplesmente pulava a verificação."""
-    from database import SessionLocal
+    from database import sessao_principal as SessionLocal
     from models import AttachmentDB
 
     db = SessionLocal()
@@ -293,7 +293,7 @@ def test_reverting_suggestion_still_works_when_untouched(client, admin_token, ma
 
 # Sessão do banco + o usuário admin (quem chama fecha a sessão).
 def _admin_db():
-    from database import SessionLocal
+    from database import sessao_principal as SessionLocal
     from models import UserDB
     db = SessionLocal()
     return db, db.query(UserDB).filter(UserDB.nome == "admin").first()

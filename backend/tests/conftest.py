@@ -7,8 +7,10 @@ import uuid
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Tem que vir ANTES de importar main/database, pro app usar um banco isolado.
-_db_path = os.path.join(tempfile.gettempdir(), f"kyndo_test_{uuid.uuid4().hex}.db")
-os.environ["DATABASE_URL"] = f"sqlite:///{_db_path}"
+# Pasta de dados própria (banco central + painéis) e nenhum banco antigo pra converter.
+_dados = os.path.join(tempfile.gettempdir(), f"kyndo_test_{uuid.uuid4().hex}")
+os.environ["KYNDO_DADOS"] = _dados
+os.environ["DATABASE_URL"] = f"sqlite:///{os.path.join(_dados, 'nao-existe.db')}"
 os.environ["SECRET_KEY"] = "t" * 64
 # Sem isso o load_dotenv do main.py puxaria a senha real do backend/.env.
 os.environ["SUPERADMIN_PASSWORD"] = "admin"
@@ -35,10 +37,15 @@ def _reset_rate_limit():
     yield
 
 
-# Cliente HTTP da API, um só pra sessão inteira.
+# Painel em que os testes rodam (o que nasce numa instalação nova).
+PAINEL = "principal"
+
+
+# Cliente HTTP da API, um só pra sessão inteira. Toda chamada já vai com o
+# painel principal no cabeçalho, como a tela faz.
 @pytest.fixture(scope="session")
 def client():
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-Painel": PAINEL}) as c:
         yield c
 
 
@@ -51,7 +58,14 @@ def auth(token):
 def login(client, nome, senha):
     r = client.post("/login", json={"nome": nome, "senha": senha})
     assert r.status_code == 200, r.text
-    return r.json()
+    dados = r.json()
+    # Desde a 3.0 o login não sabe o painel: as permissões vêm de /me/permissions
+    # (no painel do cabeçalho), como a tela faz logo depois de entrar.
+    if any(p["id"] == PAINEL for p in dados.get("paineis", [])):
+        p = client.get("/me/permissions", headers=auth(dados["token"]))
+        if p.status_code == 200:
+            dados["permissions"] = p.json()["permissions"]
+    return dados
 
 
 # Token do superadmin padrão.

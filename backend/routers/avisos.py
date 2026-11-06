@@ -7,7 +7,10 @@ Ler também conta como ver.
 
 Rotas: GET /notificacoes, POST /notificacoes/vistas (abriu o sino) e
 POST /notificacoes/lidas (umas, as de um card ou todas). Quem cria os
-avisos é notificacoes.py."""
+avisos é notificacoes.py.
+
+O sininho é um só pra todos os painéis: os avisos ficam no banco central com
+o painel de onde vieram, e a lista diz o nome e a cor do painel de cada um."""
 from datetime import datetime, timedelta
 from typing import List, Optional
 
@@ -15,8 +18,9 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from database import get_db
-from models import CardDB, NotificacaoDB, UserDB
+from database import get_db, sessao_painel
+from membros import eh_membro, painel_da_sessao
+from models import CardDB, NotificacaoDB, PainelDB, UserDB
 from rbac import get_visible_column_ids
 from security import get_current_user
 
@@ -35,6 +39,14 @@ def nao_lidas(db, user):
     return db.query(NotificacaoDB).filter(NotificacaoDB.user_id == user.id, NotificacaoDB.lida == False).count()  # noqa: E712
 
 
+# {painel_id: avisos não lidos} — a bolinha de cada painel na barra da esquerda
+def nao_lidas_por_painel(db, user):
+    from sqlalchemy import func
+    linhas = (db.query(NotificacaoDB.painel_id, func.count()).filter(NotificacaoDB.user_id == user.id, NotificacaoDB.lida == False)  # noqa: E712
+              .group_by(NotificacaoDB.painel_id).all())
+    return {pid: n for pid, n in linhas if pid}
+
+
 # os dois contadores juntos, pra tela atualizar depois de cada ação
 def _contadores(db, user):
     return {"novas": novas(db, user), "nao_lidas": nao_lidas(db, user)}
@@ -50,17 +62,34 @@ def listar(limite: int = 60, db: Session = Depends(get_db), current_user: UserDB
 
     itens = (db.query(NotificacaoDB).filter(NotificacaoDB.user_id == current_user.id)
              .order_by(NotificacaoDB.criado_em.desc()).limit(max(1, min(limite, 200))).all())
-    # Card que a pessoa deixou de ver (mudou de coluna, cargo mudou) ou que foi
-    # apagado: o aviso fica, mas sem o link pra abrir.
-    visiveis = get_visible_column_ids(db, current_user.id)
-    ids = {n.card_id for n in itens if n.card_id}
-    status = {c.id: c.status for c in db.query(CardDB).filter(CardDB.id.in_(ids)).all()} if ids else {}
-    pode_abrir = lambda cid: cid in status and (visiveis is None or status[cid] in visiveis)  # noqa: E731
+    # Card que a pessoa deixou de ver (mudou de coluna, cargo mudou, saiu do
+    # painel) ou que foi apagado: o aviso fica, mas sem o link pra abrir.
+    aqui = painel_da_sessao(db)
+    abriveis = set()
+    for pid in {n.painel_id or aqui for n in itens if n.card_id}:
+        ids = {n.card_id for n in itens if n.card_id and (n.painel_id or aqui) == pid}
+        outro = db if pid == aqui else sessao_painel(pid)
+        try:
+            if pid != aqui and not eh_membro(outro, current_user.id):
+                continue
+            visiveis = get_visible_column_ids(outro, current_user.id)
+            for cid, status in outro.query(CardDB.id, CardDB.status).filter(CardDB.id.in_(ids)).all():
+                if visiveis is None or status in visiveis:
+                    abriveis.add((pid, cid))
+        except Exception:  # noqa: BLE001 — painel apagado: os avisos dele ficam sem link
+            continue
+        finally:
+            if outro is not db:
+                outro.close()
+    paineis = {p.id: p for p in db.query(PainelDB).all()}
     return {
         "itens": [{
             "id": n.id, "tipo": n.tipo, "titulo": n.titulo, "texto": n.texto, "ator": n.ator,
             "criado_em": n.criado_em, "vista": bool(n.vista), "lida": bool(n.lida), "destino": n.destino,
-            "card_id": n.card_id if n.card_id and pode_abrir(n.card_id) else None,
+            "card_id": n.card_id if n.card_id and ((n.painel_id or aqui), n.card_id) in abriveis else None,
+            "painel_id": n.painel_id or aqui,
+            "painel_nome": paineis[n.painel_id].nome if n.painel_id in paineis else None,
+            "painel_cor": paineis[n.painel_id].cor if n.painel_id in paineis else None,
         } for n in itens],
         **_contadores(db, current_user),
     }
@@ -88,7 +117,8 @@ def marcar_lidas(body: MarcarLidas, db: Session = Depends(get_db), current_user:
     if body.ids is not None:
         q = q.filter(NotificacaoDB.id.in_(body.ids))
     if body.card_id is not None:
-        q = q.filter(NotificacaoDB.card_id == body.card_id)  # abriu o card: os avisos dele estão lidos
+        # abriu o card: os avisos dele (deste painel) estão lidos
+        q = q.filter(NotificacaoDB.card_id == body.card_id, NotificacaoDB.painel_id == painel_da_sessao(db))
     q.filter((NotificacaoDB.lida == False) | (NotificacaoDB.vista == False)).update(  # noqa: E712
         {"lida": True, "vista": True}, synchronize_session=False)
     db.commit()

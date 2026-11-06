@@ -1,5 +1,5 @@
 """Auditoria e aviso de "não visto": o que gera log, o que acende o badge e o que não."""
-from database import SessionLocal
+from database import sessao_principal as SessionLocal
 from models import CardDB
 from tests.conftest import auth, create_user
 

@@ -1,6 +1,7 @@
 """Login, permissões do usuário logado e redefinição de senha.
 
-Rotas: /login, /logout, /me/permissions, /esqueci-senha, /redefinir-senha."""
+Rotas: /login, /logout, /me/permissions, /esqueci-senha, /redefinir-senha.
+Só /me/permissions é de painel; o resto mexe na conta (banco central)."""
 import hashlib
 import os
 import secrets
@@ -16,14 +17,16 @@ import notificacoes
 import relatorios_envio
 from audit import _mk_log
 
-from database import get_db
-from models import PedidoSenhaDB, TokenSenhaDB, UserDB
-from rbac import get_user_permissions
+from database import get_db, get_db_central, sessao_painel
+from membros import painel_da_sessao, paineis_da_conta
+from models import PainelDB, PedidoSenhaDB, TokenSenhaDB, UserDB
+from rbac import get_user_permissions, is_superadmin
 from routers import avisos
 from routers.users import pedidos_que_posso_atender, registrar_pedido_senha
 from schemas import EsqueciSenha, LoginRequest
 from security import (
-    check_rate_limit, checar_conta_travada, create_access_token, definir_senha, get_current_user, ip_do_cliente,
+    check_rate_limit, checar_conta_travada, create_access_token, definir_senha, eh_admin_do_site, get_conta,
+    get_current_user, ip_do_cliente,
     limpar_falhas_conta, registrar_falha_conta, senha_confere, validar_senha_nova,
 )
 
@@ -41,7 +44,7 @@ def _conta_do_login(db, termo):
 
 # entra com nome (ou e-mail) + senha e devolve o token — público
 @router.post("/login")
-def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
+def login(req: LoginRequest, request: Request, db: Session = Depends(get_db_central)):
     check_rate_limit(ip_do_cliente(request))  # trava força bruta por IP...
     user = _conta_do_login(db, req.nome)
     # ...e por conta: errar pelo nome ou pelo e-mail soma no mesmo limite
@@ -62,11 +65,15 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
     if db.query(PedidoSenhaDB).filter(PedidoSenhaDB.user_id == user.id).delete():
         db.commit()
 
+    # As permissões dependem do painel: a tela escolhe um e pede /me/permissions.
+    from routers.paineis import paineis_de
     return {
         "id": user.id,
         "nome": user.nome,
         "role": user.role,
-        "permissions": sorted(get_user_permissions(db, user.id)),
+        "admin_site": eh_admin_do_site(user),
+        "permissions": [],
+        "paineis": paineis_de(db, user),
         "senha_temporaria": user.senha_temporaria,
         "token": create_access_token(user),
     }
@@ -74,7 +81,7 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
 
 # Sair: derruba todos os tokens desta pessoa (inclusive de outras abas/aparelhos)
 @router.post("/logout")
-def logout(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
+def logout(db: Session = Depends(get_db_central), current_user: UserDB = Depends(get_conta)):
     current_user.sessao_versao = (current_user.sessao_versao or 0) + 1
     db.commit()
     return {"msg": "sessão encerrada"}
@@ -84,14 +91,19 @@ def logout(db: Session = Depends(get_db), current_user: UserDB = Depends(get_cur
 def minhas_permissoes(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     """O login entrega as permissões uma vez; a tela consulta isto na
     sincronização pra que um cargo dado ou tirado valha sem sair e entrar.
-    Qualquer logado."""
+    Qualquer membro do painel."""
+    painel = db.query(PainelDB).filter(PainelDB.id == painel_da_sessao(db)).first()
     return {
         "permissions": sorted(get_user_permissions(db, current_user.id)),
+        "painel": {"id": painel.id, "nome": painel.nome, "cor": painel.cor, "dono_id": painel.dono_id,
+                   "sou_superadmin": is_superadmin(db, current_user)},
+        "admin_site": eh_admin_do_site(current_user),
         # Pode ter sido renomeado por outra pessoa enquanto estava logado.
         "nome": current_user.nome,
         "pedidos_senha": len(pedidos_que_posso_atender(db, current_user)),
         "relatorios_nao_lidos": relatorios_envio.nao_lidos(db, current_user),
         "notificacoes_novas": avisos.novas(db, current_user),  # número do sininho
+        "nao_lidos_por_painel": avisos.nao_lidas_por_painel(db, current_user),  # bolinha de cada painel na barra
     }
 
 
@@ -111,7 +123,7 @@ def _hash_token(token):
 
 
 @router.post("/esqueci-senha")
-def esqueci_senha(req: EsqueciSenha, request: Request, db: Session = Depends(get_db)):
+def esqueci_senha(req: EsqueciSenha, request: Request, db: Session = Depends(get_db_central)):
     """Com e-mail cadastrado (e envio configurado), manda um link de
     redefinição; senão, registra o pedido pra quem pode trocar senhas.
     Aceita o usuário ou o e-mail. A resposta é sempre a mesma, pra não
@@ -144,7 +156,7 @@ def esqueci_senha(req: EsqueciSenha, request: Request, db: Session = Depends(get
 
 # troca a senha usando o token do link do e-mail — público
 @router.post("/redefinir-senha")
-def redefinir_senha(req: RedefinirSenha, request: Request, db: Session = Depends(get_db)):
+def redefinir_senha(req: RedefinirSenha, request: Request, db: Session = Depends(get_db_central)):
     check_rate_limit(ip_do_cliente(request))
     registro = db.query(TokenSenhaDB).filter(TokenSenhaDB.id == _hash_token(req.token)).first()
     user = db.query(UserDB).filter(UserDB.id == registro.user_id).first() if registro else None
@@ -156,7 +168,14 @@ def redefinir_senha(req: RedefinirSenha, request: Request, db: Session = Depends
     # link é de uso único: apaga todos os tokens e pedidos dessa pessoa
     db.query(TokenSenhaDB).filter(TokenSenhaDB.user_id == user.id).delete()
     db.query(PedidoSenhaDB).filter(PedidoSenhaDB.user_id == user.id).delete()
-    _mk_log(db, None, user.nome, user.nome, "senha_redefinida_por_email", alvo_tipo="usuario", alvo_id=user.id)
     db.commit()
+    # o log de auditoria é de cada painel: registra em todos os da pessoa
+    for painel_id in paineis_da_conta(db, user.id):
+        p = sessao_painel(painel_id)
+        try:
+            _mk_log(p, None, user.nome, user.nome, "senha_redefinida_por_email", alvo_tipo="usuario", alvo_id=user.id)
+            p.commit()
+        finally:
+            p.close()
     notificacoes.avisar_senha_alterada(user)
     return {"msg": "Senha redefinida. Entre com a nova senha."}

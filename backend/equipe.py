@@ -1,17 +1,17 @@
 """Hierarquia: chefe direto e subordinados (em cascata), e quem cada gestor
 pode ver da equipe.
 
-Cada pessoa tem no máximo um chefe direto (users.chefe_id). "Meus
+Cada pessoa tem no máximo um chefe direto por painel (membros.chefe_id). "Meus
 subordinados" são todos abaixo, em qualquer número de níveis. Quem está com
 ve_so_subordinados ligado só enxerga a si mesmo e os subordinados na Gestão,
 nos relatórios, no tempo do card e no resumo semanal."""
-from models import UserDB
+from models import MembroDB, UserDB
 
 
 def _filhos_por_chefe(db):
     """{chefe_id: [ids dos subordinados diretos]} de uma vez só."""
     mapa = {}
-    for uid, chefe in db.query(UserDB.id, UserDB.chefe_id).filter(UserDB.chefe_id != None).all():  # noqa: E711
+    for uid, chefe in db.query(MembroDB.user_id, MembroDB.chefe_id).filter(MembroDB.chefe_id != None).all():  # noqa: E711
         mapa.setdefault(chefe, []).append(uid)
     return mapa
 
@@ -30,14 +30,15 @@ def subordinados(db, user_id, _mapa=None):
 
 
 def tem_subordinados(db, user_id):
-    return db.query(UserDB.id).filter(UserDB.chefe_id == user_id).first() is not None
+    return db.query(MembroDB.user_id).filter(MembroDB.chefe_id == user_id).first() is not None
 
 
 def equipe_visivel(db, user, so_equipe=False):
     """None = vê todo mundo. Um set = só esses ids (ele mesmo + subordinados).
     Restringe quando a pessoa está limitada (ve_so_subordinados) ou quando ela
     mesma pediu o filtro "Só minha equipe" (`so_equipe`)."""
-    if user.ve_so_subordinados or so_equipe:
+    limitado = db.query(MembroDB.ve_so_subordinados).filter(MembroDB.user_id == user.id).scalar()
+    if limitado or so_equipe:
         return {user.id} | subordinados(db, user.id)
     return None
 

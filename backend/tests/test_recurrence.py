@@ -46,7 +46,7 @@ def _audit_log(client, token, card_id):
 def _force_due(card_id):
     """Joga o próximo reinício do card pro passado direto no banco, pra checagem
     de recorrência (que roda no GET) já tratar como vencido, sem esperar."""
-    from database import SessionLocal
+    from database import sessao_principal as SessionLocal
     from models import CardDB
 
     db = SessionLocal()

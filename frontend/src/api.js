@@ -1,5 +1,5 @@
-// Acesso ao backend: endereço da API, a sessão guardada na aba e o fetch que
-// já manda o token de login.
+// Acesso ao backend: endereço da API, a sessão guardada na aba, o painel
+// aberto e o fetch que já manda o token de login e o painel.
 
 // backend no mesmo host da página, porta 8095
 export const API = `http://${window.location.hostname}:8095`;
@@ -7,6 +7,8 @@ export const API = `http://${window.location.hostname}:8095`;
 // Onde a sessão fica (sessionStorage: some quando a aba fecha).
 export const CHAVE_TOKEN = 'kyndo_token';
 export const CHAVE_USUARIO = 'kyndo_user';
+// Painel aberto (3.0): fica no navegador, pra voltar no mesmo da última vez.
+const CHAVE_PAINEL = 'kyndo_painel';
 
 // Nome antigo do projeto: quem estava logado antes da troca não cai, a sessão
 // só muda de chave na primeira carga.
@@ -31,11 +33,29 @@ export const limparSessao = () => {
   sessionStorage.removeItem(CHAVE_TOKEN);
 };
 
-// fetch com o token da sessão; se o servidor responder 401, desloga
+// painel aberto: o servidor sabe por este cabeçalho em que painel cada chamada mexe
+export const lerPainel = () => {
+  try { return localStorage.getItem(CHAVE_PAINEL) || ''; } catch { return ''; }
+};
+export const escolherPainel = (id) => {
+  try {
+    if (id) localStorage.setItem(CHAVE_PAINEL, id);
+    else localStorage.removeItem(CHAVE_PAINEL);
+  } catch { /* storage bloqueado: fica só nesta carga */ }
+};
+// troca de painel: grava e recarrega a página (tudo da tela é do painel)
+export const abrirPainel = (id, extra = '') => {
+  escolherPainel(id);
+  window.location.href = `${window.location.pathname}${extra}`;
+};
+
+// fetch com o token da sessão e o painel aberto; se o servidor responder 401, desloga
 export const authFetch = (url, options = {}) => {
   const token = lerToken();
   const headers = { ...options.headers };
   if (token) headers['Authorization'] = `Bearer ${token}`;
+  const painel = lerPainel();
+  if (painel && !headers['X-Painel']) headers['X-Painel'] = painel;
   // FormData precisa que o navegador monte o próprio boundary do multipart —
   // nunca forçar JSON por cima, senão o upload chega ilegível no servidor.
   if (!headers['Content-Type'] && options.method !== 'GET' && !(options.body instanceof FormData)) {

@@ -27,7 +27,8 @@ from models import (
     RoleDB, SuggestionDB, TimeEntryDB, UserDB, UserNoteDB, UserRoleDB,
 )
 from rbac import PERMISSIONS, get_user_permissions, get_visible_column_ids, is_superadmin
-from renomear import renomear_usuario, validar_nome
+from membros import membro, membros_q, painel_da_sessao
+from renomear import propagar_renomeacao, renomear_usuario, validar_nome
 from routers.columns import coluna_de
 from routers.roles import (
     cargo_de, checar_atribuicao, checar_cargo_proprio, checar_colunas, checar_concessao, validar_troca_de_cargos,
@@ -736,7 +737,7 @@ def _checar_superadmin(ctx, alvo_ids_de_cargo):
 
 # desfaz criar/recuperar usuário: manda a conta pra lixeira se ela não foi usada
 def _desfazer_existencia_usuario(ctx):
-    user = ctx.db.query(UserDB).filter(UserDB.id == ctx.r.get("user_id")).first()
+    user = membro(ctx.db, ctx.r.get("user_id"))
     if user is None:
         raise Conflito("Este usuário já não existe mais.")
     if user.nome == "admin" or user.id == ctx.usuario.id:
@@ -751,8 +752,8 @@ def _desfazer_existencia_usuario(ctx):
         raise Conflito(f"A conta de {user.nome} foi alterada depois{quem}.")
     cargos = [v.role_id for v in ctx.db.query(UserRoleDB).filter(UserRoleDB.user_id == user.id).all()]
     _checar_superadmin(ctx, cargos)
-    if is_superadmin(ctx.db, user) and sum(1 for u in ctx.db.query(UserDB).all() if is_superadmin(ctx.db, u)) <= 1:
-        raise Conflito("É o único Superadmin do sistema.")
+    if is_superadmin(ctx.db, user) and sum(1 for u in membros_q(ctx.db).all() if is_superadmin(ctx.db, u)) <= 1:
+        raise Conflito("É o único Superadmin do painel.")
     lixeira_id = excluir_usuario(ctx.db, user, ctx.nome)
     ctx.mensagem = "O usuário foi para a lixeira."
     ctx.registrar(None, user.nome, "usuario_excluido", alvo_tipo="usuario", alvo_id=user.id,
@@ -762,7 +763,7 @@ def _desfazer_existencia_usuario(ctx):
 # volta o nome antigo do usuário (em todo lugar, via renomear.py)
 def _desfazer_renomeacao(ctx):
     r = ctx.r
-    user = ctx.db.query(UserDB).filter(UserDB.id == r["user_id"]).first()
+    user = membro(ctx.db, r["user_id"])
     if user is None:
         raise Conflito("Este usuário não existe mais (está na lixeira?).")
     quem = ctx.por_quem(alvo_id=user.id, filtro=lambda l: l.acao == "usuario_renomeado")
@@ -772,6 +773,7 @@ def _desfazer_renomeacao(ctx):
         raise Conflito("Só um Superadmin pode renomear outro Superadmin.")
     _regra(validar_nome, ctx.db, r["antes"], user.id)
     renomear_usuario(ctx.db, user, r["antes"])
+    propagar_renomeacao(painel_da_sessao(ctx.db), user.id, r["depois"], r["antes"])
     ctx.registrar(None, user.nome, "usuario_renomeado", alvo_tipo="usuario", alvo_id=user.id,
                   valor_antigo=r["depois"], valor_novo=r["antes"],
                   reversao={"user_id": user.id, "antes": r["depois"], "depois": r["antes"]})
@@ -781,7 +783,7 @@ def _desfazer_renomeacao(ctx):
 def _desfazer_email(ctx):
     from routers.emails import trocar_email, validar_email
     r = ctx.r
-    user = ctx.db.query(UserDB).filter(UserDB.id == r["user_id"]).first()
+    user = membro(ctx.db, r["user_id"])
     if user is None:
         raise Conflito("Este usuário não existe mais (está na lixeira?).")
     quem = ctx.por_quem(alvo_id=user.id, filtro=lambda l: l.acao == "email_alterado")
@@ -819,7 +821,7 @@ def _desfazer_exclusao_usuario(ctx):
 # volta os cargos que o usuário tinha (passando pelas mesmas regras do router de cargos)
 def _desfazer_cargos_do_usuario(ctx):
     r = ctx.r
-    user = ctx.db.query(UserDB).filter(UserDB.id == r["user_id"]).first()
+    user = membro(ctx.db, r["user_id"])
     if user is None:
         raise Conflito("Este usuário não existe mais.")
     atual = sorted(v.role_id for v in ctx.db.query(UserRoleDB).filter(UserRoleDB.user_id == user.id).all())

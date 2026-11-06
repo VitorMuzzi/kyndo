@@ -7,7 +7,7 @@ import pytest
 
 import email_envio
 import notificacoes
-from database import SessionLocal
+from database import sessao_principal as SessionLocal
 from models import UserDB
 from tests.conftest import auth, cargo_base, create_user, login
 from tests.test_reversao import _create_card, _desfazer, _put, _ultimo

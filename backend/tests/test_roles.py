@@ -208,7 +208,7 @@ def test_create_card_requires_permission_in_private_column(client, admin_token, 
 
 # Migração liga ver_etapas nos cargos antigos, mas respeita False explícito.
 def test_ver_etapas_backfill_defaults_legacy_roles_true_but_preserves_explicit_false(client, admin_token):
-    from database import SessionLocal
+    from database import sessao_principal as SessionLocal
     from models import RoleDB
     from migrations import _backfill_ver_etapas_permission
 
@@ -222,7 +222,12 @@ def test_ver_etapas_backfill_defaults_legacy_roles_true_but_preserves_explicit_f
     finally:
         db.close()
 
-    _backfill_ver_etapas_permission()
+    db = SessionLocal()
+    try:
+        _backfill_ver_etapas_permission(db)
+        db.commit()
+    finally:
+        db.close()
     roles = _roles_by_name(client, admin_token)
     assert roles["LegadoSemVerEtapas"]["permissoes"]["ver_etapas"] is True
 
@@ -234,7 +239,12 @@ def test_ver_etapas_backfill_defaults_legacy_roles_true_but_preserves_explicit_f
     finally:
         db2.close()
 
-    _backfill_ver_etapas_permission()  # não pode sobrescrever um False explícito
+    db = SessionLocal()
+    try:
+        _backfill_ver_etapas_permission(db)
+        db.commit()
+    finally:
+        db.close()  # não pode sobrescrever um False explícito
     roles2 = _roles_by_name(client, admin_token)
     assert roles2["LegadoSemVerEtapas"]["permissoes"]["ver_etapas"] is False
 

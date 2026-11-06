@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models import AtividadeDB, CardDB, ColumnDB, TimeEntryDB, UserDB
 from equipe import equipe_visivel, tem_subordinados
+from membros import dados_do_membro, membro, membros_q
 from rbac import get_visible_column_ids, require_permission
 from routers.tempo import _etapas_por_id
 
@@ -197,7 +198,7 @@ def visao_geral(inicio: Optional[str] = None, fim: Optional[str] = None, so_equi
     funcionarios = [
         {"user_id": u.id, "nome": u.nome, "segundos": seg_user.get(u.id, 0),
          "cards": len(cards_user.get(u.id, ())), "rodando": u.id in rodando_ids}
-        for u in db.query(UserDB).all() if da_equipe(u.id)
+        for u in membros_q(db).all() if da_equipe(u.id)
     ]
     funcionarios.sort(key=lambda f: (-f["segundos"], f["nome"].lower()))
 
@@ -217,7 +218,7 @@ def visao_geral(inicio: Optional[str] = None, fim: Optional[str] = None, so_equi
         "cards": andamento,
         # pra tela: mostra o filtro "Só minha equipe" e avisa quando a visão está limitada
         "equipe": {"tem_subordinados": tem_subordinados(db, current_user.id),
-                   "restrito": bool(current_user.ve_so_subordinados), "filtrando": equipe is not None},
+                   "restrito": bool(dados_do_membro(db, current_user.id).ve_so_subordinados), "filtrando": equipe is not None},
     }
 
 
@@ -225,7 +226,7 @@ def visao_geral(inicio: Optional[str] = None, fim: Optional[str] = None, so_equi
 @router.get("/gestao/funcionario/{user_id}")
 def ficha_funcionario(user_id: str, inicio: Optional[str] = None, fim: Optional[str] = None, db: Session = Depends(get_db),
                       current_user: UserDB = Depends(require_permission("acessar_gestao"))):
-    alvo = db.query(UserDB).filter(UserDB.id == user_id).first()
+    alvo = membro(db, user_id)
     equipe = equipe_visivel(db, current_user)
     # gestor limitado: ficha de quem não é da equipe dele "não existe"
     if not alvo or (equipe is not None and alvo.id not in equipe):

@@ -1,7 +1,7 @@
 """Relatório do dia: atividade registrada, texto salvo, envio pro gestor, conversa e agendamento."""
 from datetime import date, datetime, timedelta
 
-from database import SessionLocal
+from database import sessao_principal as SessionLocal
 from models import TimeEntryDB
 from tests.conftest import auth, create_user
 

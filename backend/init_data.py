@@ -1,18 +1,19 @@
-"""Dados iniciais (seed): o usuário admin e as 4 colunas padrão do quadro.
-Roda a cada subida do servidor (main.py), depois das migrações."""
+"""Dados iniciais (seed): a conta admin (administração do site) e, numa
+instalação nova, o primeiro painel. Roda a cada subida do servidor (main.py),
+depois das migrações."""
 import os
 import uuid
 
-from database import SessionLocal
-from models import ColumnDB, UserDB
+from database import PAINEL_PRINCIPAL, SessionCentral
+from models import PainelDB, UserDB
 from security import definir_senha, get_password_hash, verify_password
 
 SENHA_PADRAO_ADMIN = "admin"
 
 
 def init_db():
-    """Garante o admin (com senha segura) e cria as colunas se o quadro estiver vazio."""
-    db = SessionLocal()
+    """Garante o admin (com senha segura) e, se não houver painel nenhum, cria o primeiro."""
+    db = SessionCentral()
     # SUPERADMIN_PASSWORD no .env é a senha do admin. Sem ela, o admin nasce
     # com "admin" marcada como temporária, então a tela obriga a troca no
     # primeiro login.
@@ -35,14 +36,11 @@ def init_db():
             else:
                 admin.senha_temporaria = True
 
-    # Quadro novo: ideias (pública), a iniciar, andamento e concluído (as automáticas).
-    if db.query(ColumnDB).count() == 0:
-        cols = [
-            ColumnDB(id="col-1", titulo="IDEIAS DE PROJETOS", cor="#fef08a", ordem=0, publica=True),
-            ColumnDB(id="col-2", titulo="PROJETOS A SEREM INICIADOS", cor="#bfdbfe", ordem=1),
-            ColumnDB(id="col-3", titulo="EM ANDAMENTO", cor="#fecaca", ordem=2, auto_andamento=True),
-            ColumnDB(id="col-4", titulo="CONCLUÍDO", cor="#bbf7d0", ordem=3, auto_concluido=True),
-        ]
-        db.add_all(cols)
     db.commit()
+    admin_id = db.query(UserDB.id).filter(UserDB.nome == "admin").scalar()
+    sem_painel = db.query(PainelDB).count() == 0
     db.close()
+    # Instalação nova: o admin já começa com um painel (com cargos e colunas padrão).
+    if sem_painel:
+        from paineis import criar_painel
+        criar_painel("Principal", admin_id, painel_id=PAINEL_PRINCIPAL)

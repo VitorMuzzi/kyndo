@@ -1,12 +1,13 @@
 // Tela de Administração: abas Minha conta (todo mundo), Usuários, Cargos,
 // Log de Auditoria e E-mails — cada aba só aparece pra quem tem a permissão.
 import React, { useEffect, useState } from 'react';
-import { User, Users, Trash2, ScrollText, Shield, Lock, KeyRound, MoreHorizontal, ChevronDown, Pencil, Mail, UserCircle, Network, SlidersHorizontal } from 'lucide-react';
+import { User, Users, Trash2, ScrollText, Shield, Lock, KeyRound, MoreHorizontal, ChevronDown, Pencil, Mail, UserCircle, Network, SlidersHorizontal, LayoutGrid } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 import { hasPermission } from '../constants.jsx';
 import AuditLogPanel from './AuditLogPanel.jsx';
 import RolesPanel from './RolesPanel.jsx';
 import PermissoesPessoais from './PermissoesPessoais.jsx';
+import { AdicionarMembro, ConfigPainel } from './MembrosPainel.jsx';
 import MinhaConta from './MinhaConta.jsx';
 import ConfigEmails from './ConfigEmails.jsx';
 
@@ -180,7 +181,7 @@ function MenuAcoes({ itens }) {
   );
 }
 
-export default function AdminPanel({ user, currentUsers, refreshUsers }) {
+export default function AdminPanel({ user, currentUsers, refreshUsers, painel, onPainelSalvo }) {
   // permissões de quem está olhando
   const canManageUsers = hasPermission(user, 'gerenciar_usuarios');
   const canDeleteUsers = hasPermission(user, 'excluir_usuarios');
@@ -195,7 +196,8 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
   // (o servidor confere). O Superadmin fica de fora dessas travas.
   const eu = currentUsers.find(u => u.id === user.id);
   const meusCargos = (eu?.roles || []).map(r => r.id);
-  const souSuperadmin = user.role === 'superadmin' || (eu?.roles || []).some(r => r.protegido);
+  // Superadmin DESTE painel (o cargo protegido daqui); o admin do site não manda em painel por si só
+  const souSuperadmin = !!user.superadminDoPainel || (eu?.roles || []).some(r => r.protegido);
   // só dá/tira um cargo se tiver todas as permissões dele
   const possoRepassar = (role) => souSuperadmin
     || Object.entries(role.permissoes || {}).every(([k, v]) => !v || hasPermission(user, k));
@@ -284,12 +286,13 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
   };
 
   // exclui depois de confirmar
-  const deletarUsuario = async (id) => {
-    if (!window.confirm('Certeza que deseja excluir este usuário?')) return;
-    const res = await authFetch(`${API}/users/${id}`, { method: 'DELETE' });
+  // tira a pessoa deste painel (a conta dela continua, e ela segue nos outros painéis)
+  const deletarUsuario = async (u) => {
+    if (!window.confirm(`Tirar ${u.nome} deste painel? A conta continua existindo e dá para recuperar pelo log por 30 dias.`)) return;
+    const res = await authFetch(`${API}/users/${u.id}`, { method: 'DELETE' });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      setMsg(`Erro: ${data.detail || 'não foi possível excluir'}`);
+      setMsg(`Erro: ${data.detail || 'não foi possível tirar do painel'}`);
     }
     refreshUsers();
   };
@@ -317,6 +320,11 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
               <ScrollText size={16}/> Log de Auditoria
             </button>
           )}
+          {souSuperadmin && (
+            <button onClick={() => setAba('painel')} className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-colors ${aba === 'painel' ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'}`}>
+              <LayoutGrid size={16}/> Painel
+            </button>
+          )}
           {canConfigEmails && (
             <button onClick={() => setAba('emails')} className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-colors ${aba === 'emails' ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'}`}>
               <Mail size={16}/> E-mails
@@ -328,6 +336,10 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
         {aba === 'conta' ? (
           <div className="p-8">
             <MinhaConta user={user}/>
+          </div>
+        ) : aba === 'painel' && souSuperadmin ? (
+          <div className="p-8">
+            <ConfigPainel key={painel?.id} painel={painel} onSalvo={onPainelSalvo}/>
           </div>
         ) : aba === 'emails' && canConfigEmails ? (
           <div className="p-8">
@@ -381,7 +393,8 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
           {/* formulário de novo usuário */}
           {canManageUsers && (
             <div className="bg-slate-800 p-6 rounded-xl border border-slate-700">
-              <h3 className="text-lg font-bold text-slate-100 mb-4 flex items-center gap-2"><User size={20}/> Novo Usuário</h3>
+              <h3 className="text-lg font-bold text-slate-100 mb-1 flex items-center gap-2"><User size={20}/> Nova conta</h3>
+              <p className="text-xs text-slate-400 mb-4">Para quem ainda não usa o Kyndo. A pessoa já entra neste painel.</p>
               {msg && <div className="mb-4 text-sm font-bold text-emerald-400 bg-emerald-500/10 p-2 rounded">{msg}</div>}
               <form onSubmit={criarUsuario} className="space-y-4">
                 <div>
@@ -417,14 +430,20 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
                   <p className="mt-1.5 text-xs text-slate-500">Escolha pelo menos um. Sem cargo a pessoa entra mas não vê nenhuma coluna.</p>
                 </div>
                 <button type="submit" disabled={novosCargos.length === 0}
-                  className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-2 rounded-lg transition-colors">Criar Usuário</button>
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-2 rounded-lg transition-colors">Criar conta</button>
               </form>
+            </div>
+          )}
+          {/* quem já tem conta (em outro painel) entra por aqui */}
+          {canManageUsers && (
+            <div className="md:col-start-1">
+              <AdicionarMembro rolesDisponiveis={rolesDisponiveis} possoRepassar={possoRepassar} onAdicionado={refreshUsers}/>
             </div>
           )}
 
           {/* lista de usuários */}
           <div>
-            <h3 className="text-lg font-bold text-slate-100 mb-4 flex items-center gap-2"><Users size={20}/> Usuários Cadastrados</h3>
+            <h3 className="text-lg font-bold text-slate-100 mb-4 flex items-center gap-2"><Users size={20}/> Pessoas neste painel</h3>
             <div className="space-y-2">
               {currentUsers.map(u => {
                 const isProtected = (u.roles || []).some(r => r.protegido);
@@ -448,7 +467,7 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
                   podeTrocarSenha && { rotulo: 'Definir senha', icone: KeyRound, acao: () => abrirEdicao(u, 'senha') },
                   podeTrocarSenha && { rotulo: 'E-mail', icone: Mail, acao: () => abrirEdicao(u, 'email') },
                   podeRenomear && { rotulo: 'Renomear', icone: Pencil, acao: () => abrirEdicao(u, 'nome') },
-                  canDeleteUsers && !isProtected && u.id !== user.id && { rotulo: 'Excluir', icone: Trash2, perigo: true, acao: () => deletarUsuario(u.id) },
+                  canDeleteUsers && !isProtected && u.id !== user.id && { rotulo: 'Tirar do painel', icone: Trash2, perigo: true, acao: () => deletarUsuario(u) },
                 ].filter(Boolean);
                 return (
                   <div key={u.id} className="px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl shadow-sm">

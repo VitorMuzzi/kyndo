@@ -149,7 +149,7 @@ def test_forgot_password_request_cleared_by_login_or_dismiss(client, admin_token
 # Nome com espaço sobrando ("lucas ") vira "lucas" na subida, em todo lugar,
 # e o card que já guardava "lucas" passa a apontar pra mesma pessoa.
 def test_trailing_space_in_user_name_is_cleaned_everywhere(client, admin_token):
-    from database import SessionLocal
+    from database import sessao_principal as SessionLocal
     from migrations import _tirar_espacos_dos_nomes
     from models import CardDB, UserDB
     from tests.test_reversao import _create_card
@@ -162,7 +162,11 @@ def test_trailing_space_in_user_name_is_cleaned_everywhere(client, admin_token):
         db.commit()
     finally:
         db.close()
-    _tirar_espacos_dos_nomes()
+    db = SessionLocal()
+    try:
+        _tirar_espacos_dos_nomes(db)
+    finally:
+        db.close()
     nomes = [u["nome"] for u in client.get("/users", headers=auth(admin_token)).json()]
     assert "espaco_sobrando" in nomes and "espaco_sobrando " not in nomes
     salvo = next(c for c in client.get("/cards", headers=auth(admin_token)).json() if c["id"] == card["id"])

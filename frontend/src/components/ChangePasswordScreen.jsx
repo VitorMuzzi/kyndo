@@ -16,7 +16,8 @@ export default function ChangePasswordScreen({ user, onPasswordChanged }) {
     if (novaSenha.length < 8) { setErro('A senha deve ter pelo menos 8 caracteres.'); return; }
 
     try {
-      const res = await authFetch(`${API}/users/${user.id}/password`, {
+      // rota da conta (fora de painel): vale até pra quem ainda não está em painel nenhum
+      const res = await authFetch(`${API}/conta/senha`, {
         method: 'PUT',
         body: JSON.stringify({ nova_senha: novaSenha }),
       });

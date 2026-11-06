@@ -1,5 +1,5 @@
 """Cronômetro dos cards: iniciar/parar, tempo por etapa e por pessoa, filtros e permissões."""
-from database import SessionLocal
+from database import sessao_principal as SessionLocal
 from models import TimeEntryDB
 from tests.conftest import auth, create_user
 
@@ -207,8 +207,8 @@ def test_merge_moves_time_entries_to_destination(client, admin_token):
 
 # Superadmin já ganha as permissões novas (ver_tempo_equipe).
 def test_superadmin_gets_permissions_added_later(client):
-    r = client.post("/login", json={"nome": "admin", "senha": "admin"})
-    assert "ver_tempo_equipe" in r.json()["permissions"]
+    from tests.conftest import login
+    assert "ver_tempo_equipe" in login(client, "admin", "admin")["permissions"]
 
 
 # Grava um registro de tempo encerrado direto no banco.

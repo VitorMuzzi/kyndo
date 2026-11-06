@@ -1,7 +1,7 @@
 """Tela de Gestão: horas por funcionário, quem está trabalhando agora, andamento dos cards."""
 from datetime import date, datetime, timedelta
 
-from database import SessionLocal
+from database import sessao_principal as SessionLocal
 from models import TimeEntryDB
 from tests.conftest import auth, create_user
 

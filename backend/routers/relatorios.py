@@ -32,6 +32,7 @@ from models import (
 from routers.gestao import _sobreposicao
 from routers.tempo import _etapas_por_id
 from equipe import equipe_visivel, ve_pessoa
+from membros import membro, membros_q
 from security import get_current_user
 
 router = APIRouter()
@@ -181,7 +182,7 @@ def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
 
 # id -> nome de todos os usuários
 def _nomes(db):
-    return {u.id: u.nome for u in db.query(UserDB).all()}
+    return {u.id: u.nome for u in membros_q(db).all()}
 
 
 # confere os destinatários: pelo menos um, e só gestores (quem tem acesso à Gestão)
@@ -443,8 +444,8 @@ def mandar_mensagem(corpo: MensagemRelatorio, db: Session = Depends(get_db),
         raise HTTPException(status_code=403, detail="Essa conversa não é sua.")
     if not relatorios_envio.participantes(db, corpo.autor_id, corpo.data, corpo.gestor_id):
         raise HTTPException(status_code=404, detail="Esse relatório não foi enviado a esse gestor.")
-    autor = db.query(UserDB).filter(UserDB.id == corpo.autor_id).first()
-    gestor = db.query(UserDB).filter(UserDB.id == corpo.gestor_id).first()
+    autor = membro(db, corpo.autor_id)
+    gestor = membro(db, corpo.gestor_id)
     if not autor or not gestor:
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
     relatorios_envio.responder(db, autor, corpo.data, gestor, current_user, texto)

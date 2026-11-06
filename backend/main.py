@@ -1,7 +1,7 @@
 """Ponto de entrada da API do Kyndo (uvicorn main:app).
 
-Carrega o .env, roda as migrações e o seed, limpa a lixeira vencida, liga o
-agendador de e-mails/relatórios e registra todos os routers."""
+Carrega o .env, roda as migrações e o seed, limpa a lixeira vencida de cada
+painel, liga o agendador de e-mails/relatórios e registra todos os routers."""
 import os
 
 from dotenv import load_dotenv
@@ -19,25 +19,25 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from init_data import init_db
-from migrations import assign_default_user_roles, run_migrations
-from routers import atividades, attachments, audit, auth, avisos, cards, columns, drawings, emails, gestao, github, metrics, notes, relatorios, roles, suggestions, tempo, users
+from migrations import run_migrations
+from routers import atividades, attachments, audit, auth, avisos, cards, columns, drawings, emails, gestao, github, metrics, notes, paineis, relatorios, roles, suggestions, tempo, users
 
-# Ordem importa: esquema/migrações → admin e colunas padrão → cargos dos usuários
-# (assign_default_user_roles precisa do admin já criado pelo init_db).
+# Ordem importa: bancos/migrações → conta admin e primeiro painel.
 run_migrations()
 init_db()
-assign_default_user_roles()
 
 
 def _purgar_lixeira_na_subida():
-    """Apaga de vez o que passou do prazo na lixeira, toda vez que o servidor sobe."""
-    from database import SessionLocal
+    """Apaga de vez o que passou do prazo na lixeira de cada painel, toda vez que o servidor sobe."""
+    from database import sessao_painel
     from lixeira import purgar_lixeira
-    db = SessionLocal()
-    try:
-        purgar_lixeira(db)
-    finally:
-        db.close()
+    from paineis import ids_dos_paineis
+    for painel_id in ids_dos_paineis():
+        db = sessao_painel(painel_id)
+        try:
+            purgar_lixeira(db)
+        finally:
+            db.close()
 
 
 _purgar_lixeira_na_subida()
@@ -46,9 +46,8 @@ _purgar_lixeira_na_subida()
 if os.getenv("KYNDO_AGENDADOR", "1") != "0":
     # Resumos/avisos por e-mail (não faz nada sem SMTP configurado) e envios
     # agendados de relatório (esses rodam mesmo sem SMTP).
-    from database import SessionLocal
     from notificacoes import iniciar_agendador
-    iniciar_agendador(SessionLocal)
+    iniciar_agendador()
 
 # /docs, /redoc e /openapi.json entregam o mapa da API inteira: só ligam com
 # KYNDO_DOCS=1 no .env (pra desenvolver), nunca no servidor público.
@@ -87,6 +86,7 @@ async def protecoes_basicas(request, call_next):
 
 # Cada router fica em routers/<nome>.py, com seus próprios endpoints.
 app.include_router(auth.router)
+app.include_router(paineis.router)
 app.include_router(users.router)
 app.include_router(columns.router)
 app.include_router(cards.router)

@@ -1,25 +1,66 @@
 """Tabelas do banco (SQLAlchemy). Uma classe por tabela.
 
+Desde a 3.0 há dois tipos (ver database.py): as do banco CENTRAL (herdam de
+BaseConta e têm schema "central": contas, painéis, membros, notas, desenhos,
+sininho) e as de cada PAINEL (herdam de Base: o resto).
+
 Datas ficam como texto (ISO, salvo onde está anotado outro formato) e listas
 /dicionários em colunas JSON. Cards guardam pessoas pelo NOME (autor,
 responsáveis), não pelo id — renomear usuário precisa atualizar os cards."""
 from sqlalchemy import Column, String, Boolean, Integer, JSON
 
-from database import Base
+from database import SCHEMA_CENTRAL, Base, BaseConta
 
 
-class UserDB(Base):
-    """Pessoa que entra no Kyndo."""
+# ============================================================ banco central
+
+class UserDB(BaseConta):
+    """Conta de uma pessoa: vale pra todos os painéis em que ela participa."""
     __tablename__ = "users"
+    __table_args__ = SCHEMA_CENTRAL
     id = Column(String, primary_key=True, index=True)
     nome = Column(String, unique=True, index=True)  # também é o login
     senha = Column(String)  # hash bcrypt, nunca a senha pura
-    role = Column(String)  # legado (user/admin/superadmin); permissões de verdade vêm dos cargos (user_roles)
+    # "superadmin" = administração do site (cria contas, vê a lista de painéis).
+    # Outros valores são legado; as permissões de verdade vêm dos cargos de cada painel.
+    role = Column(String)
     senha_temporaria = Column(Boolean, default=False)  # obriga trocar a senha no próximo login
     senha_versao = Column(Integer, default=0)  # sobe a cada troca de senha; token com versão diferente é recusado
     sessao_versao = Column(Integer, default=0)  # sobe no "Sair": derruba os tokens já emitidos dessa pessoa
     email = Column(String, nullable=True, index=True)  # minúsculo; único (conferido em routers/emails.py)
     email_prefs = Column(JSON, nullable=True)  # {tipo de aviso: bool}; ausente = ligado — ver notificacoes.py
+
+
+class PainelDB(BaseConta):
+    """Painel: um quadro separado, com cards, colunas, cargos e membros próprios
+    (como um servidor do Discord). Os dados dele ficam em dados/paineis/<id>.db."""
+    __tablename__ = "paineis"
+    __table_args__ = SCHEMA_CENTRAL
+    id = Column(String, primary_key=True)
+    nome = Column(String)
+    cor = Column(String, default="#10b981")
+    dono_id = Column(String, index=True)  # quem criou (ou recebeu a posse); tem o cargo Superadmin do painel
+    criado_em = Column(String)
+
+
+class MembroPainelDB(BaseConta):
+    """Índice central de quem participa de qual painel (pra listar "meus
+    painéis" sem abrir cada banco). O detalhe do membro (chefe, permissões)
+    fica no banco do painel, em MembroDB — os dois andam juntos (membros.py)."""
+    __tablename__ = "membros_painel"
+    __table_args__ = SCHEMA_CENTRAL
+    painel_id = Column(String, primary_key=True, index=True)
+    user_id = Column(String, primary_key=True, index=True)
+    entrou_em = Column(String)
+
+
+# ============================================================ banco de cada painel
+
+class MembroDB(Base):
+    """Quem participa deste painel, e o que é só daqui: chefe e permissões pessoais."""
+    __tablename__ = "membros"
+    user_id = Column(String, primary_key=True, index=True)
+    entrou_em = Column(String)
     # Hierarquia (equipe.py): chefe direto; os subordinados são quem aponta pra cá, em cascata.
     chefe_id = Column(String, nullable=True, index=True)
     ve_so_subordinados = Column(Boolean, default=False)  # gestor limitado à própria equipe (Gestão, relatórios, tempo)
@@ -189,16 +230,19 @@ class TimeEntryDB(Base):
     fim = Column(String, nullable=True)  # ISO; nulo = ainda rodando
 
 
-class NoteDB(Base):
+class NoteDB(BaseConta):
     """Legado: uma nota única por pessoa, de antes das várias notas (user_notes). Nada mais usa."""
     __tablename__ = "notes"
+    __table_args__ = SCHEMA_CENTRAL
     user_id = Column(String, primary_key=True, index=True)
     conteudo = Column(String, default="")
 
 
-class UserNoteDB(Base):
-    """Nota pessoal (texto ou canvas), opcionalmente ligada a um card e compartilhada."""
+class UserNoteDB(BaseConta):
+    """Nota pessoal (texto ou canvas), opcionalmente ligada a um card e compartilhada.
+    É da pessoa, não do painel: aparece em qualquer painel."""
     __tablename__ = "user_notes"
+    __table_args__ = SCHEMA_CENTRAL
     id = Column(String, primary_key=True, index=True)
     user_id = Column(String, index=True)  # dono
     titulo = Column(String, default="Nova Nota")
@@ -211,9 +255,10 @@ class UserNoteDB(Base):
     compartilhado_com = Column(JSON, default=list)  # [{user_id, nivel: 'ver' | 'editar'}]
 
 
-class DrawingDB(Base):
+class DrawingDB(BaseConta):
     """Desenho livre (quadro de rabiscos) de uma pessoa; mesmo esquema de compartilhar das notas."""
     __tablename__ = "drawings"
+    __table_args__ = SCHEMA_CENTRAL
     id = Column(String, primary_key=True, index=True)
     user_id = Column(String, index=True)  # dono
     titulo = Column(String, default="Novo Desenho")
@@ -224,21 +269,23 @@ class DrawingDB(Base):
     compartilhado_com = Column(JSON, default=list)
 
 
-class PedidoSenhaDB(Base):
+class PedidoSenhaDB(BaseConta):
     """Pedido de "esqueci a senha". Não há e-mail no sistema, então o pedido fica
     esperando alguém com trocar_senha_outros definir uma senha temporária.
     Sai daqui quando a senha muda (por qualquer um) ou a pessoa entra.
     (Com SMTP configurado e e-mail na conta, o caminho é o link — TokenSenhaDB.)"""
     __tablename__ = "pedidos_senha"
+    __table_args__ = SCHEMA_CENTRAL
     id = Column(String, primary_key=True, index=True)
     user_id = Column(String, index=True)
     criado_em = Column(String)
 
 
-class TokenSenhaDB(Base):
+class TokenSenhaDB(BaseConta):
     """Link de "esqueci a senha" enviado por e-mail. Guarda só o hash do
     token (quem lê o banco não consegue usar o link); vale 1 hora e uma vez."""
     __tablename__ = "tokens_senha"
+    __table_args__ = SCHEMA_CENTRAL
     id = Column(String, primary_key=True, index=True)  # sha256 do token
     user_id = Column(String, index=True)
     criado_em = Column(String)
@@ -259,12 +306,14 @@ class CardSeguidorDB(Base):
     user_id = Column(String, primary_key=True, index=True)
 
 
-class NotificacaoDB(Base):
+class NotificacaoDB(BaseConta):
     """Aviso que aparece no sininho do topo, um por pessoa por acontecimento.
     Mesmo aviso do e-mail (mesmas preferências), mas não depende de e-mail."""
     __tablename__ = "notificacoes"
+    __table_args__ = SCHEMA_CENTRAL
     id = Column(String, primary_key=True)
     user_id = Column(String, index=True)
+    painel_id = Column(String, nullable=True, index=True)  # de qual painel veio (o sininho junta todos)
     tipo = Column(String)  # chave de notificacoes.TIPOS ("card" quando junta vários)
     titulo = Column(String)
     texto = Column(String, default="")  # linhas separadas por \n

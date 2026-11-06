@@ -6,7 +6,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
 import { Plus, MoreHorizontal, Lock, Unlock, Calendar, RefreshCw, Maximize2, Minimize2, MessageSquare, Search, Menu } from 'lucide-react';
 
-import { API, CHAVE_TOKEN, CHAVE_USUARIO, authFetch, encerrarSessao, guardarSessao } from './api.js';
+import { API, CHAVE_TOKEN, CHAVE_USUARIO, abrirPainel, authFetch, encerrarSessao, escolherPainel, guardarSessao, lerPainel } from './api.js';
 import { APP_VERSION, PRIORIDADES_BADGE, PRIORIDADE_CARD_STYLE, formatarData, hasPermission, userColor, GitHubIcon, TELAS, TELA_CONFIG, ehLinkGithub } from './constants.jsx';
 
 import LoginScreen from './components/LoginScreen.jsx';
@@ -27,6 +27,8 @@ import DashboardView from './components/DashboardView.jsx';
 import GestaoView from './components/GestaoView.jsx';
 import RelatoriosView from './components/RelatoriosView.jsx';
 import Sidebar from './components/Sidebar.jsx';
+import TrilhoPaineis from './components/TrilhoPaineis.jsx';
+import SemPainel from './components/SemPainel.jsx';
 import SearchModal from './components/SearchModal.jsx';
 
 
@@ -47,6 +49,11 @@ export default function App() {
   const [pedidosSenha, setPedidosSenha] = useState(0);  // "esqueci a senha" esperando quem pode atender
   const [relatoriosNaoLidos, setRelatoriosNaoLidos] = useState(0);  // relatórios recebidos e respostas novas
   const [avisosNovos, setAvisosNovos] = useState(0);  // número vermelho do sininho (avisos ainda não vistos)
+  // Painéis (3.0): a lista da pessoa, o aberto (id, nome, cor, se sou Superadmin
+  // dele) e quantos avisos não lidos cada um tem (bolinha na barra da esquerda).
+  const [paineis, setPaineis] = useState(null);  // null = ainda não carregou
+  const [painel, setPainel] = useState(null);
+  const [naoLidosPorPainel, setNaoLidosPorPainel] = useState({});
   // Link de relatório vindo de e-mail: ?relatorio_de=<pessoa>&dia=<data> (gestor) ou ?meu_relatorio=<data>.
   const [relatorioDoLink, setRelatorioDoLink] = useState(() => {
     const q = new URLSearchParams(window.location.search);
@@ -207,13 +214,28 @@ export default function App() {
   }, [user, currentScreen]);
 
   // ============================================================ sessão e sincronização
+  // Escolhe o painel a abrir: o do link (?painel=), o da última vez, ou o primeiro.
+  const definirPaineis = (lista) => {
+    const ids = lista.map(p => p.id);
+    const doLink = new URLSearchParams(window.location.search).get('painel');
+    const id = [doLink, lerPainel()].find(x => x && ids.includes(x)) || ids[0] || '';
+    escolherPainel(id);
+    setPaineis(lista);
+  };
+  const carregarPaineis = async () => {
+    const res = await authFetch(`${API}/paineis`);
+    if (res.ok) definirPaineis(await res.json());
+  };
+  // painel novo: entra nele
+  const aoCriarPainel = (p) => abrirPainel(p.id);
+
   // Ao carregar a página, retoma a sessão salva (ou manda pro login)
   useEffect(() => {
     // Link de "criar nova senha" do e-mail: vai pro login, que mostra o formulário.
     if (new URLSearchParams(window.location.search).has('redefinir')) { handleLogout(); return; }
     const savedUser = sessionStorage.getItem(CHAVE_USUARIO);
     const token     = sessionStorage.getItem(CHAVE_TOKEN);
-    if (savedUser && token) { setUser(JSON.parse(savedUser)); setCurrentScreen('board'); }
+    if (savedUser && token) { setUser(JSON.parse(savedUser)); setCurrentScreen('board'); carregarPaineis(); }
     else handleLogout();
   }, []);
 
@@ -226,7 +248,7 @@ export default function App() {
   // Puxa colunas, cards, usuários, cronômetro e permissões do servidor.
   // Não roda durante arrasto nem logo depois de uma mudança local.
   const sync = async () => {
-    if (!user || currentScreen !== 'board' || isDragging.current || Date.now() < syncBlockedUntil.current) return;
+    if (!user || currentScreen !== 'board' || !paineis?.length || isDragging.current || Date.now() < syncBlockedUntil.current) return;
     setIsSyncing(true);
     try {
       const [cRes, kRes, uRes] = await Promise.all([
@@ -247,15 +269,27 @@ export default function App() {
       // Cargo dado ou tirado vale sem sair e entrar: as permissões do login
       // ficariam congeladas na sessão até o próximo login.
       const pRes = await authFetch(`${API}/me/permissions`);
+      // Saiu do painel (ou ele foi apagado) enquanto estava aberto: vai pra outro.
+      if (pRes.status === 403 || pRes.status === 404) {
+        escolherPainel('');
+        const lista = await authFetch(`${API}/paineis`).then(r => (r.ok ? r.json() : []));
+        abrirPainel(lista[0]?.id || '');
+        return;
+      }
       if (pRes.ok) {
-        const { permissions, nome, pedidos_senha, relatorios_nao_lidos, notificacoes_novas } = await pRes.json();
+        const { permissions, nome, pedidos_senha, relatorios_nao_lidos, notificacoes_novas, painel: aberto, nao_lidos_por_painel } = await pRes.json();
+        setPainel(aberto || null);
+        setNaoLidosPorPainel(nao_lidos_por_painel || {});
         setPedidosSenha(pedidos_senha || 0);
         setAvisosNovos(notificacoes_novas || 0);
         setRelatoriosNaoLidos(relatorios_nao_lidos || 0);
         setUser(u => {
           // O nome também pode mudar: alguém renomeou esta conta.
-          if (!u || (JSON.stringify(u.permissions || []) === JSON.stringify(permissions) && (!nome || u.nome === nome))) return u;
-          const atualizado = { ...u, permissions, nome: nome || u.nome };
+          // superadminDoPainel: tem o cargo Superadmin NESTE painel (dono, por exemplo)
+          const superPainel = !!aberto?.sou_superadmin;
+          if (!u || (JSON.stringify(u.permissions || []) === JSON.stringify(permissions) && (!nome || u.nome === nome)
+            && u.superadminDoPainel === superPainel)) return u;
+          const atualizado = { ...u, permissions, nome: nome || u.nome, superadminDoPainel: superPainel };
           guardarSessao({ usuario: atualizado });
           return atualizado;
         });
@@ -276,6 +310,14 @@ export default function App() {
     if (cards[id]) { setActiveView('board'); setModal({ card: cards[id], status: cards[id].status }); }
   }, [cards]);
 
+  // ?tela=relatorios (aviso de outro painel no sininho): abre essa tela
+  useEffect(() => {
+    const tela = new URLSearchParams(window.location.search).get('tela');
+    if (!tela || !user || currentScreen !== 'board') return;
+    window.history.replaceState(window.history.state, '', window.location.pathname);
+    if (tela === TELA_CONFIG.key || TELAS.some(t => t.key === tela)) setActiveView(tela);
+  }, [user, currentScreen]);
+
   // Link de relatório do e-mail: limpa a URL e vai pra tela de Relatórios
   useEffect(() => {
     if (!relatorioDoLink || !user || currentScreen !== 'board') return;
@@ -284,12 +326,12 @@ export default function App() {
   }, [relatorioDoLink, user, currentScreen]);
 
   // sincroniza ao entrar e depois a cada 10s
-  useEffect(() => { if (user && currentScreen === 'board') sync(); }, [user, currentScreen]);
+  useEffect(() => { if (user && currentScreen === 'board') sync(); }, [user, currentScreen, paineis]);
   useEffect(() => {
-    if (!user || currentScreen !== 'board') return;
+    if (!user || currentScreen !== 'board' || !paineis?.length) return;
     const t = setInterval(sync, 10000);
     return () => clearInterval(t);
-  }, [user, currentScreen]);
+  }, [user, currentScreen, paineis]);
 
   // acompanha entrar/sair da tela cheia (inclusive pelo Esc)
   useEffect(() => {
@@ -308,6 +350,7 @@ export default function App() {
   // senha temporária obriga a trocar antes de entrar no quadro
   const handleLogin = (loggedUser) => {
     guardarSessao({ token: loggedUser.token });
+    definirPaineis(loggedUser.paineis || []);
     if (loggedUser.senha_temporaria) {
       setUser(loggedUser); setCurrentScreen('change_password');
     } else {
@@ -318,6 +361,7 @@ export default function App() {
   };
 
   const handlePasswordChanged = () => {
+    if (!paineis) carregarPaineis();
     const updated = { ...user, senha_temporaria: false };
     setUser(updated);
     guardarSessao({ usuario: updated });
@@ -328,6 +372,8 @@ export default function App() {
   const handleLogout = () => {
     setUser(null);
     setCronometro(null);
+    setPaineis(null);
+    setPainel(null);
     encerrarSessao();
     setCurrentScreen('login');
   };
@@ -516,6 +562,8 @@ export default function App() {
   // ============================================================ telas antes do quadro
   if (!user || currentScreen === 'login') return <LoginScreen onLogin={handleLogin} />;
   if (currentScreen === 'change_password') return <ChangePasswordScreen user={user} onPasswordChanged={handlePasswordChanged} />;
+  if (paineis === null) return <div className="h-[100dvh] bg-slate-950"/>;  // carregando os painéis
+  if (paineis.length === 0) return <SemPainel user={user} onCriado={aoCriarPainel} onSair={handleLogout}/>;
 
   // ============================================================ dados derivados pra renderizar
   const canManageColumns = hasPermission(user, 'gerenciar_colunas');
@@ -544,7 +592,13 @@ export default function App() {
     telas, ativa: activeView, onSelecionar: selecionarTela, user, pedidosSenha, onSair: handleLogout,
     pontos: { relatorios: relatoriosNaoLidos },
     recolhido: menuRecolhido, onAlternarRecolhido: () => setMenuRecolhido(r => !r),
+    painel: painel || paineis.find(p => p.id === lerPainel()),
   };
+  // barra de painéis (a mesma no computador e na gaveta)
+  const trilho = (
+    <TrilhoPaineis paineis={paineis} atual={lerPainel()} naoLidos={naoLidosPorPainel}
+      onAbrir={(id) => abrirPainel(id)} onCriado={aoCriarPainel}/>
+  );
 
 
   // abre um card pelo id (menções, cronômetro flutuante...)
@@ -621,12 +675,13 @@ export default function App() {
       />
 
       {/* Menu lateral: fixo no computador, gaveta no celular */}
-      <aside className="hidden md:block h-full shrink-0">
+      <aside className="hidden md:flex h-full shrink-0">
+        {trilho}
         <Sidebar {...propsMenu}/>
       </aside>
       {menuAberto && (
         <div className="md:hidden fixed inset-0 z-[150] flex">
-          <div className="h-full shrink-0"><Sidebar {...propsMenu} gaveta onFecharGaveta={() => setMenuAberto(false)}/></div>
+          <div className="h-full shrink-0 flex">{trilho}<Sidebar {...propsMenu} gaveta onFecharGaveta={() => setMenuAberto(false)}/></div>
           <div className="flex-1 bg-black/60" onClick={() => setMenuAberto(false)}/>
         </div>
       )}
@@ -662,7 +717,7 @@ export default function App() {
         })()}
 
         {/* sininho: avisos da pessoa + novidades das versões */}
-        <Sininho user={user} novas={avisosNovos} onNovas={setAvisosNovos}
+        <Sininho user={user} novas={avisosNovos} onNovas={setAvisosNovos} painelAtual={lerPainel()} variosPaineis={paineis.length > 1}
           onAbrirCard={onNavigateToCard} onAbrirTela={selecionarTela}/>
 
         <button onClick={sync} className="flex items-center justify-center p-2 bg-white/10 hover:bg-white/20 rounded-xl text-white border border-white/10 transition-colors" title="Atualizar">
@@ -685,7 +740,8 @@ export default function App() {
       {/* Outras telas (não-Quadro): cada uma ocupa a área inteira */}
       {activeView === 'config' && (
         <div className="absolute inset-0">
-          <AdminPanel user={user} currentUsers={allUsers} refreshUsers={fetchUsers} />
+          <AdminPanel user={user} currentUsers={allUsers} refreshUsers={fetchUsers} painel={painel}
+            onPainelSalvo={(p) => { setPainel(x => ({ ...x, ...p })); setPaineis(l => l.map(y => (y.id === p.id ? { ...y, ...p } : y))); }}/>
         </div>
       )}
       {activeView === 'cronograma' && (

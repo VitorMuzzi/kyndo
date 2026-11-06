@@ -8,8 +8,11 @@ env/
 __pycache__/
 *.pyc
 
-# Banco de Dados (NUNCA SUBIR)
+# Banco de Dados (NUNCA SUBIR) — desde a 3.0 ficam em dados/ (central + um por painel)
 demandas.db
+dados/
+dados_demo/
+*.db
 *.sqlite3
 
 # Anexos de cards (arquivos enviados pelos usuários — NUNCA SUBIR)

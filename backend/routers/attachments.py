@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from attachment_storage import MAX_UPLOAD_BYTES, UPLOAD_DIR
+from attachment_storage import MAX_UPLOAD_BYTES, pasta_de_anexos
 from audit import _mk_log
 from database import get_db
 import notificacoes
@@ -59,7 +59,8 @@ async def upload_attachment(card_id: str, file: UploadFile = File(...), db: Sess
         raise HTTPException(status_code=404, detail="Card não encontrado")
     _assert_card_visible(db, current_user, db_card)
 
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    pasta = pasta_de_anexos(db.info.get("painel_id"))
+    os.makedirs(pasta, exist_ok=True)
     # O nome no disco nunca é o que o cliente mandou: evita path traversal e
     # colisão. Só a extensão é mantida (cortada, caso venha algo absurdo tipo
     # uma "extensão" de 300 caracteres).
@@ -67,7 +68,7 @@ async def upload_attachment(card_id: str, file: UploadFile = File(...), db: Sess
     if not re.fullmatch(r"\.[A-Za-z0-9]{1,10}", ext):
         ext = ""  # extensão estranha ("a:b", espaço, ponto solto...) não vai pro disco
     nome_arquivo = f"{uuid.uuid4().hex}{ext}"
-    dest_path = os.path.join(UPLOAD_DIR, nome_arquivo)
+    dest_path = os.path.join(pasta, nome_arquivo)
 
     # grava em pedaços de 1MB e corta se passar do limite
     size = 0
@@ -115,7 +116,7 @@ def download_attachment(attachment_id: str, db: Session = Depends(get_db), curre
     if not db_card:
         raise HTTPException(status_code=404, detail="Anexo não encontrado")
     _assert_card_visible(db, current_user, db_card)
-    path = os.path.join(UPLOAD_DIR, a.nome_arquivo)
+    path = os.path.join(pasta_de_anexos(db.info.get("painel_id")), a.nome_arquivo)
     if not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="Arquivo não encontrado no servidor")
     # Sempre como download genérico: o tipo que veio do upload é do cliente, e

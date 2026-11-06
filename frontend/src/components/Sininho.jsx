@@ -5,7 +5,7 @@ import {
   ArrowRightLeft, Bell, Calendar, CheckCircle2, CheckCheck, Clock, FileText, Flag, Lightbulb, MessageSquare,
   Filter, ListChecks, Mail, PanelLeft, Paperclip, PlusSquare, Rocket, ShieldCheck, Sparkles, Timer, UserPlus,
 } from 'lucide-react';
-import { API, authFetch } from '../api.js';
+import { API, abrirPainel as irParaPainel, authFetch } from '../api.js';
 import { NOVIDADES } from '../novidades.js';
 import { usePreferencia } from '../preferencias.js';
 
@@ -95,7 +95,7 @@ function VersaoDestaque({ v }) {
   );
 }
 
-export default function Sininho({ user, novas, onNovas, onAbrirCard, onAbrirTela }) {
+export default function Sininho({ user, novas, onNovas, onAbrirCard, onAbrirTela, painelAtual, variosPaineis = false }) {
   const [aberto, setAberto] = useState(false);
   const [abaAtiva, setAbaAtiva] = useState('avisos');  // 'avisos' | 'novidades'
   const [itens, setItens] = useState(null);  // null = carregando
@@ -158,6 +158,11 @@ export default function Sininho({ user, novas, onNovas, onAbrirCard, onAbrirTela
   // clicou num aviso: marca lido e leva pra onde ele aponta
   const abrir = (n) => {
     if (!n.lida) marcarLidas([n.id]);
+    // aviso de outro painel: troca de painel e abre lá (a página recarrega)
+    if (n.painel_id && painelAtual && n.painel_id !== painelAtual && (n.card_id || n.destino)) {
+      irParaPainel(n.painel_id, n.card_id ? `?card=${encodeURIComponent(n.card_id)}` : `?tela=${encodeURIComponent(n.destino)}`);
+      return;
+    }
     if (n.card_id) { onAbrirCard(n.card_id); setAberto(false); }
     else if (n.destino) { onAbrirTela(n.destino); setAberto(false); }
   };
@@ -233,8 +238,15 @@ export default function Sininho({ user, novas, onNovas, onAbrirCard, onAbrirTela
                       <span className="flex-1 min-w-0">
                         <span className={`block text-xs leading-snug ${n.lida ? 'text-slate-300' : 'text-slate-100 font-bold'}`}>{n.titulo}</span>
                         {n.texto && <span className="block mt-0.5 text-[11px] text-slate-400 leading-snug line-clamp-3 whitespace-pre-line break-words">{n.texto}</span>}
-                        <span className="block mt-1 text-[10px] text-slate-500">
-                          {quando(n.criado_em)}{n.ator ? ` · ${n.ator}` : ''}
+                        <span className="mt-1 flex items-center gap-1.5 flex-wrap text-[10px] text-slate-500">
+                          {/* de qual painel veio (só quando a pessoa está em mais de um) */}
+                          {variosPaineis && n.painel_nome && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-px rounded-md font-bold text-slate-200 bg-white/[0.06] border border-white/10 max-w-[140px]">
+                              <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: n.painel_cor || '#10b981' }}/>
+                              <span className="truncate">{n.painel_nome}</span>
+                            </span>
+                          )}
+                          <span>{quando(n.criado_em)}{n.ator ? ` · ${n.ator}` : ''}</span>
                         </span>
                       </span>
                       {!n.lida && <span className="shrink-0 mt-1.5 w-2 h-2 rounded-full bg-emerald-400" title="Não lido"/>}

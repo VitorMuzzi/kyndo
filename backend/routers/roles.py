@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from audit import _mk_log
 from database import get_db
 from lixeira import excluir_cargo
+from membros import membro
 from models import RoleDB, UserDB, UserRoleDB
 from rbac import PERMISSIONS, get_user_permissions, get_visible_column_ids, is_superadmin, require_permission
 from schemas import RoleCreate, RoleUpdate, UserRolesUpdate
@@ -207,7 +208,7 @@ def delete_role(role_id: str, db: Session = Depends(get_db), current_user: UserD
 # troca a lista inteira de cargos de um usuário — precisa gerenciar_cargos
 @router.put("/users/{user_id}/roles")
 def set_user_roles(user_id: str, body: UserRolesUpdate, db: Session = Depends(get_db), current_user: UserDB = Depends(require_permission("gerenciar_cargos"))):
-    user = db.query(UserDB).filter(UserDB.id == user_id).first()
+    user = membro(db, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
 

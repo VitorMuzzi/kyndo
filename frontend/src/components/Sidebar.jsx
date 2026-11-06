@@ -1,4 +1,5 @@
-// Menu lateral do app: lista das telas, Configurações, usuário logado e Sair.
+// Menu lateral do app: nome do painel aberto, lista das telas, Configurações,
+// usuário logado e Sair. (A barra de painéis fica à esquerda dele, em TrilhoPaineis.)
 import React from 'react';
 import { TELA_CONFIG } from '../constants.jsx';
 import { LogOut, User, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
@@ -20,14 +21,22 @@ function Item({ tela, ativa, recolhido, onClick, ponto, dica }) {
 
 // Menu lateral: no computador fica fixo à esquerda e pode ser recolhido só
 // para os ícones; no celular vira uma gaveta aberta pelo botão de menu.
-export default function Sidebar({ telas, ativa, onSelecionar, user, pedidosSenha, pontos = {}, onSair, recolhido, onAlternarRecolhido, gaveta = false, onFecharGaveta }) {
+export default function Sidebar({ telas, ativa, onSelecionar, user, pedidosSenha, pontos = {}, onSair, recolhido, onAlternarRecolhido, gaveta = false, onFecharGaveta, painel }) {
   const curta = recolhido && !gaveta;  // modo só-ícones (a gaveta do celular é sempre larga)
   return (
     <nav className={`h-full flex flex-col bg-slate-900/95 border-r border-slate-800 transition-[width] duration-200 ${gaveta ? 'w-64' : curta ? 'w-[4.5rem]' : 'w-56'}`}>
       {/* Nome e botão de recolher/expandir na mesma linha, nos dois tamanhos:
           o botão fica sempre no canto direito do topo. */}
       <div className={`h-14 shrink-0 flex items-center justify-between gap-1 border-b border-slate-800 ${curta ? 'px-2' : 'px-4'}`}>
-        <span className="text-2xl font-black text-white italic tracking-tighter uppercase">{curta ? 'K' : 'Kyndo'}</span>
+        {curta ? (
+          <span className="text-2xl font-black text-white italic tracking-tighter uppercase" title={painel?.nome}>K</span>
+        ) : (
+          // marca pequena em cima, nome do painel aberto embaixo (como o nome do servidor no Discord)
+          <div className="min-w-0 leading-tight">
+            <span className="block text-[10px] font-black text-slate-500 italic tracking-widest uppercase">Kyndo</span>
+            <span className="block text-sm font-black text-white truncate" title={painel?.nome}>{painel?.nome || '...'}</span>
+          </div>
+        )}
         {gaveta ? (
           <button onClick={onFecharGaveta} className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10" title="Fechar menu"><X size={18}/></button>
         ) : (

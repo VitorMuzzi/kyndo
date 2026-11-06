@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 # mesmo .env do servidor (banco, SECRET_KEY...)
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
-from database import SessionLocal  # noqa: E402
+from database import SessionCentral as SessionLocal  # noqa: E402  (contas moram no banco central)
 from models import PedidoSenhaDB, TokenSenhaDB, UserDB  # noqa: E402
 from security import SENHA_MAXIMA_BYTES, SENHA_MINIMA, definir_senha  # noqa: E402
 

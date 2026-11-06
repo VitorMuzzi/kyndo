@@ -14,8 +14,8 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
-from database import get_db
-from models import UserDB
+from database import get_db, get_db_central
+from models import MembroDB, UserDB
 
 log = logging.getLogger("kyndo.seguranca")
 
@@ -169,11 +169,12 @@ def create_access_token(user: UserDB) -> str:
 # Com senha temporária a pessoa só pode trocar a senha (e o básico da tela
 # de troca). Antes isso era só a tela que obrigava; a API deixava tudo.
 # (casam pelo fim do caminho, pra continuar valendo se a API ganhar um prefixo /api)
-_LIVRE_COM_SENHA_TEMPORARIA = (re.compile(r"/users/[^/]+/password$"), re.compile(r"/me/permissions$"), re.compile(r"/logout$"))
+_LIVRE_COM_SENHA_TEMPORARIA = (re.compile(r"/users/[^/]+/password$"), re.compile(r"/me/permissions$"), re.compile(r"/logout$"), re.compile(r"/conta/senha$"))
 
 
-def get_current_user(request: Request, credentials: HTTPAuthorizationCredentials = Depends(security), db: Session = Depends(get_db)):
-    """Dependência de quase todo endpoint: valida o token e devolve o usuário (401 se não der)."""
+def _conta_do_token(request: Request, credentials: HTTPAuthorizationCredentials, db: Session):
+    """Valida o token e devolve a conta (401 se não der). Funciona em sessão
+    central ou de painel (as duas enxergam as contas)."""
     token = credentials.credentials
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
@@ -195,6 +196,25 @@ def get_current_user(request: Request, credentials: HTTPAuthorizationCredentials
     if user.senha_temporaria and not any(p.search(request.url.path) for p in _LIVRE_COM_SENHA_TEMPORARIA):
         raise HTTPException(status_code=403, detail="Troque a senha temporária antes de continuar.")
     return user
+
+
+def get_current_user(request: Request, credentials: HTTPAuthorizationCredentials = Depends(security), db: Session = Depends(get_db)):
+    """Dependência de quase todo endpoint: quem está chamando, dentro do painel
+    aberto (cabeçalho X-Painel). Conta que não participa do painel leva 403."""
+    user = _conta_do_token(request, credentials, db)
+    if not db.query(MembroDB.user_id).filter(MembroDB.user_id == user.id).first():
+        raise HTTPException(status_code=403, detail="Você não participa deste painel.")
+    return user
+
+
+def get_conta(request: Request, credentials: HTTPAuthorizationCredentials = Depends(security), db: Session = Depends(get_db_central)):
+    """Igual ao get_current_user, mas fora de painel (lista de painéis, criar painel...)."""
+    return _conta_do_token(request, credentials, db)
+
+
+def eh_admin_do_site(user) -> bool:
+    """Administração do site: cria contas e vê todos os painéis (papel "superadmin" da conta)."""
+    return user is not None and user.role == "superadmin"
 
 
 def require_admin(current_user: UserDB = Depends(get_current_user)):

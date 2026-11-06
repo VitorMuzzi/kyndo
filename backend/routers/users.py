@@ -1,6 +1,11 @@
-"""Usuários: listar, criar, excluir, renomear, trocar senha, os pedidos de
-"esqueci a senha", e a parte de equipe/permissões pessoais.
-Rotas /users, /users/{id}(/password|/equipe|/permissoes) e /pedidos-senha."""
+"""Membros do painel: listar, criar conta, adicionar conta que já existe,
+tirar do painel, renomear, trocar senha, os pedidos de "esqueci a senha", e a
+parte de equipe/permissões pessoais.
+Rotas /users, /users/{id}(/password|/equipe|/permissoes), /membros e /pedidos-senha.
+
+Nome, senha e e-mail são da CONTA e valem em todos os painéis da pessoa. Por
+isso mexer nisso por um painel só vale se a pessoa participa só dele (ou se
+quem mexe é a administração do site) — ver pode_mexer_na_conta."""
 import uuid
 from datetime import datetime
 from typing import Dict, Optional
@@ -13,14 +18,30 @@ from audit import _mk_log
 from database import get_db
 from lixeira import excluir_usuario
 import notificacoes
-from models import PedidoSenhaDB, RoleDB, TokenSenhaDB, UserDB, UserRoleDB
+from membros import dados_do_membro, entrar, membro, membros_q, painel_da_sessao, paineis_da_conta
+from models import MembroDB, PainelDB, PedidoSenhaDB, RoleDB, TokenSenhaDB, UserDB, UserRoleDB
 from equipe import chefe_cria_ciclo, equipe_visivel
 from rbac import PERMISSIONS, get_user_permissions, is_superadmin, permissoes_dos_cargos, require_permission
-from renomear import renomear_usuario, validar_nome
+from renomear import propagar_renomeacao, renomear_usuario, validar_nome
 from schemas import PasswordUpdate, UserCreate, UserRename
-from security import create_access_token, definir_senha, get_current_user, get_password_hash, validar_senha_nova, verify_password
+from security import (create_access_token, definir_senha, eh_admin_do_site, get_current_user, get_password_hash,
+                      validar_senha_nova, verify_password)
 
 router = APIRouter()
+
+
+def pode_mexer_na_conta(db, actor, alvo) -> bool:
+    """Nome, senha e e-mail de outra pessoa valem em todos os painéis dela:
+    a administração do site sempre pode; quem administra um painel só pode
+    se a pessoa participa apenas deste painel."""
+    if eh_admin_do_site(actor):
+        return True
+    return set(paineis_da_conta(db, alvo.id)) <= {painel_da_sessao(db)}
+
+
+def _checar_conta(db, actor, alvo, o_que):
+    if not pode_mexer_na_conta(db, actor, alvo):
+        raise HTTPException(status_code=403, detail=f"{alvo.nome} participa de outros painéis: só a administração do site pode alterar {o_que} dessa pessoa.")
 
 
 # lista usuários com seus cargos — qualquer logado (e-mail só pra quem administra)
@@ -37,16 +58,18 @@ def get_users(db: Session = Depends(get_db), current_user: UserDB = Depends(get_
     ve_email = bool({"gerenciar_usuarios", "trocar_senha_outros"} & minhas)
     ve_acesso = bool({"gerenciar_usuarios", "gerenciar_cargos"} & minhas)  # equipe e permissões pessoais
     result = []
-    for u in db.query(UserDB).all():
+    membros_daqui = {m.user_id: m for m in db.query(MembroDB).all()}
+    for u in membros_q(db).all():
+        m = membros_daqui.get(u.id)
         roles = [
             {"id": rid, "nome": all_roles[rid].nome, "cor": all_roles[rid].cor, "protegido": all_roles[rid].protegido}
             for rid in roles_by_user.get(u.id, []) if rid in all_roles
         ]
         result.append({
             "id": u.id, "nome": u.nome, "role": u.role,
-            "roles": roles, "chefe_id": u.chefe_id,
+            "roles": roles, "chefe_id": m.chefe_id,
             **({"email": u.email, "senha_temporaria": u.senha_temporaria} if ve_email else {}),
-            **({"ve_so_subordinados": bool(u.ve_so_subordinados), "permissoes_pessoais": u.permissoes_pessoais or {},
+            **({"ve_so_subordinados": bool(m.ve_so_subordinados), "permissoes_pessoais": m.permissoes_pessoais or {},
                 "permissoes_cargos": sorted(permissoes_dos_cargos(db, u.id))} if ve_acesso else {}),
         })
     return result
@@ -75,27 +98,28 @@ def create_user(req: UserCreate, db: Session = Depends(get_db), current_user: Us
     hashed_pw = get_password_hash(req.senha)
     novo = UserDB(id=novo_id, nome=nome, senha=hashed_pw, role="user", senha_temporaria=True, email=email)
     db.add(novo)
-    for role_id in cargos:
-        db.add(UserRoleDB(user_id=novo.id, role_id=role_id))
+    entrar(db, novo.id, cargos=cargos)  # a conta nasce já dentro deste painel
     _mk_log(db, None, novo.nome, current_user.nome, "usuario_criado", alvo_tipo="usuario", alvo_id=novo.id,
             reversao={"user_id": novo.id, "senha_versao": 0})
     db.commit()
     return {"msg": "criado"}
 
 
-# exclui usuário (vai pra lixeira) — precisa excluir_usuarios
+# tira a pessoa do painel (vai pra lixeira daqui; a conta continua) — precisa excluir_usuarios
 @router.delete("/users/{user_id}")
 def delete_user(user_id: str, db: Session = Depends(get_db), current_user: UserDB = Depends(require_permission("excluir_usuarios"))):
-    user = db.query(UserDB).filter(UserDB.id == user_id).first()
-    if user and user.nome != "admin":  # a conta "admin" (recuperação) nunca é excluída
+    user = membro(db, user_id)
+    if user:
+        painel = db.query(PainelDB).filter(PainelDB.id == painel_da_sessao(db)).first()
+        if painel and painel.dono_id == user.id:
+            raise HTTPException(status_code=400, detail="O dono do painel não pode ser tirado dele.")
         # excluir_usuarios não pode virar atalho pra derrubar quem está acima:
         # só superadmin remove superadmin, e o último nunca sai.
         if is_superadmin(db, user):
             if not is_superadmin(db, current_user):
                 raise HTTPException(status_code=403, detail="Só um Superadmin pode excluir outro Superadmin")
-            if sum(1 for u in db.query(UserDB).all() if is_superadmin(db, u)) <= 1:
-                raise HTTPException(status_code=400, detail="Não é possível excluir o único Superadmin do sistema")
-        db.query(PedidoSenhaDB).filter(PedidoSenhaDB.user_id == user.id).delete()
+            if sum(1 for u in membros_q(db).all() if is_superadmin(db, u)) <= 1:
+                raise HTTPException(status_code=400, detail="Não é possível excluir o único Superadmin do painel")
         lixeira_id = excluir_usuario(db, user, current_user.nome)
         _mk_log(db, None, user.nome, current_user.nome, "usuario_excluido", alvo_tipo="usuario", alvo_id=user.id,
                 lixeira_id=lixeira_id, reversao={"lixeira_id": lixeira_id})
@@ -108,10 +132,12 @@ def delete_user(user_id: str, db: Session = Depends(get_db), current_user: UserD
 def update_password(user_id: str, req: PasswordUpdate, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     if current_user.id != user_id and "trocar_senha_outros" not in get_user_permissions(db, current_user.id):
         raise HTTPException(status_code=403, detail="Sem permissão para alterar senha de outro usuário")
-    user = db.query(UserDB).filter(UserDB.id == user_id).first()
+    user = current_user if current_user.id == user_id else membro(db, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
     propria = current_user.id == user_id
+    if not propria:
+        _checar_conta(db, current_user, user, "a senha")
     # Trocar a senha do superadmin e logar como ele seria uma escalada completa
     # pra quem só recebeu trocar_senha_outros.
     if not propria and is_superadmin(db, user) and not is_superadmin(db, current_user):
@@ -145,9 +171,11 @@ def update_password(user_id: str, req: PasswordUpdate, db: Session = Depends(get
 # renomeia usuário (atualiza o nome em todo lugar) — precisa gerenciar_usuarios
 @router.put("/users/{user_id}")
 def rename_user(user_id: str, body: UserRename, db: Session = Depends(get_db), current_user: UserDB = Depends(require_permission("gerenciar_usuarios"))):
-    user = db.query(UserDB).filter(UserDB.id == user_id).first()
+    user = membro(db, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
+    if user.id != current_user.id:
+        _checar_conta(db, current_user, user, "o nome")
     # init_data procura a conta de recuperação pelo nome "admin": renomeada,
     # ela seria recriada com a senha padrão no próximo start.
     if user.nome == "admin":
@@ -161,6 +189,7 @@ def rename_user(user_id: str, body: UserRename, db: Session = Depends(get_db), c
     _mk_log(db, None, novo, current_user.nome, "usuario_renomeado", alvo_tipo="usuario", alvo_id=user.id,
             valor_antigo=antigo, valor_novo=novo, reversao={"user_id": user.id, "antes": antigo, "depois": novo})
     db.commit()
+    propagar_renomeacao(painel_da_sessao(db), user.id, antigo, novo)  # os outros painéis
     return {"msg": "renomeado", "nome": novo}
 
 
@@ -174,8 +203,8 @@ def pedidos_que_posso_atender(db, actor):
     sou_super = is_superadmin(db, actor)
     resultado = []
     for p in db.query(PedidoSenhaDB).order_by(PedidoSenhaDB.criado_em).all():
-        user = db.query(UserDB).filter(UserDB.id == p.user_id).first()
-        if user is None or user.id == actor.id or (is_superadmin(db, user) and not sou_super):
+        user = membro(db, p.user_id)
+        if user is None or user.id == actor.id or (is_superadmin(db, user) and not sou_super) or not pode_mexer_na_conta(db, actor, user):
             continue
         resultado.append({"id": p.id, "user_id": user.id, "nome": user.nome, "criado_em": p.criado_em})
     return resultado
@@ -209,7 +238,7 @@ def _alvo_editavel(db, actor, user_id):
     """Usuário que `actor` pode mexer na equipe/permissões: nunca a si mesmo
     (seria se dar acesso), Superadmin só por outro Superadmin, e quem está
     limitado à própria equipe só mexe em gente dela."""
-    alvo = db.query(UserDB).filter(UserDB.id == user_id).first()
+    alvo = membro(db, user_id)
     if not alvo:
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
     if alvo.id == actor.id and not is_superadmin(db, actor):
@@ -233,9 +262,10 @@ class EquipeUpdate(BaseModel):
 def definir_equipe(user_id: str, body: EquipeUpdate, db: Session = Depends(get_db),
                    current_user: UserDB = Depends(require_permission("gerenciar_usuarios"))):
     alvo = _alvo_editavel(db, current_user, user_id)
+    m = dados_do_membro(db, alvo.id)
     chefe_id = body.chefe_id or None
     if chefe_id:
-        chefe = db.query(UserDB).filter(UserDB.id == chefe_id).first()
+        chefe = membro(db, chefe_id)
         if not chefe:
             raise HTTPException(status_code=400, detail="Chefe não encontrado")
         if chefe_cria_ciclo(db, alvo.id, chefe_id):
@@ -244,18 +274,18 @@ def definir_equipe(user_id: str, body: EquipeUpdate, db: Session = Depends(get_d
         equipe = equipe_visivel(db, current_user)
         if equipe is not None and chefe_id not in equipe:
             raise HTTPException(status_code=403, detail="O chefe precisa ser da sua equipe")
-    nomes = {u.id: u.nome for u in db.query(UserDB).all()}
-    if alvo.chefe_id != chefe_id:
+    nomes = {u.id: u.nome for u in membros_q(db).all()}
+    if m.chefe_id != chefe_id:
         _mk_log(db, None, alvo.nome, current_user.nome, "chefe_alterado", alvo_tipo="usuario", alvo_id=alvo.id,
-                valor_antigo=nomes.get(alvo.chefe_id), valor_novo=nomes.get(chefe_id))
-        alvo.chefe_id = chefe_id
-    if bool(alvo.ve_so_subordinados) != body.ve_so_subordinados:
+                valor_antigo=nomes.get(m.chefe_id), valor_novo=nomes.get(chefe_id))
+        m.chefe_id = chefe_id
+    if bool(m.ve_so_subordinados) != body.ve_so_subordinados:
         _mk_log(db, None, alvo.nome, current_user.nome, "alcance_equipe_alterado", alvo_tipo="usuario", alvo_id=alvo.id,
-                valor_antigo="só os subordinados" if alvo.ve_so_subordinados else "toda a equipe",
+                valor_antigo="só os subordinados" if m.ve_so_subordinados else "toda a equipe",
                 valor_novo="só os subordinados" if body.ve_so_subordinados else "toda a equipe")
-        alvo.ve_so_subordinados = body.ve_so_subordinados
+        m.ve_so_subordinados = body.ve_so_subordinados
     db.commit()
-    return {"chefe_id": alvo.chefe_id, "ve_so_subordinados": bool(alvo.ve_so_subordinados)}
+    return {"chefe_id": m.chefe_id, "ve_so_subordinados": bool(m.ve_so_subordinados)}
 
 
 # corpo do PUT /users/{id}/permissoes: {permissão: true | false | null}
@@ -273,7 +303,8 @@ def definir_permissoes(user_id: str, body: PermissoesPessoais, db: Session = Dep
     desconhecidas = [k for k in body.permissoes if k not in PERMISSIONS]
     if desconhecidas:
         raise HTTPException(status_code=400, detail=f"Permissão desconhecida: {', '.join(desconhecidas)}")
-    atuais = dict(alvo.permissoes_pessoais or {})
+    m = dados_do_membro(db, alvo.id)
+    atuais = dict(m.permissoes_pessoais or {})
     novas = dict(atuais)
     for chave, valor in body.permissoes.items():
         if valor is None:
@@ -291,6 +322,57 @@ def definir_permissoes(user_id: str, body: PermissoesPessoais, db: Session = Dep
         rotulo = lambda v: "liberada" if v is True else "bloqueada" if v is False else "como o cargo"  # noqa: E731
         _mk_log(db, None, alvo.nome, current_user.nome, "permissoes_pessoais_alteradas", alvo_tipo="usuario", alvo_id=alvo.id,
                 detalhe="; ".join(f"{PERMISSIONS[k]}: {rotulo(atuais.get(k))} → {rotulo(novas.get(k))}" for k in mudaram))
-        alvo.permissoes_pessoais = novas or None
+        m.permissoes_pessoais = novas or None
         db.commit()
-    return {"permissoes_pessoais": alvo.permissoes_pessoais or {}, "permissoes": sorted(get_user_permissions(db, alvo.id))}
+    return {"permissoes_pessoais": m.permissoes_pessoais or {}, "permissoes": sorted(get_user_permissions(db, alvo.id))}
+
+
+# ------------------------------------------------------------ contas que já existem
+
+# procura contas que ainda não estão no painel, por nome ou e-mail — precisa gerenciar_usuarios
+@router.get("/membros/procurar")
+def procurar_contas(q: str = "", db: Session = Depends(get_db),
+                    current_user: UserDB = Depends(require_permission("gerenciar_usuarios"))):
+    termo = (q or "").strip().lower()
+    if len(termo) < 2:
+        return []
+    daqui = {uid for (uid,) in db.query(MembroDB.user_id).all()}
+    achados = []
+    for u in db.query(UserDB).order_by(UserDB.nome).all():
+        if u.id in daqui:
+            continue
+        # e-mail só serve pra achar (digitado inteiro); não aparece pra quem procura
+        if termo in u.nome.lower() or termo == (u.email or "").lower():
+            achados.append({"id": u.id, "nome": u.nome})
+        if len(achados) >= 10:
+            break
+    return achados
+
+
+# corpo do POST /membros
+class NovoMembro(BaseModel):
+    user_id: str
+    role_ids: list = Field(default_factory=list)
+
+
+# põe no painel uma conta que já existe (com pelo menos um cargo) — precisa gerenciar_usuarios
+@router.post("/membros")
+def adicionar_membro(body: NovoMembro, db: Session = Depends(get_db),
+                     current_user: UserDB = Depends(require_permission("gerenciar_usuarios"))):
+    conta = db.query(UserDB).filter(UserDB.id == body.user_id).first()
+    if not conta:
+        raise HTTPException(status_code=404, detail="Conta não encontrada")
+    if membro(db, conta.id):
+        raise HTTPException(status_code=400, detail=f"{conta.nome} já está neste painel.")
+    cargos = set(body.role_ids or [])
+    if not cargos:
+        raise HTTPException(status_code=400, detail="Escolha pelo menos um cargo para a pessoa.")
+    if len({r.id for r in db.query(RoleDB).filter(RoleDB.id.in_(cargos)).all()}) != len(cargos):
+        raise HTTPException(status_code=400, detail="Cargo não encontrado")
+    from routers.roles import checar_atribuicao, validar_troca_de_cargos  # mesmas travas de dar cargo
+    checar_atribuicao(db, current_user, conta.id, cargos)
+    validar_troca_de_cargos(db, current_user, conta.id, cargos)
+    entrar(db, conta.id, cargos=cargos)
+    _mk_log(db, None, conta.nome, current_user.nome, "membro_adicionado", alvo_tipo="usuario", alvo_id=conta.id)
+    db.commit()
+    return {"msg": "adicionado", "id": conta.id, "nome": conta.nome}

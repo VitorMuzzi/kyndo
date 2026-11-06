@@ -18,6 +18,7 @@ from models import (
     RelatorioAgendamentoDB, RelatorioAutomaticoDB, RelatorioDB, RelatorioEnvioDB, RelatorioMensagemDB, UserDB,
 )
 from equipe import ve_pessoa
+from membros import membro, membros_q
 from rbac import get_user_permissions
 
 log = logging.getLogger("kyndo.relatorios")
@@ -29,7 +30,7 @@ def gestores(db, exceto_id=None):
     """Quem pode receber relatório de `exceto_id` (o autor): todo mundo com
     acessar_gestao, menos ele mesmo — e gestor limitado à própria equipe só
     se o autor for da equipe dele."""
-    return [u for u in db.query(UserDB).order_by(UserDB.nome).all()
+    return [u for u in membros_q(db).order_by(UserDB.nome).all()
             if u.id != exceto_id and "acessar_gestao" in get_user_permissions(db, u.id)
             and (exceto_id is None or ve_pessoa(db, u, exceto_id))]
 
@@ -45,14 +46,19 @@ def assunto_relatorio(nome, data):
     return f"Relatório de {nome} — {d.strftime('%d/%m/%Y')} ({DIAS_SEMANA[d.weekday()]})"
 
 
-def link_recebido(autor_id, data):
-    """Link pro gestor abrir o relatório que recebeu."""
-    return email_envio.link(f"/?relatorio_de={autor_id}&dia={data}")
+def _no_painel(db):
+    painel = db.info.get("painel_id") if db is not None else None
+    return f"&painel={painel}" if painel else ""
 
 
-def link_meu(data):
-    """Link pra quem escreveu abrir o próprio relatório do dia."""
-    return email_envio.link(f"/?meu_relatorio={data}")
+def link_recebido(autor_id, data, db=None):
+    """Link pro gestor abrir o relatório que recebeu (no painel dele)."""
+    return email_envio.link(f"/?relatorio_de={autor_id}&dia={data}{_no_painel(db)}")
+
+
+def link_meu(data, db=None):
+    """Link pra quem escreveu abrir o próprio relatório do dia (no painel dele)."""
+    return email_envio.link(f"/?meu_relatorio={data}{_no_painel(db)}")
 
 
 def _horas(segundos):
@@ -106,7 +112,7 @@ def enviar(db, autor, data, para_ids, conteudo, origem="manual", pular_repetidos
         if g.email and notificacoes.alcance(db, g, "relatorio_recebido", modos) != "nenhum":
             email_envio.enviar(
                 g.email, assunto_relatorio(autor.nome, data), [conteudo],
-                botao=("Abrir e responder no Kyndo", link_recebido(autor.id, data)),
+                botao=("Abrir e responder no Kyndo", link_recebido(autor.id, data, db)),
                 rodape=(f"Relatório escrito por {autor.nome} no Kyndo. Responda pelo botão acima"
                         + (" ou respondendo este e-mail." if autor.email else ".")),
                 responder_para=autor.email or None,
@@ -159,7 +165,7 @@ def responder(db, autor, data, gestor, quem, texto):
         email_envio.enviar(
             outro.email, f"Kyndo: {quem.nome} respondeu sobre {sobre} de {data_br(data)}",
             [f"Olá, {outro.nome}.", f"{quem.nome} escreveu sobre {sobre} de {data_br(data)}:", texto],
-            botao=("Ver a conversa no Kyndo", link_meu(data) if outro.id == autor.id else link_recebido(autor.id, data)),
+            botao=("Ver a conversa no Kyndo", link_meu(data, db) if outro.id == autor.id else link_recebido(autor.id, data, db)),
             rodape=notificacoes.RODAPE_AVISO,
         )
 
@@ -203,7 +209,7 @@ def processar_agendados(db, agora=None):
     # Envios marcados pra uma data/hora que já chegou.
     for ag in db.query(RelatorioAgendamentoDB).filter(RelatorioAgendamentoDB.status == "pendente",
                                                       RelatorioAgendamentoDB.enviar_em <= agora.isoformat()).all():
-        autor = db.query(UserDB).filter(UserDB.id == ag.user_id).first()
+        autor = membro(db, ag.user_id)
         texto = _texto_do_dia(db, ag.user_id, ag.data)
         if not autor or not texto.strip():
             # Fica visível na tela até a pessoa agendar de novo ou dispensar.
@@ -221,7 +227,7 @@ def processar_agendados(db, agora=None):
             continue
         cfg.ultimo_envio = hoje  # marca antes: melhor faltar um envio do que mandar dois
         db.commit()
-        autor = db.query(UserDB).filter(UserDB.id == cfg.user_id).first()
+        autor = membro(db, cfg.user_id)
         if not autor:
             continue
         texto = _texto_do_dia(db, autor.id, hoje)
