@@ -653,7 +653,7 @@ export default function App() {
         {activeView === 'board' && (() => {
           // cards em colunas visíveis + todas as pessoas que aparecem no filtro
           const noQuadro = Object.values(cards).filter(c => cols.some(col => col.id === c.status));
-          const pessoas = [...new Set([...allUsers.map(u => u.nome), ...noQuadro.flatMap(pessoasDoCard)])]
+          const pessoas = [...new Set([...allUsers.map(u => (u.nome || '').trim()), ...noQuadro.flatMap(pessoasDoCard)])]
             .filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR'));
           return (
             <FiltrosQuadro filtro={filtro} onFiltro={setFiltro} ordenacao={ordenacao} onOrdenacao={setOrdenacao}

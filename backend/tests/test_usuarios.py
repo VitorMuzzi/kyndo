@@ -144,3 +144,26 @@ def test_forgot_password_request_cleared_by_login_or_dismiss(client, admin_token
     pedido = next(p for p in client.get("/pedidos-senha", headers=auth(admin_token)).json() if p["nome"] == "pedido_descartado")
     assert client.delete(f"/pedidos-senha/{pedido['id']}", headers=auth(admin_token)).status_code == 200
     assert client.delete(f"/pedidos-senha/{pedido['id']}", headers=auth(admin_token)).status_code == 404
+
+
+# Nome com espaço sobrando ("lucas ") vira "lucas" na subida, em todo lugar,
+# e o card que já guardava "lucas" passa a apontar pra mesma pessoa.
+def test_trailing_space_in_user_name_is_cleaned_everywhere(client, admin_token):
+    from database import SessionLocal
+    from migrations import _tirar_espacos_dos_nomes
+    from models import CardDB, UserDB
+    from tests.test_reversao import _create_card
+    pessoa = create_user(client, admin_token, "espaco_sobrando")
+    card = _create_card(client, admin_token, titulo="Card do espaço", responsaveis=["espaco_sobrando"])
+    db = SessionLocal()
+    try:  # simula o cadastro antigo: nome com espaço, card com uma grafia de cada
+        db.query(UserDB).filter(UserDB.id == pessoa["id"]).update({"nome": "espaco_sobrando "})
+        db.query(CardDB).filter(CardDB.id == card["id"]).update({"responsaveis": ["espaco_sobrando ", "espaco_sobrando"]})
+        db.commit()
+    finally:
+        db.close()
+    _tirar_espacos_dos_nomes()
+    nomes = [u["nome"] for u in client.get("/users", headers=auth(admin_token)).json()]
+    assert "espaco_sobrando" in nomes and "espaco_sobrando " not in nomes
+    salvo = next(c for c in client.get("/cards", headers=auth(admin_token)).json() if c["id"] == card["id"])
+    assert salvo["responsaveis"] == ["espaco_sobrando"]

@@ -89,6 +89,9 @@ def _run_schema_migrations():
         "ALTER TABLE cards ADD COLUMN recorrencia_proximo_reset VARCHAR",
         "ALTER TABLE users ADD COLUMN senha_versao INTEGER DEFAULT 0",
         "ALTER TABLE users ADD COLUMN sessao_versao INTEGER DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN chefe_id VARCHAR",
+        "ALTER TABLE users ADD COLUMN ve_so_subordinados BOOLEAN DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN permissoes_pessoais TEXT",
         "ALTER TABLE notificacoes ADD COLUMN vista BOOLEAN DEFAULT 0",
         "ALTER TABLE audit_log ADD COLUMN alvo_tipo VARCHAR",
         "ALTER TABLE audit_log ADD COLUMN alvo_id VARCHAR",
@@ -270,6 +273,35 @@ def _sync_superadmin_permissions():
         db.close()
 
 
+def _tirar_espacos_dos_nomes():
+    """Usuário criado antes do cadastro limpar o nome ("lucas ", com espaço)
+    virava duas pessoas nos filtros, porque o card às vezes guardava "lucas".
+    Renomeia sem o espaço, em todo lugar (renomear.py), se não bater com outro
+    usuário — e acerta nos cards os nomes que só diferem por espaço."""
+    from audit import _mk_log
+    from renomear import renomear_usuario
+    db = SessionLocal()
+    try:
+        for user in db.query(UserDB).all():
+            limpo = (user.nome or "").strip()
+            if limpo and limpo != user.nome and not db.query(UserDB).filter(UserDB.nome == limpo).first():
+                antigo = renomear_usuario(db, user, limpo)
+                _mk_log(db, None, limpo, "sistema", "usuario_renomeado", alvo_tipo="usuario", alvo_id=user.id,
+                        valor_antigo=antigo, valor_novo=limpo, detalhe="espaço sobrando no nome removido")
+        nomes = {n for (n,) in db.query(UserDB.nome).all()}
+        acerta = lambda n: n.strip() if isinstance(n, str) and n not in nomes and n.strip() in nomes else n  # noqa: E731
+        for card in db.query(CardDB).all():
+            # sem repetir: as duas grafias da mesma pessoa viram uma só
+            responsaveis = list(dict.fromkeys(acerta(n) for n in (card.responsaveis or [])))
+            if responsaveis != (card.responsaveis or []):
+                card.responsaveis = responsaveis
+            if acerta(card.autor) != card.autor:
+                card.autor = acerta(card.autor)
+        db.commit()
+    finally:
+        db.close()
+
+
 def run_migrations():
     """Roda tudo na ordem certa (renomear antes do create_all, copiar depois)."""
     _migrate_drawings_table()
@@ -281,3 +313,4 @@ def run_migrations():
     _seed_default_roles()
     _backfill_ver_etapas_permission()
     _sync_superadmin_permissions()
+    _tirar_espacos_dos_nomes()

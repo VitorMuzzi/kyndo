@@ -20,6 +20,12 @@ class UserDB(Base):
     sessao_versao = Column(Integer, default=0)  # sobe no "Sair": derruba os tokens já emitidos dessa pessoa
     email = Column(String, nullable=True, index=True)  # minúsculo; único (conferido em routers/emails.py)
     email_prefs = Column(JSON, nullable=True)  # {tipo de aviso: bool}; ausente = ligado — ver notificacoes.py
+    # Hierarquia (equipe.py): chefe direto; os subordinados são quem aponta pra cá, em cascata.
+    chefe_id = Column(String, nullable=True, index=True)
+    ve_so_subordinados = Column(Boolean, default=False)  # gestor limitado à própria equipe (Gestão, relatórios, tempo)
+    # Permissões só desta pessoa, por cima dos cargos: {permissão: True (liberada) | False (bloqueada)}.
+    # Ausente = vale o que os cargos dizem. Ver rbac.get_user_permissions.
+    permissoes_pessoais = Column(JSON, nullable=True)
 
 
 class ColumnDB(Base):

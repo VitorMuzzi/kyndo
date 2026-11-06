@@ -31,6 +31,7 @@ from models import (
 )
 from routers.gestao import _sobreposicao
 from routers.tempo import _etapas_por_id
+from equipe import equipe_visivel, ve_pessoa
 from security import get_current_user
 
 router = APIRouter()
@@ -383,9 +384,12 @@ def recebidos(db: Session = Depends(get_db), current_user: UserDB = Depends(get_
     """Relatórios enviados à pessoa, um por (quem escreveu, dia), mais recente primeiro.
     Qualquer logado — na prática só gestor recebe."""
     nomes = _nomes(db)
+    equipe = equipe_visivel(db, current_user)  # gestor limitado: só os da equipe dele
     grupos = {}
     for e in (db.query(RelatorioEnvioDB).filter(RelatorioEnvioDB.para_user_id == current_user.id)
               .order_by(RelatorioEnvioDB.enviado_em).all()):
+        if equipe is not None and e.de_user_id not in equipe:
+            continue
         g = grupos.setdefault((e.de_user_id, e.data), {"autor_id": e.de_user_id, "autor_nome": nomes.get(e.de_user_id, e.de_nome),
                                                      "data": e.data, "lido": True})
         g["enviado_em"] = e.enviado_em
@@ -408,7 +412,7 @@ def relatorio_recebido(autor_id: str, data: str, db: Session = Depends(get_db),
               .filter(RelatorioEnvioDB.de_user_id == autor_id, RelatorioEnvioDB.data == data,
                       RelatorioEnvioDB.para_user_id == current_user.id)
               .order_by(RelatorioEnvioDB.enviado_em).all())
-    if not envios:
+    if not envios or not ve_pessoa(db, current_user, autor_id):
         raise HTTPException(status_code=404, detail="Relatório não encontrado")
     agora = datetime.now().isoformat()
     for e in envios:

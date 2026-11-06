@@ -22,6 +22,7 @@ from audit import _mk_log
 from database import get_db
 from lixeira import excluir_linha
 from models import AtividadeDB, CardDB, TimeEntryDB, UserDB
+from equipe import nomes_visiveis
 from rbac import get_user_permissions, get_visible_column_ids
 from security import get_current_user
 
@@ -146,7 +147,10 @@ def tempo_do_card(card_id: str, desde: Optional[str] = None, ate: Optional[str] 
 
     agora = datetime.now()
     ver_equipe = "ver_tempo_equipe" in get_user_permissions(db, current_user.id)
-    if usuario and usuario != current_user.nome and not ver_equipe:
+    # gestor limitado à equipe: pessoas de fora não aparecem (nem no filtro, nem nos horários)
+    da_equipe = nomes_visiveis(db, current_user)
+    visivel = lambda nome: nome == current_user.nome or da_equipe is None or nome in da_equipe  # noqa: E731
+    if usuario and usuario != current_user.nome and (not ver_equipe or not visivel(usuario)):
         raise HTTPException(status_code=403, detail="Sem permissão para ver o tempo de outra pessoa")
     todas = db.query(TimeEntryDB).filter(TimeEntryDB.card_id == card_id).order_by(TimeEntryDB.inicio.desc()).all()
     # filtro por período (pelo dia de início) e por pessoa (pelo nome)
@@ -162,7 +166,8 @@ def tempo_do_card(card_id: str, desde: Optional[str] = None, ate: Optional[str] 
     for e in entries:
         seg = _segundos(e, agora)
         total += seg
-        por_pessoa[e.usuario] += seg
+        if visivel(e.usuario):
+            por_pessoa[e.usuario] += seg
         if e.item_id:
             por_etapa[e.item_id] += seg
         meu = e.user_id == current_user.id
@@ -171,7 +176,7 @@ def tempo_do_card(card_id: str, desde: Optional[str] = None, ate: Optional[str] 
         # Total e quanto cada pessoa trabalhou são de todos que veem o card;
         # os registros com horário (quando cada um trabalhou) só com
         # ver_tempo_equipe — cada um sempre vê os próprios.
-        if meu or ver_equipe:
+        if meu or (ver_equipe and visivel(e.usuario)):
             registros.append({
                 "id": e.id, "usuario": e.usuario, "item_id": e.item_id,
                 "inicio": e.inicio, "fim": e.fim, "segundos": seg, "meu": meu,
@@ -185,7 +190,7 @@ def tempo_do_card(card_id: str, desde: Optional[str] = None, ate: Optional[str] 
         "registros": registros,
         "pode_ver_equipe": ver_equipe,
         # Quem já registrou tempo no card, sem filtro — pra montar o filtro de pessoa.
-        "pessoas": sorted({e.usuario for e in todas}),
+        "pessoas": sorted({e.usuario for e in todas if visivel(e.usuario)}),
     }
 
 

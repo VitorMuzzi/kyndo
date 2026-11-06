@@ -5,7 +5,9 @@ inclusive) e cada registro de tempo conta só a parte que cai dentro dele — um
 cronômetro ligado às 23h e desligado à 1h soma uma hora em cada dia.
 
 Respeita as colunas visíveis do gestor: card que ele não enxerga no quadro
-não entra nem no andamento nem nas horas.
+não entra nem no andamento nem nas horas. E respeita a equipe (equipe.py):
+gestor limitado — ou que pediu "Só minha equipe" — só vê horas, registros e
+ficha dele mesmo e dos subordinados.
 
 Rotas: /gestao/visao-geral e /gestao/funcionario/{id}."""
 from collections import defaultdict
@@ -17,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import AtividadeDB, CardDB, ColumnDB, TimeEntryDB, UserDB
+from equipe import equipe_visivel, tem_subordinados
 from rbac import get_visible_column_ids, require_permission
 from routers.tempo import _etapas_por_id
 
@@ -152,9 +155,11 @@ def _em_andamento(db, cards_por_id, agora, user_id=None):
 
 # painel geral: horas por pessoa, quem está trabalhando e andamento dos cards — precisa acessar_gestao
 @router.get("/gestao/visao-geral")
-def visao_geral(inicio: Optional[str] = None, fim: Optional[str] = None, db: Session = Depends(get_db),
-                current_user: UserDB = Depends(require_permission("acessar_gestao"))):
+def visao_geral(inicio: Optional[str] = None, fim: Optional[str] = None, so_equipe: bool = False,
+                db: Session = Depends(get_db), current_user: UserDB = Depends(require_permission("acessar_gestao"))):
     d_ini, d_fim, ini, fim_dt = _periodo(inicio, fim)
+    equipe = equipe_visivel(db, current_user, so_equipe)  # None = todo mundo
+    da_equipe = lambda uid: equipe is None or uid in equipe  # noqa: E731
     agora = datetime.now()
     cols = _colunas_visiveis(db, current_user.id)
     cards = db.query(CardDB).filter(CardDB.status.in_(list(cols))).all() if cols else []
@@ -166,22 +171,25 @@ def visao_geral(inicio: Optional[str] = None, fim: Optional[str] = None, db: Ses
     cards_user = defaultdict(set)
     for e in _entradas_no_periodo(db, list(cards_por_id), ini, fim_dt):
         seg = _sobreposicao(e, ini, fim_dt, agora)
-        if not seg:
+        if not seg or not da_equipe(e.user_id):
             continue
         seg_card[e.card_id] += seg
         seg_user[e.user_id] += seg
         cards_user[e.user_id].add(e.card_id)
     for e in _entradas_de_atividades(db, ini, fim_dt):  # atividades só somam na pessoa
-        seg_user[e.user_id] += _sobreposicao(e, ini, fim_dt, agora)
+        if da_equipe(e.user_id):
+            seg_user[e.user_id] += _sobreposicao(e, ini, fim_dt, agora)
 
     # Tempo total de cada card, desde sempre — o andamento compara o período com o acumulado.
     seg_total_card = defaultdict(int)
     todas = db.query(TimeEntryDB).filter(TimeEntryDB.card_id.in_(list(cards_por_id))).all() if cards_por_id else []
     for e in todas:
+        if not da_equipe(e.user_id):
+            continue
         fim_e = datetime.fromisoformat(e.fim) if e.fim else agora
         seg_total_card[e.card_id] += max(0, int((fim_e - datetime.fromisoformat(e.inicio)).total_seconds()))
 
-    rodando = _em_andamento(db, cards_por_id, agora)
+    rodando = [r for r in _em_andamento(db, cards_por_id, agora) if da_equipe(r["user_id"])]
     rodando_ids = {r["user_id"] for r in rodando}
 
     # Quem não registrou nada no período também aparece, com zero:
@@ -189,7 +197,7 @@ def visao_geral(inicio: Optional[str] = None, fim: Optional[str] = None, db: Ses
     funcionarios = [
         {"user_id": u.id, "nome": u.nome, "segundos": seg_user.get(u.id, 0),
          "cards": len(cards_user.get(u.id, ())), "rodando": u.id in rodando_ids}
-        for u in db.query(UserDB).all()
+        for u in db.query(UserDB).all() if da_equipe(u.id)
     ]
     funcionarios.sort(key=lambda f: (-f["segundos"], f["nome"].lower()))
 
@@ -207,6 +215,9 @@ def visao_geral(inicio: Optional[str] = None, fim: Optional[str] = None, db: Ses
         "funcionarios": funcionarios,
         "trabalhando_agora": rodando,
         "cards": andamento,
+        # pra tela: mostra o filtro "Só minha equipe" e avisa quando a visão está limitada
+        "equipe": {"tem_subordinados": tem_subordinados(db, current_user.id),
+                   "restrito": bool(current_user.ve_so_subordinados), "filtrando": equipe is not None},
     }
 
 
@@ -215,7 +226,9 @@ def visao_geral(inicio: Optional[str] = None, fim: Optional[str] = None, db: Ses
 def ficha_funcionario(user_id: str, inicio: Optional[str] = None, fim: Optional[str] = None, db: Session = Depends(get_db),
                       current_user: UserDB = Depends(require_permission("acessar_gestao"))):
     alvo = db.query(UserDB).filter(UserDB.id == user_id).first()
-    if not alvo:
+    equipe = equipe_visivel(db, current_user)
+    # gestor limitado: ficha de quem não é da equipe dele "não existe"
+    if not alvo or (equipe is not None and alvo.id not in equipe):
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
     d_ini, d_fim, ini, fim_dt = _periodo(inicio, fim)
     agora = datetime.now()

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRightLeft, Bell, Calendar, CheckCircle2, CheckCheck, Clock, FileText, Flag, Lightbulb, MessageSquare,
-  Paperclip, PlusSquare, Sparkles, Timer, UserPlus,
+  Filter, ListChecks, Mail, PanelLeft, Paperclip, PlusSquare, Rocket, ShieldCheck, Sparkles, Timer, UserPlus,
 } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 import { NOVIDADES } from '../novidades.js';
@@ -34,6 +34,67 @@ const aba = (ativa) => `flex-1 flex items-center justify-center gap-1.5 py-2 tex
   ? 'border-emerald-400 text-emerald-200' : 'border-transparent text-slate-400 hover:text-slate-200'}`;
 
 // `novas` = avisos ainda não vistos (o número do sino, vem da sincronização do App).
+// ícone de cada marco de uma versão de destaque (chave `icone` em novidades.js)
+const MARCO_ICONES = { menu: PanelLeft, sino: Bell, email: Mail, etapas: ListChecks, quadro: Filter, seguranca: ShieldCheck };
+
+// Cartão enfeitado das versões grandes (destaque: true): borda em degradê,
+// brilho no fundo, o número da versão grandão e os marcos da versão em blocos.
+function VersaoDestaque({ v }) {
+  const numero = v.versao.replace(/^v/, '').replace(/\.0$/, '');  // 'v2.0.0' -> '2.0'
+  return (
+    <div className="rounded-2xl p-px bg-gradient-to-br from-emerald-400 via-cyan-400 to-violet-500 shadow-lg shadow-emerald-500/10">
+      <div className="relative rounded-[15px] bg-slate-900 overflow-hidden">
+        {/* brilhos de fundo */}
+        <div className="pointer-events-none absolute -top-20 -right-12 w-52 h-52 rounded-full bg-emerald-500/20 blur-3xl"/>
+        <div className="pointer-events-none absolute -bottom-20 -left-12 w-44 h-44 rounded-full bg-violet-500/20 blur-3xl"/>
+        <div className="relative p-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-400/15 border border-emerald-400/30 text-[10px] font-black uppercase tracking-wider text-emerald-200">
+              <Rocket size={11}/> Versão oficial
+            </span>
+            {v.data && <span className="text-[10px] text-slate-400">{dataBR(v.data)}</span>}
+          </div>
+          <div className="mt-3 flex items-end gap-3">
+            <span className="text-5xl font-black leading-none bg-gradient-to-r from-emerald-300 via-cyan-300 to-violet-300 bg-clip-text text-transparent">{numero}</span>
+            <span className="pb-1 text-[11px] font-mono font-bold text-slate-500">{v.versao}</span>
+          </div>
+          {v.titulo && <p className="mt-2 text-base font-black text-slate-50">{v.titulo}</p>}
+          {v.resumo && <p className="mt-1 text-xs text-slate-300 leading-snug">{v.resumo}</p>}
+
+          {/* o que a versão inteira trouxe */}
+          {v.marcos?.length > 0 && (
+            <div className="mt-3 grid grid-cols-2 gap-1.5">
+              {v.marcos.map(m => {
+                const Icone = MARCO_ICONES[m.icone] || Sparkles;
+                return (
+                  <div key={m.titulo} className="p-2 rounded-lg bg-white/[0.04] border border-white/[0.06]">
+                    <p className="flex items-center gap-1.5 text-[11px] font-bold text-slate-100"><Icone size={12} className="text-emerald-300 shrink-0"/>{m.titulo}</p>
+                    <p className="mt-0.5 text-[10px] text-slate-400 leading-snug">{m.texto}</p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* o que chegou só nesta versão */}
+          {v.itens?.length > 0 && (
+            <>
+              <p className="mt-4 mb-1.5 flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-cyan-300">
+                <Sparkles size={11}/> Novo nesta versão
+              </p>
+              <ul className="space-y-1">
+                {v.itens.map((t, j) => (
+                  <li key={j} className="flex gap-1.5 text-xs text-slate-300 leading-snug"><span className="text-cyan-300">•</span>{t}</li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Sininho({ user, novas, onNovas, onAbrirCard, onAbrirTela }) {
   const [aberto, setAberto] = useState(false);
   const [abaAtiva, setAbaAtiva] = useState('avisos');  // 'avisos' | 'novidades'
@@ -115,7 +176,11 @@ export default function Sininho({ user, novas, onNovas, onAbrirCard, onAbrirTela
             {total}
           </span>
         ) : novidadeNova && (
-          <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-900" title="Novidade no Kyndo"/>
+          <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5" title="Novidade no Kyndo">
+            {/* versão grande: a bolinha pulsa pra chamar atenção */}
+            {NOVIDADES[0].destaque && <span className="absolute inset-0 rounded-full bg-emerald-400 animate-ping"/>}
+            <span className="absolute inset-0 rounded-full bg-emerald-400 ring-2 ring-slate-900"/>
+          </span>
         )}
       </button>
 
@@ -186,7 +251,9 @@ export default function Sininho({ user, novas, onNovas, onAbrirCard, onAbrirTela
                   <p className="text-xs text-slate-400">Nenhuma novidade publicada ainda.</p>
                   <p className="text-[11px] text-slate-500">Quando sair uma versão nova, o que mudou aparece aqui.</p>
                 </div>
-              ) : NOVIDADES.map((v, i) => (
+              ) : NOVIDADES.map((v, i) => v.destaque ? (
+                <VersaoDestaque key={v.versao} v={v}/>
+              ) : (
                 <div key={v.versao} className={`p-3 rounded-xl border ${i === 0 ? 'border-emerald-500/30 bg-emerald-500/[0.05]' : 'border-slate-800'}`}>
                   <div className="flex items-baseline gap-2 flex-wrap">
                     <span className="text-[11px] font-mono font-bold text-emerald-300">{v.versao}</span>

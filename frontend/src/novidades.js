@@ -9,7 +9,32 @@
 //     titulo: 'Sininho de avisos',   // uma frase curta
 //     itens: ['O que mudou, em uma linha cada', '...'],
 //   }
+// Versão grande pode ter `destaque: true` (cartão enfeitado no sininho), um
+// `resumo` de uma frase e `marcos`: o resumo do que a versão inteira trouxe,
+// cada um { icone, titulo, texto } (ícones em MARCO_ICONES, no Sininho.jsx).
 export const NOVIDADES = [
+  {
+    versao: 'v2.0.0',
+    data: '2026-11-06',
+    destaque: true,
+    titulo: 'Kyndo 2.0 chegou!',
+    resumo: 'Depois de 8 versões de teste, a 2.0 é oficial. Obrigado a todo mundo que testou e deu ideia pelo caminho.',
+    marcos: [
+      { icone: 'menu', titulo: 'Menu novo', texto: 'Menu lateral, e no celular ele vira uma gaveta.' },
+      { icone: 'sino', titulo: 'Sininho', texto: 'Seus avisos e as novidades do Kyndo num lugar só.' },
+      { icone: 'email', titulo: 'E-mails e relatórios', texto: 'Avisos por e-mail, relatório do dia e envio aos gestores.' },
+      { icone: 'etapas', titulo: 'Etapas completas', texto: 'Descrição, responsável e prazo em cada etapa.' },
+      { icone: 'quadro', titulo: 'Quadro mais fácil', texto: 'Filtros combinados e quadro que desliza com o mouse.' },
+      { icone: 'seguranca', titulo: 'Mais seguro', texto: 'Login por e-mail, senha mais forte e bloqueio contra tentativas.' },
+    ],
+    itens: [
+      'Cada pessoa pode ter um chefe direto, formando a hierarquia da equipe (Configurações → Usuários → ... → Equipe).',
+      'Na Gestão, quem tem pessoas abaixo de si ganha o botão "Só minha equipe".',
+      'A administração pode limitar uma pessoa a ver só a própria equipe na Gestão, nos relatórios, no tempo dos cards e no resumo semanal.',
+      'Permissões por pessoa: libere (✓) ou bloqueie (✕) uma permissão só para alguém, sem mexer no cargo. Na barra (/) ela segue o cargo.',
+      'O filtro de responsável do quadro não mostra mais a mesma pessoa duas vezes.',
+    ],
+  },
   {
     versao: 'v2.0.0-beta.7',
     data: '2026-11-05',

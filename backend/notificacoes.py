@@ -28,6 +28,7 @@ import email_envio
 from models import (
     AtividadeDB, AuditLogDB, CardDB, CardSeguidorDB, ColumnDB, ConfigDB, FilaAvisoDB, NotificacaoDB, TimeEntryDB, UserDB,
 )
+from equipe import equipe_visivel
 from rbac import get_user_permissions, get_visible_column_ids
 
 log = logging.getLogger("kyndo.email")
@@ -620,8 +621,11 @@ def enviar_resumo_semanal(db, hoje=None):
             continue
         visiveis = get_visible_column_ids(db, u.id)
         ve = (lambda c: c is not None and (visiveis is None or c.status in visiveis))  # mesmo filtro de _ve_card
+        equipe = equipe_visivel(db, u)  # gestor limitado: só as horas da equipe dele
         horas = {}
         for e in entradas:
+            if equipe is not None and e.user_id not in equipe:
+                continue
             # Tempo em atividade fora de card sempre entra; em card, só se ela vê o card.
             if e.atividade_id or ve(cards.get(e.card_id)):
                 horas[e.usuario] = horas.get(e.usuario, 0) + _segundos_no_periodo(e, inicio, fim)

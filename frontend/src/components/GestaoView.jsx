@@ -1,10 +1,11 @@
 // Tela de Gestão (só quem tem "acessar_gestao"): horas da equipe, quem está
 // trabalhando agora, andamento dos cards e a ficha de cada pessoa.
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Briefcase, Check, CheckCircle2, ChevronDown, ChevronRight, Clock, RefreshCw, Search, Timer, User, Users } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Briefcase, Check, CheckCircle2, ChevronDown, ChevronRight, Clock, Network, RefreshCw, Search, Timer, User, Users } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 import { PRIORIDADES_BADGE, formatarData, userColor } from '../constants.jsx';
 import { formatarDuracao, formatarRelogio, segundosDesde, useAgora } from '../cronometro.js';
+import { usePreferencia } from '../preferencias.js';
 
 // Datas no fuso de quem olha, no formato que o backend espera (AAAA-MM-DD).
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -417,6 +418,8 @@ export default function GestaoView({ onAbrirCard, allUsers }) {
   const [ficha, setFicha] = useState(null);  // ficha da pessoa selecionada
   const [erro, setErro] = useState('');
   const [recarga, setRecarga] = useState(0);  // muda pra forçar recarregar
+  // "Só minha equipe": quem tem subordinados escolhe ver só eles (fica no navegador)
+  const [soEquipe, setSoEquipe] = usePreferencia('kyndo_gestao_so_equipe', false);
 
   // datas efetivas do período escolhido
   const [inicio, fim] = periodo === 'personalizado'
@@ -428,7 +431,7 @@ export default function GestaoView({ onAbrirCard, allUsers }) {
     let cancelado = false;
     const url = funcionarioId
       ? `${API}/gestao/funcionario/${funcionarioId}?inicio=${inicio}&fim=${fim}`
-      : `${API}/gestao/visao-geral?inicio=${inicio}&fim=${fim}`;
+      : `${API}/gestao/visao-geral?inicio=${inicio}&fim=${fim}${soEquipe ? '&so_equipe=true' : ''}`;
     authFetch(url).then(async r => {
       const corpo = await r.json().catch(() => null);
       if (cancelado) return;
@@ -438,7 +441,7 @@ export default function GestaoView({ onAbrirCard, allUsers }) {
       if (funcionarioId) setFicha(recebido); else setDados(recebido);
     }).catch(() => !cancelado && setErro('Falha de conexão com o servidor.'));
     return () => { cancelado = true; };
-  }, [inicio, fim, funcionarioId, recarga]);
+  }, [inicio, fim, funcionarioId, recarga, soEquipe]);
 
   // Gestão é pra ficar aberta numa tela: atualiza sozinha a cada minuto.
   useEffect(() => {
@@ -448,7 +451,10 @@ export default function GestaoView({ onAbrirCard, allUsers }) {
 
   // abre a ficha de alguém (limpa a anterior pra não mostrar dados de outra pessoa)
   const verFuncionario = (id) => { if (id !== funcionarioId) { setFicha(null); setFuncionarioId(id); } };
-  const usuarios = [...(allUsers || [])].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  // pessoas do seletor: as que a visão trouxe (já filtradas pela equipe); antes de carregar, todas
+  const usuarios = (dados?.funcionarios ? dados.funcionarios.map(f => ({ id: f.user_id, nome: f.nome })) : [...(allUsers || [])])
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  const equipe = dados?.equipe || {};
   const rodandoIds = new Set((dados?.trabalhando_agora || []).map(r => r.user_id));
   const carregando = funcionarioId ? !ficha : !dados;
 
@@ -458,6 +464,14 @@ export default function GestaoView({ onAbrirCard, allUsers }) {
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <h2 className="text-lg font-black text-slate-100 flex items-center gap-2"><Users size={18} className="text-emerald-400"/> Gestão</h2>
         <div className="flex items-center gap-2 flex-wrap">
+          {/* filtro da hierarquia: só pra quem tem subordinados e não está limitado */}
+          {equipe.tem_subordinados && !equipe.restrito && (
+            <button onClick={() => setSoEquipe(!soEquipe)} title="Mostrar só você e quem está abaixo de você"
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border transition-colors ${soEquipe
+                ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200' : 'bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800'}`}>
+              <Network size={14}/> Só minha equipe
+            </button>
+          )}
           <SeletorPessoa usuarios={usuarios} rodando={rodandoIds} selecionado={funcionarioId} onSelecionar={verFuncionario}/>
           <SeletorPeriodo periodo={periodo} setPeriodo={setPeriodo} inicio={inicioPers} fim={fimPers}
             setInicio={setInicioPers} setFim={setFimPers}/>
@@ -467,6 +481,12 @@ export default function GestaoView({ onAbrirCard, allUsers }) {
         </div>
       </div>
 
+      {/* limitado pela administração: deixa claro por que só aparece parte da equipe */}
+      {equipe.restrito && (
+        <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-amber-200">
+          <Network size={14} className="shrink-0"/> Você vê só a sua equipe: você e quem está abaixo de você.
+        </div>
+      )}
       {erro && <div className="text-sm text-red-400">{erro}</div>}
       {carregando && !erro && <div className="text-white/40 text-sm font-bold">Carregando...</div>}
 

@@ -5,7 +5,7 @@ from fastapi import Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import RoleDB, UserRoleDB
+from models import RoleDB, UserDB, UserRoleDB
 from security import get_current_user
 
 # chave da permissão -> texto que aparece na tela de cargos (e no erro 403)
@@ -34,8 +34,8 @@ PERMISSIONS = {
 }
 
 
-# junta (OU) as permissões ligadas de todos os cargos do usuário
-def get_user_permissions(db: Session, user_id: str) -> set:
+# permissões que vêm só dos cargos (OU entre eles), sem as pessoais
+def permissoes_dos_cargos(db: Session, user_id: str) -> set:
     role_ids = [r.role_id for r in db.query(UserRoleDB).filter(UserRoleDB.user_id == user_id).all()]
     if not role_ids:
         return set()
@@ -43,6 +43,20 @@ def get_user_permissions(db: Session, user_id: str) -> set:
     perms = set()
     for r in roles:
         perms |= {k for k, v in (r.permissoes or {}).items() if v}
+    return perms
+
+
+# o que vale de verdade: cargos + permissões pessoais por cima (True libera, False bloqueia)
+def get_user_permissions(db: Session, user_id: str) -> set:
+    perms = permissoes_dos_cargos(db, user_id)
+    pessoais = db.query(UserDB.permissoes_pessoais).filter(UserDB.id == user_id).scalar() or {}
+    for chave, liberada in pessoais.items():
+        if chave not in PERMISSIONS:
+            continue
+        if liberada is True:
+            perms.add(chave)
+        elif liberada is False:
+            perms.discard(chave)
     return perms
 
 

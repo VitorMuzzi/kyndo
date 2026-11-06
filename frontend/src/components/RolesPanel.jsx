@@ -4,17 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Shield, Plus, Trash2, Lock } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 import { hasPermission } from '../constants.jsx';
-
-// permissões agrupadas por assunto na tela
-const GRUPOS = [
-  { titulo: 'Usuários', chaves: ['gerenciar_usuarios', 'excluir_usuarios', 'trocar_senha_outros', 'gerenciar_cargos', 'ver_log_auditoria', 'restaurar_alteracoes', 'configurar_emails'] },
-  { titulo: 'Quadro', chaves: ['gerenciar_colunas', 'reordenar_cards', 'criar_card_coluna_privada'] },
-  { titulo: 'Cards', chaves: ['editar_card', 'excluir_card', 'editar_prioridade', 'editar_prazo', 'ver_etapas', 'gerenciar_etapas', 'concluir_etapas', 'gerenciar_responsaveis'] },
-  { titulo: 'Sugestões', chaves: ['decidir_sugestoes'] },
-  { titulo: 'Tempo e gestão', chaves: ['ver_tempo_equipe', 'acessar_gestao'] },
-];
-// todas as chaves que já têm grupo
-const AGRUPADAS = new Set(GRUPOS.flatMap(g => g.chaves));
+import { gruposComOutras } from '../permissoes.js';
 
 export default function RolesPanel({ user, meusCargos = [], souSuperadmin = false }) {
   const [roles, setRoles] = useState([]);
@@ -46,10 +36,7 @@ export default function RolesPanel({ user, meusCargos = [], souSuperadmin = fals
   }, []);
 
   const labelDe = (chave) => permissoesCatalogo.find(p => p.key === chave)?.label || chave;
-  // Permissão nova no backend que ainda não ganhou grupo aqui aparece em
-  // "Outras" — sem isso ela existe mas não tem como ser marcada em cargo nenhum.
-  const outras = permissoesCatalogo.map(p => p.key).filter(k => !AGRUPADAS.has(k));
-  const grupos = outras.length ? [...GRUPOS, { titulo: 'Outras', chaves: outras }] : GRUPOS;
+  const grupos = gruposComOutras(permissoesCatalogo);
 
   // abre o formulário vazio / com um cargo existente
   const iniciarNovo = () => {

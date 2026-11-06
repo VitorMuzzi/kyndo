@@ -17,6 +17,7 @@ import notificacoes
 from models import (
     RelatorioAgendamentoDB, RelatorioAutomaticoDB, RelatorioDB, RelatorioEnvioDB, RelatorioMensagemDB, UserDB,
 )
+from equipe import ve_pessoa
 from rbac import get_user_permissions
 
 log = logging.getLogger("kyndo.relatorios")
@@ -25,9 +26,12 @@ DIAS_SEMANA = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "dom
 
 
 def gestores(db, exceto_id=None):
-    """Quem pode receber relatório: todo mundo com acessar_gestao (menos `exceto_id`)."""
+    """Quem pode receber relatório de `exceto_id` (o autor): todo mundo com
+    acessar_gestao, menos ele mesmo — e gestor limitado à própria equipe só
+    se o autor for da equipe dele."""
     return [u for u in db.query(UserDB).order_by(UserDB.nome).all()
-            if u.id != exceto_id and "acessar_gestao" in get_user_permissions(db, u.id)]
+            if u.id != exceto_id and "acessar_gestao" in get_user_permissions(db, u.id)
+            and (exceto_id is None or ve_pessoa(db, u, exceto_id))]
 
 
 def data_br(data):

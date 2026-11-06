@@ -1,11 +1,12 @@
 // Tela de Administração: abas Minha conta (todo mundo), Usuários, Cargos,
 // Log de Auditoria e E-mails — cada aba só aparece pra quem tem a permissão.
 import React, { useEffect, useState } from 'react';
-import { User, Users, Trash2, ScrollText, Shield, Lock, KeyRound, MoreHorizontal, ChevronDown, Pencil, Mail, UserCircle } from 'lucide-react';
+import { User, Users, Trash2, ScrollText, Shield, Lock, KeyRound, MoreHorizontal, ChevronDown, Pencil, Mail, UserCircle, Network, SlidersHorizontal } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 import { hasPermission } from '../constants.jsx';
 import AuditLogPanel from './AuditLogPanel.jsx';
 import RolesPanel from './RolesPanel.jsx';
+import PermissoesPessoais from './PermissoesPessoais.jsx';
 import MinhaConta from './MinhaConta.jsx';
 import ConfigEmails from './ConfigEmails.jsx';
 
@@ -18,6 +19,73 @@ const EDICOES = {
   email: { rotulo: 'E-mail', botao: 'Salvar e-mail',
     ajuda: 'Os dois endereços (antigo e novo) recebem um aviso da troca. Deixe em branco para tirar o e-mail.' },
 };
+
+// ids de todos abaixo de `id` na hierarquia (em cascata), pela lista de usuários
+const abaixoDe = (usuarios, id) => {
+  const achados = new Set();
+  const fila = [id];
+  while (fila.length) {
+    const atual = fila.pop();
+    for (const u of usuarios) {
+      if (u.chefe_id === atual && !achados.has(u.id)) { achados.add(u.id); fila.push(u.id); }
+    }
+  }
+  return achados;
+};
+
+// Painel "Equipe" de um usuário: chefe direto e se ele só vê os subordinados.
+// O servidor confere as travas (ciclo, próprio acesso, Superadmin...).
+function PainelEquipe({ usuario, usuarios, onFechar, onSalvo }) {
+  const [chefe, setChefe] = useState(usuario.chefe_id || '');
+  const [soSubordinados, setSoSubordinados] = useState(!!usuario.ve_so_subordinados);
+  const [erro, setErro] = useState('');
+  // não dá pra escolher como chefe ele mesmo nem quem já está abaixo dele
+  const proibidos = abaixoDe(usuarios, usuario.id);
+  const opcoes = usuarios.filter(u => u.id !== usuario.id && !proibidos.has(u.id))
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  const subordinados = usuarios.filter(u => u.chefe_id === usuario.id).map(u => u.nome).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+
+  // grava e fecha (o erro do servidor aparece aqui)
+  const salvar = async () => {
+    setErro('');
+    const res = await authFetch(`${API}/users/${usuario.id}/equipe`, {
+      method: 'PUT', body: JSON.stringify({ chefe_id: chefe || null, ve_so_subordinados: soSubordinados }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { setErro(data.detail || 'Não foi possível salvar.'); return; }
+    onSalvo();
+    onFechar();
+  };
+
+  return (
+    <div className="mt-3 pt-3 border-t border-slate-700 space-y-3">
+      <div>
+        <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Chefe direto</label>
+        <select value={chefe} onChange={e => setChefe(e.target.value)}
+          className="w-full p-2 bg-slate-900 text-slate-100 border border-slate-700 rounded-lg outline-none focus:border-emerald-500 text-sm">
+          <option value="">Ninguém (topo da hierarquia)</option>
+          {opcoes.map(u => <option key={u.id} value={u.id}>{u.nome}</option>)}
+        </select>
+      </div>
+      {/* chave: limita o que ele vê da equipe na Gestão, relatórios, tempo do card e resumo semanal */}
+      <label className="flex items-start gap-2 cursor-pointer">
+        <input type="checkbox" checked={soSubordinados} onChange={e => setSoSubordinados(e.target.checked)} className="mt-0.5 accent-emerald-500"/>
+        <span className="text-sm text-slate-200">
+          Vê só os subordinados dele
+          <span className="block text-xs text-slate-500">Na Gestão, nos relatórios, no tempo dos cards e no resumo semanal, só aparece ele mesmo e quem está abaixo dele.</span>
+        </span>
+      </label>
+      <p className="text-xs text-slate-500">
+        {subordinados.length ? `Subordinados diretos: ${subordinados.join(', ')}.` : 'Ninguém tem esta pessoa como chefe ainda.'}
+      </p>
+      {erro && <p className="text-xs font-bold text-red-400">{erro}</p>}
+      <div className="flex items-center gap-3">
+        <button onClick={salvar} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold">Salvar equipe</button>
+        <button onClick={onFechar} className="text-xs font-bold text-slate-400 hover:text-slate-200">Cancelar</button>
+      </div>
+    </div>
+  );
+}
 
 // Campo de seleção dos cargos de um usuário: mostra os que ele tem e, ao
 // abrir, todos os cargos com caixinha. Cada clique já salva (o servidor
@@ -142,7 +210,7 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
   const [msg, setMsg] = useState('');  // aviso de sucesso/erro do formulário
   const [rolesDisponiveis, setRolesDisponiveis] = useState([]);
   // Renomear / e-mail / definir senha temporária: um painel aberto por vez, embaixo do usuário.
-  const [editando, setEditando] = useState(null);  // { id, tipo: 'nome' | 'email' | 'senha' }
+  const [editando, setEditando] = useState(null);  // { id, tipo: 'nome' | 'email' | 'senha' | 'equipe' | 'permissoes' }
   const [valorEdicao, setValorEdicao] = useState('');
   const [erroEdicao, setErroEdicao] = useState('');
   const [senhaDefinida, setSenhaDefinida] = useState(null);  // { nome, senha } para mostrar depois de salvar
@@ -173,7 +241,7 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
     setErroEdicao('');
     setSenhaDefinida(null);
     setEditando({ id: u.id, tipo });
-    setValorEdicao(tipo === 'nome' ? u.nome : tipo === 'email' ? (u.email || '') : gerarSenha());
+    setValorEdicao(tipo === 'nome' ? u.nome : tipo === 'email' ? (u.email || '') : tipo === 'senha' ? gerarSenha() : '');
   };
 
   // salva nome, e-mail ou senha conforme o painel aberto
@@ -366,7 +434,17 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
                 const podeTrocarSenha = canChangePasswords && u.id !== user.id && (!isProtected || souSuperadmin);
                 const aberto = editando?.id === u.id ? editando.tipo : null;  // painel aberto neste usuário
                 // O próprio e-mail se troca em "Minha conta" (lá pede a senha atual).
+                // Equipe (chefe e alcance): nunca o próprio acesso; Superadmin só por outro Superadmin
+                const podeEquipe = canManageUsers && u.id !== user.id && (!isProtected || souSuperadmin);
+                const chefe = u.chefe_id && currentUsers.find(x => x.id === u.chefe_id);
+                // Permissões pessoais: nunca as próprias, e o Superadmin já tem tudo
+                const podePermissoes = canManageRoles && u.id !== user.id && !isProtected;
+                const pessoais = Object.values(u.permissoes_pessoais || {});
+                const liberadas = pessoais.filter(v => v === true).length;
+                const bloqueadas = pessoais.filter(v => v === false).length;
                 const acoes = [
+                  podeEquipe && { rotulo: 'Equipe', icone: Network, acao: () => abrirEdicao(u, 'equipe') },
+                  podePermissoes && { rotulo: 'Permissões', icone: SlidersHorizontal, acao: () => abrirEdicao(u, 'permissoes') },
                   podeTrocarSenha && { rotulo: 'Definir senha', icone: KeyRound, acao: () => abrirEdicao(u, 'senha') },
                   podeTrocarSenha && { rotulo: 'E-mail', icone: Mail, acao: () => abrirEdicao(u, 'email') },
                   podeRenomear && { rotulo: 'Renomear', icone: Pencil, acao: () => abrirEdicao(u, 'nome') },
@@ -378,6 +456,23 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
                       <div className="flex-1 min-w-0">
                         <p className="font-bold text-slate-100 truncate">{u.nome}</p>
                         {u.email && <p className="text-[11px] text-slate-500 truncate">{u.email}</p>}
+                        {/* hierarquia: chefe direto e se está limitado à equipe */}
+                        {(chefe || u.ve_so_subordinados) && (
+                          <p className="text-[11px] text-slate-400 truncate">
+                            {chefe && <>Chefe: <span className="text-slate-300">{chefe.nome}</span></>}
+                            {chefe && u.ve_so_subordinados && ' · '}
+                            {u.ve_so_subordinados && <span className="text-amber-300/90">vê só os subordinados</span>}
+                          </p>
+                        )}
+                        {/* permissões que esta pessoa tem diferente dos cargos */}
+                        {(liberadas > 0 || bloqueadas > 0) && (
+                          <p className="text-[11px] text-slate-400">
+                            Pessoais:
+                            {liberadas > 0 && <span className="text-emerald-400"> {liberadas} liberada{liberadas > 1 ? 's' : ''}</span>}
+                            {liberadas > 0 && bloqueadas > 0 && ','}
+                            {bloqueadas > 0 && <span className="text-red-400"> {bloqueadas} bloqueada{bloqueadas > 1 ? 's' : ''}</span>}
+                          </p>
+                        )}
                         {!canManageRoles && (
                           <div className="flex flex-wrap gap-1 mt-1">
                             {(u.roles || []).length === 0 && <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-slate-700 text-slate-300">Sem cargo</span>}
@@ -394,8 +489,15 @@ export default function AdminPanel({ user, currentUsers, refreshUsers }) {
                       )}
                       <MenuAcoes itens={acoes}/>
                     </div>
-                    {/* painel de edição (nome / e-mail / senha) */}
-                    {aberto && (
+                    {/* painel de edição: equipe (próprio componente) ou nome / e-mail / senha */}
+                    {aberto === 'equipe' && (
+                      <PainelEquipe usuario={u} usuarios={currentUsers} onFechar={() => setEditando(null)} onSalvo={refreshUsers}/>
+                    )}
+                    {aberto === 'permissoes' && (
+                      <PermissoesPessoais usuario={u} user={user} souSuperadmin={souSuperadmin}
+                        onFechar={() => setEditando(null)} onSalvo={refreshUsers}/>
+                    )}
+                    {aberto && aberto !== 'equipe' && aberto !== 'permissoes' && (
                       <div className="mt-3 pt-3 border-t border-slate-700 space-y-2">
                         <label className="block text-xs font-bold text-slate-400 uppercase">{EDICOES[aberto].rotulo}</label>
                         <div className="flex gap-2">

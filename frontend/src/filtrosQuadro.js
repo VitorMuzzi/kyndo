@@ -41,7 +41,9 @@ export const ORDENACOES = [
 const isoDia = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 // Quem "é" do card: os responsáveis, ou o autor se ninguém foi colocado.
-export const pessoasDoCard = (c) => ((c.responsaveis || []).length ? c.responsaveis : [c.autor]).filter(Boolean);
+// (sem os espaços das pontas: "lucas " e "lucas" são a mesma pessoa)
+export const pessoasDoCard = (c) => ((c.responsaveis || []).length ? c.responsaveis : [c.autor])
+  .map(n => (n || '').trim()).filter(Boolean);
 
 // número que aparece no botão de filtros
 export const qtdFiltrosAtivos = (f) =>

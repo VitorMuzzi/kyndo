@@ -1,9 +1,12 @@
-"""Usuários: listar, criar, excluir, renomear, trocar senha e os pedidos de
-"esqueci a senha". Rotas /users, /users/{id}(/password) e /pedidos-senha."""
+"""Usuários: listar, criar, excluir, renomear, trocar senha, os pedidos de
+"esqueci a senha", e a parte de equipe/permissões pessoais.
+Rotas /users, /users/{id}(/password|/equipe|/permissoes) e /pedidos-senha."""
 import uuid
 from datetime import datetime
+from typing import Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from audit import _mk_log
@@ -11,7 +14,8 @@ from database import get_db
 from lixeira import excluir_usuario
 import notificacoes
 from models import PedidoSenhaDB, RoleDB, TokenSenhaDB, UserDB, UserRoleDB
-from rbac import get_user_permissions, is_superadmin, require_permission
+from equipe import chefe_cria_ciclo, equipe_visivel
+from rbac import PERMISSIONS, get_user_permissions, is_superadmin, permissoes_dos_cargos, require_permission
 from renomear import renomear_usuario, validar_nome
 from schemas import PasswordUpdate, UserCreate, UserRename
 from security import create_access_token, definir_senha, get_current_user, get_password_hash, validar_senha_nova, verify_password
@@ -29,7 +33,9 @@ def get_users(db: Session = Depends(get_db), current_user: UserDB = Depends(get_
 
     # E-mail é dado pessoal, e "está com senha temporária" aponta as contas
     # mais fáceis de invadir: os dois só aparecem pra quem administra usuários.
-    ve_email = bool({"gerenciar_usuarios", "trocar_senha_outros"} & get_user_permissions(db, current_user.id))
+    minhas = get_user_permissions(db, current_user.id)
+    ve_email = bool({"gerenciar_usuarios", "trocar_senha_outros"} & minhas)
+    ve_acesso = bool({"gerenciar_usuarios", "gerenciar_cargos"} & minhas)  # equipe e permissões pessoais
     result = []
     for u in db.query(UserDB).all():
         roles = [
@@ -38,8 +44,10 @@ def get_users(db: Session = Depends(get_db), current_user: UserDB = Depends(get_
         ]
         result.append({
             "id": u.id, "nome": u.nome, "role": u.role,
-            "roles": roles,
+            "roles": roles, "chefe_id": u.chefe_id,
             **({"email": u.email, "senha_temporaria": u.senha_temporaria} if ve_email else {}),
+            **({"ve_so_subordinados": bool(u.ve_so_subordinados), "permissoes_pessoais": u.permissoes_pessoais or {},
+                "permissoes_cargos": sorted(permissoes_dos_cargos(db, u.id))} if ve_acesso else {}),
         })
     return result
 
@@ -193,3 +201,96 @@ def descartar_pedido_senha(pedido_id: str, db: Session = Depends(get_db), curren
     db.query(PedidoSenhaDB).filter(PedidoSenhaDB.id == pedido_id).delete()
     db.commit()
     return {"msg": "descartado"}
+
+
+# ------------------------------------------------------------ equipe e permissões pessoais
+
+def _alvo_editavel(db, actor, user_id):
+    """Usuário que `actor` pode mexer na equipe/permissões: nunca a si mesmo
+    (seria se dar acesso), Superadmin só por outro Superadmin, e quem está
+    limitado à própria equipe só mexe em gente dela."""
+    alvo = db.query(UserDB).filter(UserDB.id == user_id).first()
+    if not alvo:
+        raise HTTPException(status_code=404, detail="Usuário não encontrado")
+    if alvo.id == actor.id and not is_superadmin(db, actor):
+        raise HTTPException(status_code=403, detail="Você não pode alterar o próprio acesso — peça a outra pessoa.")
+    if is_superadmin(db, alvo) and not is_superadmin(db, actor):
+        raise HTTPException(status_code=403, detail="Só um Superadmin pode alterar outro Superadmin")
+    equipe = equipe_visivel(db, actor)
+    if equipe is not None and alvo.id not in equipe:
+        raise HTTPException(status_code=403, detail="Você só pode alterar pessoas da sua equipe")
+    return alvo
+
+
+# corpo do PUT /users/{id}/equipe
+class EquipeUpdate(BaseModel):
+    chefe_id: Optional[str] = None  # None = sem chefe
+    ve_so_subordinados: bool = False
+
+
+# define o chefe direto e se a pessoa só vê os subordinados — precisa gerenciar_usuarios
+@router.put("/users/{user_id}/equipe")
+def definir_equipe(user_id: str, body: EquipeUpdate, db: Session = Depends(get_db),
+                   current_user: UserDB = Depends(require_permission("gerenciar_usuarios"))):
+    alvo = _alvo_editavel(db, current_user, user_id)
+    chefe_id = body.chefe_id or None
+    if chefe_id:
+        chefe = db.query(UserDB).filter(UserDB.id == chefe_id).first()
+        if not chefe:
+            raise HTTPException(status_code=400, detail="Chefe não encontrado")
+        if chefe_cria_ciclo(db, alvo.id, chefe_id):
+            raise HTTPException(status_code=400, detail=f'{chefe.nome} já está abaixo de {alvo.nome} — isso faria um ciclo.')
+        # quem está limitado à equipe não pendura gente em chefe de fora dela
+        equipe = equipe_visivel(db, current_user)
+        if equipe is not None and chefe_id not in equipe:
+            raise HTTPException(status_code=403, detail="O chefe precisa ser da sua equipe")
+    nomes = {u.id: u.nome for u in db.query(UserDB).all()}
+    if alvo.chefe_id != chefe_id:
+        _mk_log(db, None, alvo.nome, current_user.nome, "chefe_alterado", alvo_tipo="usuario", alvo_id=alvo.id,
+                valor_antigo=nomes.get(alvo.chefe_id), valor_novo=nomes.get(chefe_id))
+        alvo.chefe_id = chefe_id
+    if bool(alvo.ve_so_subordinados) != body.ve_so_subordinados:
+        _mk_log(db, None, alvo.nome, current_user.nome, "alcance_equipe_alterado", alvo_tipo="usuario", alvo_id=alvo.id,
+                valor_antigo="só os subordinados" if alvo.ve_so_subordinados else "toda a equipe",
+                valor_novo="só os subordinados" if body.ve_so_subordinados else "toda a equipe")
+        alvo.ve_so_subordinados = body.ve_so_subordinados
+    db.commit()
+    return {"chefe_id": alvo.chefe_id, "ve_so_subordinados": bool(alvo.ve_so_subordinados)}
+
+
+# corpo do PUT /users/{id}/permissoes: {permissão: true | false | null}
+class PermissoesPessoais(BaseModel):
+    permissoes: Dict[str, Optional[bool]] = Field(default_factory=dict)
+
+
+# libera/bloqueia permissões só pra esta pessoa (null = volta a seguir o cargo) — precisa gerenciar_cargos
+@router.put("/users/{user_id}/permissoes")
+def definir_permissoes(user_id: str, body: PermissoesPessoais, db: Session = Depends(get_db),
+                       current_user: UserDB = Depends(require_permission("gerenciar_cargos"))):
+    alvo = _alvo_editavel(db, current_user, user_id)
+    if is_superadmin(db, alvo):
+        raise HTTPException(status_code=400, detail="O Superadmin já tem todas as permissões.")
+    desconhecidas = [k for k in body.permissoes if k not in PERMISSIONS]
+    if desconhecidas:
+        raise HTTPException(status_code=400, detail=f"Permissão desconhecida: {', '.join(desconhecidas)}")
+    atuais = dict(alvo.permissoes_pessoais or {})
+    novas = dict(atuais)
+    for chave, valor in body.permissoes.items():
+        if valor is None:
+            novas.pop(chave, None)
+        else:
+            novas[chave] = valor
+    mudaram = sorted(k for k in set(atuais) | set(novas) if atuais.get(k) != novas.get(k))
+    # mesma regra dos cargos: só mexe numa permissão que você mesmo tem
+    if not is_superadmin(db, current_user):
+        fora = [k for k in mudaram if k not in get_user_permissions(db, current_user.id)]
+        if fora:
+            nomes = ", ".join(f'"{PERMISSIONS[k]}"' for k in fora)
+            raise HTTPException(status_code=403, detail=f"Você não pode liberar nem bloquear permissões que você não tem: {nomes}.")
+    if mudaram:
+        rotulo = lambda v: "liberada" if v is True else "bloqueada" if v is False else "como o cargo"  # noqa: E731
+        _mk_log(db, None, alvo.nome, current_user.nome, "permissoes_pessoais_alteradas", alvo_tipo="usuario", alvo_id=alvo.id,
+                detalhe="; ".join(f"{PERMISSIONS[k]}: {rotulo(atuais.get(k))} → {rotulo(novas.get(k))}" for k in mudaram))
+        alvo.permissoes_pessoais = novas or None
+        db.commit()
+    return {"permissoes_pessoais": alvo.permissoes_pessoais or {}, "permissoes": sorted(get_user_permissions(db, alvo.id))}
