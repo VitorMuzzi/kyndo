@@ -14,6 +14,18 @@
 // cada um { icone, titulo, texto } (ícones em MARCO_ICONES, no Sininho.jsx).
 export const NOVIDADES = [
   {
+    versao: 'v3.0.0-alpha.2',
+    data: '2026-11-09',
+    titulo: 'Excluir painel e contas só pela administração',
+    itens: [
+      'O dono pode excluir o painel em Configurações → Painel. São duas confirmações, e na última é preciso digitar DELETAR (colar não funciona).',
+      'O painel "Principal" não pode ser excluído.',
+      'Contas novas agora só são criadas pela administração do site. Quem cuida de um painel adiciona quem já tem conta no Kyndo.',
+      'Para adicionar alguém ao painel, procure pelo nome de usuário exato ou pelo e-mail completo.',
+      'Em Configurações → Usuários, a lista de pessoas do painel agora começa no topo, ao lado dos formulários.',
+    ],
+  },
+  {
     versao: 'v3.0.0-alpha.1',
     data: '2026-11-06',
     titulo: 'Vários painéis (primeira prévia da 3.0)',

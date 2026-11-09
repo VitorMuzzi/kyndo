@@ -14,18 +14,25 @@ def test_new_user_requires_a_role(client, admin_token):
     assert r.status_code == 400
 
 
-# Quem cria usuário não dá cargo com permissão que não tem (nem Superadmin).
+# Quem gerencia usuários num painel (sem ser da administração do site) não
+# cria conta, e ao trazer quem já tem conta não dá cargo com permissão que não
+# tem (nem Superadmin).
 def test_creating_user_cannot_grant_more_than_you_have(client, admin_token):
-    roles = {r["nome"]: r for r in client.get("/roles", headers=auth(admin_token)).json()}
+    pid = client.post("/paineis", json={"nome": "Painel do RH"}, headers=auth(admin_token)).json()["id"]
+    no_painel = lambda token: {**auth(token), "X-Painel": pid}  # noqa: E731
+    roles = {r["nome"]: r for r in client.get("/roles", headers=no_painel(admin_token)).json()}
     cargo = client.post("/roles", json={"nome": "So cria usuarios", "permissoes": {"gerenciar_usuarios": True}},
-                        headers=auth(admin_token)).json()
+                        headers=no_painel(admin_token)).json()
     rh = create_user(client, admin_token, "rh_cadastra")
-    client.put(f"/users/{rh['id']}/roles", json={"role_ids": [cargo["id"]]}, headers=auth(admin_token))
-    tentativa = {"nome": "virou_chefe", "senha": "senha123", "role_ids": [roles["Superadmin"]["id"]]}
-    assert client.post("/users", json=tentativa, headers=auth(rh["token"])).status_code in (400, 403)
-    ok = {"nome": "cadastrado_pelo_rh", "senha": "senha123", "role_ids": cargo_base(client, admin_token)}
-    assert client.post("/users", json=ok, headers=auth(rh["token"])).status_code == 200
-    usuario = next(u for u in client.get("/users", headers=auth(admin_token)).json() if u["nome"] == "cadastrado_pelo_rh")
+    client.post("/membros", json={"user_id": rh["id"], "role_ids": [cargo["id"]]}, headers=no_painel(admin_token))
+    alvo = create_user(client, admin_token, "alvo_do_rh")
+    nova = {"nome": "cadastrado_pelo_rh", "senha": "senha123", "role_ids": [roles["Usuário"]["id"]]}
+    assert client.post("/users", json=nova, headers=no_painel(rh["token"])).status_code == 403
+    tentativa = {"user_id": alvo["id"], "role_ids": [roles["Superadmin"]["id"]]}
+    assert client.post("/membros", json=tentativa, headers=no_painel(rh["token"])).status_code in (400, 403)
+    ok = {"user_id": alvo["id"], "role_ids": [roles["Usuário"]["id"]]}
+    assert client.post("/membros", json=ok, headers=no_painel(rh["token"])).status_code == 200
+    usuario = next(u for u in client.get("/users", headers=no_painel(admin_token)).json() if u["nome"] == "alvo_do_rh")
     assert [r["nome"] for r in usuario["roles"]] == ["Usuário"]
 
 

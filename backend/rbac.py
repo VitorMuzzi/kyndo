@@ -10,7 +10,7 @@ from security import get_current_user
 
 # chave da permissão -> texto que aparece na tela de cargos (e no erro 403)
 PERMISSIONS = {
-    "gerenciar_usuarios": "Criar e editar usuários",
+    "gerenciar_usuarios": "Gerenciar usuários",
     "excluir_usuarios": "Excluir usuários",
     "trocar_senha_outros": "Trocar senha de outros usuários",
     "gerenciar_cargos": "Criar, editar e atribuir cargos",

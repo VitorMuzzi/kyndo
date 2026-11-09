@@ -1,4 +1,4 @@
-"""Membros do painel: listar, criar conta, adicionar conta que já existe,
+"""Membros do painel: listar, criar conta (só a administração do site), adicionar conta que já existe,
 tirar do painel, renomear, trocar senha, os pedidos de "esqueci a senha", e a
 parte de equipe/permissões pessoais.
 Rotas /users, /users/{id}(/password|/equipe|/permissoes), /membros e /pedidos-senha.
@@ -12,6 +12,7 @@ from typing import Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from audit import _mk_log
@@ -75,9 +76,17 @@ def get_users(db: Session = Depends(get_db), current_user: UserDB = Depends(get_
     return result
 
 
-# cria usuário com senha temporária — precisa gerenciar_usuarios
+# cria conta nova (senha temporária) já dentro deste painel — só a administração
+# do site, e com gerenciar_usuarios aqui
 @router.post("/users")
 def create_user(req: UserCreate, db: Session = Depends(get_db), current_user: UserDB = Depends(require_permission("gerenciar_usuarios"))):
+    # O site é fechado: só entra quem a administração cadastrou. Como qualquer
+    # conta pode criar painel (e vira Superadmin dele), deixar o chefe de
+    # painel criar conta abriria a porta pra qualquer um trazer gente de fora.
+    # Chefe de painel traz quem já tem conta (POST /membros).
+    if not eh_admin_do_site(current_user):
+        raise HTTPException(status_code=403, detail="Só a administração do site cria contas novas. Para trazer alguém "
+                                                    "que já usa o Kyndo, use \"Adicionar quem já tem conta\".")
     # Mesma regra do renomear: sem espaço nas pontas, tamanho máximo, e nunca o
     # nome de alguém na lixeira (herdaria autoria e notas dessa pessoa).
     nome = validar_nome(db, req.nome)
@@ -329,23 +338,23 @@ def definir_permissoes(user_id: str, body: PermissoesPessoais, db: Session = Dep
 
 # ------------------------------------------------------------ contas que já existem
 
-# procura contas que ainda não estão no painel, por nome ou e-mail — precisa gerenciar_usuarios
+# acha a conta (que ainda não está no painel) pelo nome de usuário inteiro ou
+# pelo e-mail inteiro — precisa gerenciar_usuarios
 @router.get("/membros/procurar")
 def procurar_contas(q: str = "", db: Session = Depends(get_db),
                     current_user: UserDB = Depends(require_permission("gerenciar_usuarios"))):
+    # Só acerto exato (sem diferenciar maiúsculas): qualquer conta pode criar
+    # um painel e virar chefe dele, e uma busca por pedaço do nome deixaria
+    # essa pessoa levantar a lista de usuários do sistema digitando letras.
     termo = (q or "").strip().lower()
     if len(termo) < 2:
         return []
     daqui = {uid for (uid,) in db.query(MembroDB.user_id).all()}
     achados = []
-    for u in db.query(UserDB).order_by(UserDB.nome).all():
-        if u.id in daqui:
-            continue
-        # e-mail só serve pra achar (digitado inteiro); não aparece pra quem procura
-        if termo in u.nome.lower() or termo == (u.email or "").lower():
+    for u in db.query(UserDB).filter(or_(func.lower(UserDB.nome) == termo, func.lower(UserDB.email) == termo)).all():
+        if u.id not in daqui:
+            # e-mail só serve pra achar; não aparece pra quem procura
             achados.append({"id": u.id, "nome": u.nome})
-        if len(achados) >= 10:
-            break
     return achados
 
 

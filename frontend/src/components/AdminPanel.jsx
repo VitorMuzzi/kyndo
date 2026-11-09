@@ -184,6 +184,9 @@ function MenuAcoes({ itens }) {
 export default function AdminPanel({ user, currentUsers, refreshUsers, painel, onPainelSalvo }) {
   // permissões de quem está olhando
   const canManageUsers = hasPermission(user, 'gerenciar_usuarios');
+  // Conta nova só pela administração do site (o site é fechado); chefe de painel
+  // só traz quem já tem conta. O servidor confere de novo.
+  const canCreateAccounts = canManageUsers && !!user.admin_site;
   const canDeleteUsers = hasPermission(user, 'excluir_usuarios');
   const canManageRoles = hasPermission(user, 'gerenciar_cargos');
   const canViewAuditLog = hasPermission(user, 'ver_log_auditoria');
@@ -339,7 +342,7 @@ export default function AdminPanel({ user, currentUsers, refreshUsers, painel, o
           </div>
         ) : aba === 'painel' && souSuperadmin ? (
           <div className="p-8">
-            <ConfigPainel key={painel?.id} painel={painel} onSalvo={onPainelSalvo}/>
+            <ConfigPainel key={painel?.id} painel={painel} user={user} onSalvo={onPainelSalvo}/>
           </div>
         ) : aba === 'emails' && canConfigEmails ? (
           <div className="p-8">
@@ -390,8 +393,11 @@ export default function AdminPanel({ user, currentUsers, refreshUsers, painel, o
               )}
             </div>
           )}
-          {/* formulário de novo usuário */}
+          {/* coluna da esquerda: criar conta + adicionar quem já tem conta (a lista fica à direita, desde o topo) */}
           {canManageUsers && (
+          <div className="space-y-8">
+            {/* formulário de novo usuário (só a administração do site) */}
+            {canCreateAccounts && (
             <div className="bg-slate-800 p-6 rounded-xl border border-slate-700">
               <h3 className="text-lg font-bold text-slate-100 mb-1 flex items-center gap-2"><User size={20}/> Nova conta</h3>
               <p className="text-xs text-slate-400 mb-4">Para quem ainda não usa o Kyndo. A pessoa já entra neste painel.</p>
@@ -433,12 +439,10 @@ export default function AdminPanel({ user, currentUsers, refreshUsers, painel, o
                   className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-2 rounded-lg transition-colors">Criar conta</button>
               </form>
             </div>
-          )}
-          {/* quem já tem conta (em outro painel) entra por aqui */}
-          {canManageUsers && (
-            <div className="md:col-start-1">
-              <AdicionarMembro rolesDisponiveis={rolesDisponiveis} possoRepassar={possoRepassar} onAdicionado={refreshUsers}/>
-            </div>
+            )}
+            {/* quem já tem conta (em outro painel) entra por aqui */}
+            <AdicionarMembro rolesDisponiveis={rolesDisponiveis} possoRepassar={possoRepassar} onAdicionado={refreshUsers}/>
+          </div>
           )}
 
           {/* lista de usuários */}

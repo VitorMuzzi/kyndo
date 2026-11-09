@@ -1,12 +1,24 @@
-"""Painéis: criar um painel novo (banco próprio já com cargos e colunas) e
-listar os que existem. As rotas ficam em routers/paineis.py."""
+"""Painéis: criar um painel novo (banco próprio já com cargos e colunas),
+excluir um e listar os que existem. As rotas ficam em routers/paineis.py."""
+import logging
+import os
+import shutil
 import uuid
 from datetime import datetime
 
-from database import Base, SessionCentral, engine_do_painel, sessao_painel
+from attachment_storage import UPLOAD_DIR, pasta_de_anexos
+from database import (DADOS_DIR, Base, SessionCentral, caminho_do_painel, engine_do_painel, esquecer_engine,
+                      sessao_painel)
 from membros import entrar
-from models import ColumnDB, ConfigDB, PainelDB, RoleDB
+from models import ColumnDB, ConfigDB, MembroPainelDB, NotificacaoDB, PainelDB, RoleDB
 from rbac import PERMISSIONS
+
+logger = logging.getLogger(__name__)
+
+# Painel excluído não some do disco: o banco e os anexos vão pra cá, com a
+# data no nome, e dá pra recuperar à mão se alguém se arrepender.
+EXCLUIDOS_DIR = os.path.join(DADOS_DIR, "paineis_excluidos")
+ANEXOS_EXCLUIDOS_DIR = os.path.join(UPLOAD_DIR, "paineis_excluidos")
 
 # Permissões que o cargo "Admin" ganha ao ser semeado (o resto fica False).
 ADMIN_ROLE_PERMS = {
@@ -66,6 +78,42 @@ def criar_painel(nome, dono_id, cor="#10b981", painel_id=None) -> str:
     finally:
         db.close()
     return painel_id
+
+
+def excluir_painel(painel_id) -> None:
+    """Tira o painel do sistema: some da lista de todo mundo (participações),
+    os avisos dele saem do sininho, e o banco e os anexos vão para as pastas
+    de excluídos. Quem chama já conferiu dono e confirmação, e fechou a
+    própria sessão deste painel."""
+    central = SessionCentral()
+    try:
+        central.query(MembroPainelDB).filter(MembroPainelDB.painel_id == painel_id).delete()
+        central.query(NotificacaoDB).filter(NotificacaoDB.painel_id == painel_id).delete()
+        central.query(PainelDB).filter(PainelDB.id == painel_id).delete()
+        central.commit()
+    finally:
+        central.close()
+    # Daqui pra frente nenhuma rota abre o painel (get_db procura a linha que
+    # acabou de sair). Fecha as conexões pra o Windows soltar o arquivo.
+    esquecer_engine(painel_id)
+    carimbo = datetime.now().strftime("%Y%m%d-%H%M%S")
+    banco = caminho_do_painel(painel_id)
+    os.makedirs(EXCLUIDOS_DIR, exist_ok=True)
+    for sufixo in ("", "-journal", "-wal", "-shm"):
+        if os.path.exists(banco + sufixo):
+            try:
+                shutil.move(banco + sufixo, os.path.join(EXCLUIDOS_DIR, f"{painel_id}-{carimbo}.db{sufixo}"))
+            except OSError:
+                # Arquivo preso (alguma conexão aberta): o painel já não existe
+                # pra ninguém, o arquivo só fica parado na pasta de painéis.
+                logger.exception("Não deu pra mover o banco do painel excluído %s", painel_id)
+    anexos = pasta_de_anexos(painel_id)
+    if anexos != UPLOAD_DIR and os.path.isdir(anexos):  # o principal usa a pasta raiz (e não é excluído)
+        os.makedirs(ANEXOS_EXCLUIDOS_DIR, exist_ok=True)
+        try:
+            shutil.move(anexos, os.path.join(ANEXOS_EXCLUIDOS_DIR, f"{painel_id}-{carimbo}"))
+        except OSError:
+            logger.exception("Não deu pra mover os anexos do painel excluído %s", painel_id)
 
 
 def ids_dos_paineis():

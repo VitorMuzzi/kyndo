@@ -1,7 +1,8 @@
 """Painéis e conta: listar os painéis da pessoa, criar um painel novo, mudar
 nome/cor do painel aberto e trocar a própria senha sem estar em painel nenhum.
 
-Rotas: GET/POST /paineis, PUT /painel, PUT /conta/senha."""
+Rotas: GET/POST /paineis, PUT/DELETE /painel, PUT /conta/senha."""
+import logging
 import re
 from typing import Optional
 
@@ -10,15 +11,16 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from audit import _mk_log
-from database import get_db, get_db_central
+from database import PAINEL_PRINCIPAL, get_db, get_db_central
 from membros import painel_da_sessao
 from models import MembroPainelDB, PainelDB, PedidoSenhaDB, TokenSenhaDB, UserDB
-from paineis import NOME_MAXIMO, criar_painel
+from paineis import NOME_MAXIMO, criar_painel, excluir_painel
 from rbac import is_superadmin
 from security import create_access_token, definir_senha, get_conta, get_current_user, validar_senha_nova, verify_password
 import notificacoes
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 _COR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -90,6 +92,33 @@ def alterar_painel(body: PainelAlterado, db: Session = Depends(get_db), current_
         painel.cor = _cor_valida(body.cor)
     db.commit()
     return {"id": painel.id, "nome": painel.nome, "cor": painel.cor}
+
+
+PALAVRA_PARA_EXCLUIR = "DELETAR"
+
+
+class ExclusaoDoPainel(BaseModel):
+    confirmacao: str = ""
+
+
+# exclui o painel aberto — só o dono, escrevendo DELETAR (a tela ainda pede
+# duas confirmações antes de mandar)
+@router.delete("/painel")
+def apagar_painel(body: ExclusaoDoPainel, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
+    painel_id = painel_da_sessao(db)
+    painel = db.query(PainelDB).filter(PainelDB.id == painel_id).first()
+    if painel.dono_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Só o dono do painel pode excluí-lo.")
+    # O principal é o quadro que veio da 2.0 (e o que a instalação nova cria):
+    # tem o histórico da empresa e os anexos na pasta raiz.
+    if painel_id == PAINEL_PRINCIPAL:
+        raise HTTPException(status_code=400, detail="O painel principal não pode ser excluído.")
+    if (body.confirmacao or "").strip() != PALAVRA_PARA_EXCLUIR:
+        raise HTTPException(status_code=400, detail=f"Para excluir, escreva {PALAVRA_PARA_EXCLUIR} na caixa de confirmação.")
+    logger.warning("Painel %s (%s) excluído por %s", painel_id, painel.nome, current_user.nome)
+    db.close()  # solta a conexão deste painel antes de mover o arquivo
+    excluir_painel(painel_id)
+    return {"msg": "excluído"}
 
 
 class SenhaDaConta(BaseModel):

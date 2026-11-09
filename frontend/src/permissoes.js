@@ -13,7 +13,7 @@ export const GRUPOS_PERMISSOES = [
 
 // título curto + o que a permissão deixa fazer (chave sem entrada usa o nome do servidor)
 export const INFO_PERMISSOES = {
-  gerenciar_usuarios: ['Gerenciar usuários', 'Cria contas novas, renomeia pessoas e define o chefe de cada uma e o que ela vê da equipe.'],
+  gerenciar_usuarios: ['Gerenciar usuários', 'Traz para o painel quem já tem conta, renomeia pessoas e define o chefe de cada uma e o que ela vê da equipe. (Conta nova só a administração do site cria.)'],
   excluir_usuarios: ['Excluir usuários', 'Manda a conta de outra pessoa pra lixeira (dá pra recuperar por 30 dias).'],
   trocar_senha_outros: ['Trocar senha e e-mail de outros', 'Define senha temporária e e-mail de outras pessoas e atende os pedidos de "esqueci a senha".'],
   gerenciar_cargos: ['Gerenciar cargos', 'Cria e edita cargos, dá e tira cargos das pessoas e mexe nas permissões pessoais. Só repassa o que ela mesma tem.'],

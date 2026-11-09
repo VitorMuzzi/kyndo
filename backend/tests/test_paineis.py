@@ -62,7 +62,10 @@ def test_adicionar_e_tirar_membro(client, admin_token):
     caio = create_user(client, admin_token, "caio_painel")
     duda = create_user(client, admin_token, "duda_painel")
     pid = _painel_da(client, caio["token"], "Painel do Caio")
-    achados = client.get("/membros/procurar?q=duda_p", headers=_no(pid, caio["token"])).json()
+    # só acha pelo nome inteiro (sem ligar pra maiúsculas): pedaço do nome não lista ninguém
+    assert client.get("/membros/procurar?q=duda_p", headers=_no(pid, caio["token"])).json() == []
+    assert client.get("/membros/procurar?q=ad", headers=_no(pid, caio["token"])).json() == []
+    achados = client.get("/membros/procurar?q=DUDA_PAINEL", headers=_no(pid, caio["token"])).json()
     assert achados == [{"id": duda["id"], "nome": "duda_painel"}]
     # sem cargo não entra
     assert client.post("/membros", json={"user_id": duda["id"], "role_ids": []}, headers=_no(pid, caio["token"])).status_code == 400
@@ -95,14 +98,34 @@ def test_conta_de_quem_esta_em_outros_paineis_so_pelo_admin_do_site(client, admi
         r = client.put(url, json=corpo, headers=_no(pid, eva["token"]))
         assert r.status_code == 403, (url, r.text)
         assert "outros painéis" in r.json()["detail"]
-    # conta criada no painel dela (só lá): pode
-    r = client.post("/users", json={"nome": "gil_so_da_eva", "senha": "senha123", "role_ids": [_cargo(client, pid, eva["token"], "Usuário")]},
-                    headers=_no(pid, eva["token"]))
+    # conta de quem só está num painel: quem administra esse painel pode mexer
+    pid_admin = _painel_da(client, admin_token, "Painel do admin com a Eva")
+    r = client.post("/users", json={"nome": "gil_so_daqui", "senha": "senha123", "role_ids": [_cargo(client, pid_admin, admin_token, "Usuário")]},
+                    headers=_no(pid_admin, admin_token))
     assert r.status_code == 200, r.text
-    gil = next(u for u in client.get("/users", headers=_no(pid, eva["token"])).json() if u["nome"] == "gil_so_da_eva")
-    assert client.put(f"/users/{gil['id']}/password", json={"nova_senha": "senha456"}, headers=_no(pid, eva["token"])).status_code == 200
+    client.post("/membros", json={"user_id": eva["id"], "role_ids": [_cargo(client, pid_admin, admin_token, "Admin")]},
+                headers=_no(pid_admin, admin_token))
+    gil = next(u for u in client.get("/users", headers=_no(pid_admin, eva["token"])).json() if u["nome"] == "gil_so_daqui")
+    assert client.put(f"/users/{gil['id']}/password", json={"nova_senha": "senha456"}, headers=_no(pid_admin, eva["token"])).status_code == 200
     # e o admin do site pode mexer na de quem está em vários (pelo painel em que os dois estão)
     assert client.put(f"/users/{fred['id']}/password", json={"nova_senha": "senha789"}, headers=auth(admin_token)).status_code == 200
+
+
+def test_so_admin_do_site_cria_conta(client, admin_token):
+    # qualquer conta cria painel e vira Superadmin dele, mas isso não dá o
+    # poder de cadastrar gente nova no site
+    nina = create_user(client, admin_token, "nina_painel")
+    pid = _painel_da(client, nina["token"], "Painel da Nina")
+    r = client.post("/users", json={"nome": "intruso_da_nina", "senha": "senha123",
+                                    "role_ids": [_cargo(client, pid, nina["token"], "Usuário")]}, headers=_no(pid, nina["token"]))
+    assert r.status_code == 403 and "administração do site" in r.json()["detail"]
+    assert client.post("/login", json={"nome": "intruso_da_nina", "senha": "senha123"}).status_code == 401
+    # nem pelo painel principal, mesmo com cargo que gerencia usuários
+    client.put(f"/users/{nina['id']}/roles", json={"role_ids": [_cargo(client, "principal", admin_token, "Admin")]},
+               headers=auth(admin_token))
+    r = client.post("/users", json={"nome": "intruso_da_nina", "senha": "senha123",
+                                    "role_ids": [_cargo(client, "principal", admin_token, "Usuário")]}, headers=auth(nina["token"]))
+    assert r.status_code == 403
 
 
 def test_renomear_vale_em_todos_os_paineis(client, admin_token):
@@ -140,6 +163,39 @@ def test_mudar_nome_do_painel_so_superadmin(client, admin_token):
     assert client.get("/paineis", headers=auth(kim["token"])).json()[-1]["nome"] == "Kim & cia"
     # no principal ela é só usuária
     assert client.put("/painel", json={"nome": "Tomado"}, headers=auth(kim["token"])).status_code == 403
+
+
+def _excluir(client, headers, palavra="DELETAR"):
+    return client.request("DELETE", "/painel", json={"confirmacao": palavra}, headers=headers)
+
+
+def test_excluir_painel_so_o_dono_escrevendo_deletar(client, admin_token):
+    from database import caminho_do_painel
+    from paineis import EXCLUIDOS_DIR
+    olga = create_user(client, admin_token, "olga_painel")
+    pedro = create_user(client, admin_token, "pedro_painel")
+    pid = _painel_da(client, olga["token"], "Painel da Olga")
+    client.post("/membros", json={"user_id": pedro["id"], "role_ids": [_cargo(client, pid, olga["token"], "Superadmin")]},
+                headers=_no(pid, olga["token"]))
+    # Superadmin que não é o dono não exclui
+    assert _excluir(client, _no(pid, pedro["token"])).status_code == 403
+    # sem a palavra exata, não
+    for palavra in ["", "deletar", "EXCLUIR", "DELETA"]:
+        assert _excluir(client, _no(pid, olga["token"]), palavra).status_code == 400
+    # o principal nunca sai, nem pelo dono
+    assert _excluir(client, auth(admin_token)).status_code == 400
+
+    r = _excluir(client, _no(pid, olga["token"]))
+    assert r.status_code == 200, r.text
+    # sumiu pra todo mundo e não abre mais
+    for pessoa in (olga, pedro):
+        assert pid not in {p["id"] for p in client.get("/paineis", headers=auth(pessoa["token"])).json()}
+    assert client.get("/cards", headers=_no(pid, olga["token"])).status_code == 404
+    # o banco não foi apagado de vez: foi guardado na pasta de excluídos
+    assert not os.path.exists(caminho_do_painel(pid))
+    assert any(n.startswith(f"{pid}-") for n in os.listdir(EXCLUIDOS_DIR))
+    # as contas continuam
+    assert client.get("/cards", headers=auth(olga["token"])).status_code == 200
 
 
 def test_senha_temporaria_trocada_fora_de_painel(client, admin_token):
