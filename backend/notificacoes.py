@@ -58,7 +58,7 @@ TIPOS = {
     "parado": ("Card parado: 3 dias sem nenhuma alteração (8h)", "Resumos", DE_CARD, "meus", None),
     "relatorio_recebido": ("Relatório enviado para mim (também fica no Kyndo)", "Relatórios", PESSOAL, "meus", "acessar_gestao"),
     "relatorio_resposta": ("Resposta na conversa de um relatório", "Relatórios", PESSOAL, "meus", None),
-    "cronometro": ("Meu cronômetro ficou ligado 12 horas seguidas (foi esquecido?)", "Cronômetro", PESSOAL, "meus", None),
+    "cronometro": ("Meu cronômetro foi desligado porque não respondi o \"Ainda está aí?\" (a cada 4 horas)", "Cronômetro", PESSOAL, "meus", None),
     "resumo_semanal": ("Resumo semanal da equipe: horas, concluídos e atrasados (segunda, 8h)", "Resumos", PESSOAL, "nenhum", "acessar_gestao"),
 }
 ROTULO_ALCANCE = {"nenhum": "Não receber", "meus": "Meus cards", "seguidos": "Meus e os que sigo", "todos": "Todos que vejo"}
@@ -73,8 +73,6 @@ CHAVE_SEMANAL = "email_semanal_enviado_em"
 CHAVE_PARADO = "email_parado_enviado_em"
 CHAVE_PARADOS_AVISADOS = "email_parados_avisados"  # card_id → última atividade já avisada
 DIAS_PARADO = 3
-CHAVE_CRONOMETROS_AVISADOS = "email_cronometros_avisados"  # registros de tempo já avisados
-HORAS_CRONOMETRO_LONGO = 12
 HORA_DO_RESUMO = 8  # prazos, parados e semanal saem a partir das 8h
 HORA_DO_RESUMO_DE_AVISOS = 18  # fila de quem escolheu "resumo" sai a partir das 18h
 
@@ -516,51 +514,50 @@ def enviar_cards_parados(db, agora=None):
     return enviados
 
 
-def avisar_cronometros_longos(db, agora=None):
-    """Cronômetro ligado há HORAS_CRONOMETRO_LONGO horas seguidas: avisa o
-    dono uma vez, na hora (não espera o resumo do dia), pra ele conferir se
-    não esqueceu ligado. Sininho sempre; e-mail quando há SMTP."""
-    agora = agora or datetime.now()
-    atuais = modos(db)
-    limite = (agora - timedelta(hours=HORAS_CRONOMETRO_LONGO)).isoformat()
-    rodando = db.query(TimeEntryDB).filter(TimeEntryDB.fim == None).all()  # noqa: E711
-    ja_avisados = set(_config(db, CHAVE_CRONOMETROS_AVISADOS) or [])
-    longos = [e for e in rodando if e.inicio <= limite and e.id not in ja_avisados]
-    # Guarda só os que ainda estão rodando, pra lista não crescer à toa.
-    _gravar_config(db, CHAVE_CRONOMETROS_AVISADOS, sorted({e.id for e in rodando} & (ja_avisados | {e.id for e in longos})))
+def avisar_cronometro_desligado(db, entry):
+    """O cronômetro foi desligado porque ninguém respondeu o "ainda está aí?"
+    (routers/tempo.py): avisa o dono no sininho e por e-mail (com SMTP), na
+    hora. Só pra quem não desligou esse aviso nas preferências."""
+    u = membro(db, entry.user_id)
+    if not u or alcance(db, u, "cronometro", modos(db)) == "nenhum":
+        return
+    inicio = datetime.fromisoformat(entry.inicio)
+    fim = datetime.fromisoformat(entry.fim)
+    periodo = (f'Ele estava ligado desde {inicio.strftime("%d/%m às %H:%M")} e foi desligado às {fim.strftime("%H:%M")}, '
+               f'porque ninguém respondeu à pergunta "Ainda está aí?" em {_tempo_para_responder()}.')
+    if entry.atividade_id:
+        atv = db.query(AtividadeDB).filter(AtividadeDB.id == entry.atividade_id).first()
+        onde = f'na atividade "{atv.titulo if atv else "sem nome"}"'
+        apagar = "Se parte desse tempo não foi trabalho de verdade, abra a atividade no Cronograma e apague o período."
+        card, botao = None, ("Abrir o Kyndo", email_envio.link("/"))
+    else:
+        card = db.query(CardDB).filter(CardDB.id == entry.card_id).first()
+        onde = f'no card "{card.titulo if card else "sem nome"}"'
+        apagar = ("Se parte desse tempo não foi trabalho de verdade, dá para apagar o período no histórico de tempo "
+                  "do card (botão \"...\" da tarefa).")
+        botao = ("Abrir o card", _link_card(card)) if card else None
+    texto = [f"Seu cronômetro {onde} foi desligado automaticamente.", periodo,
+             "O tempo até esse horário ficou registrado. Se você ainda está trabalhando, é só ligar o cronômetro de novo.",
+             apagar]
+    registrar(db, u, "cronometro", "Seu cronômetro foi desligado por falta de resposta", texto[:2], card=card)
     db.commit()
+    if email_envio.configurado() and u.email:
+        email_envio.enviar(u.email, "Kyndo: seu cronômetro foi desligado", [f"Olá, {u.nome}."] + texto,
+                           botao=botao, rodape=RODAPE_AVISO)
 
-    enviados = 0
-    for e in longos:
-        u = membro(db, e.user_id)
-        if not u or alcance(db, u, "cronometro", atuais) == "nenhum":
-            continue
-        inicio = datetime.fromisoformat(e.inicio)
-        horas = int((agora - inicio).total_seconds() // 3600)
-        desde = f'desde {inicio.strftime("%d/%m/%Y às %H:%M")} — {horas} horas seguidas.'
-        if e.atividade_id:
-            atv = db.query(AtividadeDB).filter(AtividadeDB.id == e.atividade_id).first()
-            texto = [f'Seu cronômetro está ligado na atividade "{atv.titulo if atv else "sem nome"}" {desde}',
-                     "Se você esqueceu ligado, pare o cronômetro e, no Cronograma, abra a atividade para apagar "
-                     "o período que não foi trabalho de verdade."]
-            botao = ("Abrir o Kyndo", email_envio.link("/"))
-        else:
-            card = db.query(CardDB).filter(CardDB.id == e.card_id).first()
-            texto = [f'Seu cronômetro está ligado no card "{card.titulo if card else "sem nome"}" {desde}',
-                     "Se você esqueceu ligado, abra o card e pare o cronômetro. Depois, no histórico de tempo do card "
-                     "(botão \"...\" da tarefa), dá para apagar o período que não foi trabalho de verdade."]
-            botao = ("Abrir o card", _link_card(card)) if card else None
-        registrar(db, u, "cronometro", f"Cronômetro ligado há {horas} horas — foi esquecido?", texto[:1],
-                  card=None if e.atividade_id else card)
-        db.commit()
-        if not (email_envio.configurado() and u.email):
-            continue
-        email_envio.enviar(
-            u.email, f"Kyndo: cronômetro ligado há {horas} horas — foi esquecido?",
-            [f"Olá, {u.nome}."] + texto, botao=botao, rodape=RODAPE_AVISO,
-        )
-        enviados += 1
-    return enviados
+
+def _tempo_para_responder():
+    from routers.tempo import SEGUNDOS_PARA_RESPONDER  # import tardio: tempo importa este módulo sob demanda
+    return f"{SEGUNDOS_PARA_RESPONDER} segundos"
+
+
+def desligar_cronometros_sem_resposta(db, agora=None):
+    """Passada do agendador: desliga (e avisa) os cronômetros cujo prazo do
+    "ainda está aí?" passou — é o que pega quem fechou a aba. Devolve quantos."""
+    from routers.tempo import desligar_se_sem_resposta  # import tardio: tempo importa este módulo sob demanda
+    agora = agora or datetime.now()
+    rodando = db.query(TimeEntryDB).filter(TimeEntryDB.fim == None).all()  # noqa: E711
+    return sum(1 for e in rodando if desligar_se_sem_resposta(db, e, agora))
 
 
 def enviar_fila_de_avisos(db):
@@ -615,6 +612,8 @@ def enviar_resumo_semanal(db, hoje=None):
     colunas = {c.id: c for c in db.query(ColumnDB).all()}
     concluidas = {cid for cid, c in colunas.items() if c.auto_concluido}
     cards = {c.id: c for c in db.query(CardDB).all()}
+    from transferencia import titulos_transferidos  # import tardio: transferencia usa módulos que importam este
+    transferidos = titulos_transferidos(db)
     entradas = db.query(TimeEntryDB).filter(TimeEntryDB.inicio < fim.isoformat()).all()
     movidos = db.query(AuditLogDB).filter(AuditLogDB.acao == "status_alterado", AuditLogDB.data >= inicio.isoformat(),
                                           AuditLogDB.data < fim.isoformat()).all()
@@ -631,7 +630,8 @@ def enviar_resumo_semanal(db, hoje=None):
             if equipe is not None and e.user_id not in equipe:
                 continue
             # Tempo em atividade fora de card sempre entra; em card, só se ela vê o card.
-            if e.atividade_id or ve(cards.get(e.card_id)):
+            # Card transferido pra outro painel: o tempo continua contando aqui.
+            if e.atividade_id or ve(cards.get(e.card_id)) or e.card_id in transferidos:
                 horas[e.usuario] = horas.get(e.usuario, 0) + _segundos_no_periodo(e, inicio, fim)
         # Concluído na semana = mudou de coluna na semana e hoje está numa de concluído.
         feitos = sorted({cards[l.card_id].titulo for l in movidos
@@ -666,15 +666,15 @@ def _uma_vez(db, chave, marca, funcao):
 
 
 def rodar_agendados(fabrica_sessao, agora=None):
-    """Uma passada do agendador de e-mails: cronômetros longos sempre; os
+    """Uma passada do agendador de e-mails: cronômetros sem resposta sempre; os
     resumos só depois da hora deles e uma vez por dia (semanal: segunda)."""
     agora = agora or datetime.now()
-    # Sem SMTP continua rodando: prazos, parados e cronômetro vão pro sininho.
+    # Sem SMTP continua rodando: prazos, parados e cronômetro desligado vão pro sininho.
     # Fila do resumo diário e resumo semanal são só e-mail (eles mesmos conferem).
     db = fabrica_sessao()
     try:
         hoje = agora.date().isoformat()
-        avisar_cronometros_longos(db, agora)
+        desligar_cronometros_sem_resposta(db, agora)
         if agora.hour >= HORA_DO_RESUMO:
             _uma_vez(db, CHAVE_PRAZO, hoje, lambda d: enviar_resumo_de_prazos(d, agora.date()))
             _uma_vez(db, CHAVE_PARADO, hoje, lambda d: enviar_cards_parados(d, agora))

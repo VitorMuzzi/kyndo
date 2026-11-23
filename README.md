@@ -30,6 +30,13 @@ A descrição da origem é anexada no fim da descrição do destino, junto de qu
 
 É restrito a administrador e exige digitar CONFIRMO, porque não tem desfazer.
 
+**Clonar e transferir para outro painel**
+
+No menu "..." do cartão. Pede a permissão "Clonar e transferir cards para outros painéis" (o Superadmin já tem); transferir pede também "Excluir qualquer card", e no painel de destino a pessoa precisa participar e poder criar cartão na coluna escolhida.
+
+- Clonar cria uma cópia com título, descrição, prioridade, prazo, etapas e anexos — sem comentários nem responsáveis.
+- Transferir leva tudo (com os responsáveis que participam do destino); o original vai pra lixeira da origem, mas o tempo registrado continua contando na Gestão da origem, com o nome do cartão e para onde ele foi.
+
 **Tarefas recorrentes**
 
 Um cartão pode ser marcado como recorrente a cada N dias. Quando o prazo vira, o checklist é reiniciado e o cartão volta pra coluna configurada. Se o servidor ficou desligado por vários períodos, ele acerta o próximo vencimento sem disparar várias vezes.
@@ -58,7 +65,7 @@ Qualquer nota ou desenho pode ser vinculada a um cartão, deixada pública ou co
 
 **Cronômetro e tempo**
 
-Cada pessoa liga o cronômetro num cartão (ou numa etapa dele) e o tempo corre no servidor — fechar a aba não perde nada, e só um cronômetro roda por vez. No cartão, o tempo aparece somado por tarefa, com o histórico de cada período (início e fim) e a opção de mover um registro para outra etapa depois. Cronômetro ligado 12 horas seguidas gera um aviso por e-mail ("foi esquecido?").
+Cada pessoa liga o cronômetro num cartão (ou numa etapa dele) e o tempo corre no servidor — fechar a aba não perde nada, e só um cronômetro roda por vez. No cartão, o tempo aparece somado por tarefa, com o histórico de cada período (início e fim) e a opção de mover um registro para outra etapa depois. A cada 4 horas seguidas sem confirmação, a tela pergunta "Ainda está aí?" com uma contagem de 60 segundos; sem resposta, o servidor desliga o cronômetro no fim do prazo (mesmo com a aba fechada) e avisa a pessoa no sininho e por e-mail.
 
 **Cronograma e atividades fora de cartão**
 

@@ -47,6 +47,7 @@ ALTER_PAINEL = [
     "ALTER TABLE audit_log ADD COLUMN revertido_em VARCHAR",
     "ALTER TABLE audit_log ADD COLUMN revertido_por VARCHAR",
     "ALTER TABLE time_entries ADD COLUMN atividade_id VARCHAR",
+    "ALTER TABLE time_entries ADD COLUMN confirmado_em VARCHAR",
     "ALTER TABLE relatorio_envios ADD COLUMN origem VARCHAR DEFAULT 'manual'",
     "ALTER TABLE relatorio_envios ADD COLUMN lido_em VARCHAR",
 ]

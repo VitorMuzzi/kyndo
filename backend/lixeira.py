@@ -56,10 +56,12 @@ def _guardar(db, tipo, alvo_id, titulo, dados, usuario, card_id=None, dono_id=No
 
 # --------------------------------------------------------------------- card
 
-def excluir_card(db, card, usuario):
+def excluir_card(db, card, usuario, manter_tempo=False):
     """Manda o card e tudo que só existe por causa dele pra lixeira. Sugestões,
     notas e desenhos vinculados continuam nas tabelas deles apontando pro id
-    do card — reaparecem sozinhos quando ele volta. Não faz commit."""
+    do card — reaparecem sozinhos quando ele volta. Não faz commit.
+    manter_tempo: o tempo registrado fica nas tabelas vivas (transferência
+    pra outro painel: as horas continuam contando aqui)."""
     agora = datetime.now().isoformat()
     # Cronômetro rodando aqui para agora: recuperado depois, ele voltaria
     # "rodando" e a pessoa ficaria com dois ligados ao mesmo tempo.
@@ -67,7 +69,7 @@ def excluir_card(db, card, usuario):
         e.fim = agora
     db.flush()
 
-    tempo = db.query(TimeEntryDB).filter(TimeEntryDB.card_id == card.id).all()
+    tempo = [] if manter_tempo else db.query(TimeEntryDB).filter(TimeEntryDB.card_id == card.id).all()
     anexos = db.query(AttachmentDB).filter(AttachmentDB.card_id == card.id).all()
     vistos = db.query(CardSeenDB).filter(CardSeenDB.card_id == card.id).all()
     itens_vistos = db.query(ItemSeenDB).filter(ItemSeenDB.card_id == card.id).all()

@@ -106,6 +106,20 @@ class CardDB(Base):
     recorrencia_proximo_reset = Column(String, nullable=True)  # quando reinicia da próxima vez (ISO)
 
 
+class CardTransferidoDB(Base):
+    """Card que saiu deste painel por transferência. O original vai pra
+    lixeira, mas o tempo registrado nele fica aqui (de propósito: as horas
+    da Gestão deste painel não mudam) — esta linha dá nome a esse tempo."""
+    __tablename__ = "cards_transferidos"
+    card_id = Column(String, primary_key=True, index=True)  # id que o card tinha aqui
+    titulo = Column(String)
+    painel_destino_id = Column(String)
+    painel_destino_nome = Column(String)
+    card_destino_id = Column(String)
+    transferido_por = Column(String)
+    transferido_em = Column(String)  # ISO
+
+
 class CardSeenDB(Base):
     """Até que versão do card cada pessoa já viu (badge de card alterado)."""
     __tablename__ = "card_seen"
@@ -228,6 +242,9 @@ class TimeEntryDB(Base):
     usuario = Column(String)  # nome na hora do registro, pra exibir sem join
     inicio = Column(String)  # ISO
     fim = Column(String, nullable=True)  # ISO; nulo = ainda rodando
+    # Última vez que a pessoa respondeu "continuo trabalhando" (nulo = nunca;
+    # conta do início). 4h depois disso o Kyndo pergunta de novo — ver routers/tempo.py.
+    confirmado_em = Column(String, nullable=True)
 
 
 class NoteDB(BaseConta):

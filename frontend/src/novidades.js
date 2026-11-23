@@ -9,10 +9,26 @@
 //     titulo: 'Sininho de avisos',   // uma frase curta
 //     itens: ['O que mudou, em uma linha cada', '...'],
 //   }
-// Versão grande pode ter `destaque: true` (cartão enfeitado no sininho), um
-// `resumo` de uma frase e `marcos`: o resumo do que a versão inteira trouxe,
-// cada um { icone, titulo, texto } (ícones em MARCO_ICONES, no Sininho.jsx).
+// Toda versão aparece no mesmo cartão (CartaoVersao, no Sininho.jsx); versão
+// com "-" no número (alpha, beta) ganha o selo "Versão de teste". Opcionais:
+// `resumo` (uma frase), `marcos` (o que a versão inteira trouxe, cada um
+// { icone, titulo, texto }, ícones em MARCO_ICONES) e `destaque: true` nas
+// versões grandes (o sininho pisca quando ela é a mais nova).
 export const NOVIDADES = [
+  {
+    versao: 'v3.0.0-alpha.3',
+    data: '2026-11-23',
+    titulo: 'Ainda está aí? e cards entre painéis',
+    itens: [
+      'Com o cronômetro ligado há 4 horas seguidas, o Kyndo pergunta "Ainda está aí?" e dá 60 segundos para responder. Sem resposta, o cronômetro é desligado e você recebe um aviso no sininho e por e-mail.',
+      'Isso vale mesmo com o Kyndo fechado: o tempo depois do prazo não conta.',
+      'Dá para clonar ou transferir um card para outro painel pelo menu "..." do card.',
+      'Clonar leva título, descrição, prioridade, prazo, etapas e anexos. Transferir leva também os comentários e os responsáveis que participam do outro painel.',
+      'Quem pode fazer isso depende da permissão nova "Clonar e transferir cards para outros painéis". Para transferir, também é preciso poder excluir qualquer card.',
+      'O tempo registrado num card transferido continua contando na Gestão do painel de onde ele saiu.',
+      'Todas as versões aqui nas Novidades agora usam o mesmo cartão.',
+    ],
+  },
   {
     versao: 'v3.0.0-alpha.2',
     data: '2026-11-09',

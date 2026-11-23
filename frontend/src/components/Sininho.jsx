@@ -2,7 +2,7 @@
 // aba "Novidades" com o que mudou em cada versão do Kyndo.
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowRightLeft, Bell, Calendar, CheckCircle2, CheckCheck, Clock, FileText, Flag, Lightbulb, MessageSquare,
+  ArrowRightLeft, Bell, Calendar, CheckCircle2, CheckCheck, Clock, FileText, Flag, FlaskConical, Lightbulb, MessageSquare,
   Filter, ListChecks, Mail, PanelLeft, Paperclip, PlusSquare, Rocket, ShieldCheck, Sparkles, Timer, UserPlus,
 } from 'lucide-react';
 import { API, abrirPainel as irParaPainel, authFetch } from '../api.js';
@@ -37,10 +37,13 @@ const aba = (ativa) => `flex-1 flex items-center justify-center gap-1.5 py-2 tex
 // ícone de cada marco de uma versão de destaque (chave `icone` em novidades.js)
 const MARCO_ICONES = { menu: PanelLeft, sino: Bell, email: Mail, etapas: ListChecks, quadro: Filter, seguranca: ShieldCheck };
 
-// Cartão enfeitado das versões grandes (destaque: true): borda em degradê,
-// brilho no fundo, o número da versão grandão e os marcos da versão em blocos.
-function VersaoDestaque({ v }) {
-  const numero = v.versao.replace(/^v/, '').replace(/\.0$/, '');  // 'v2.0.0' -> '2.0'
+// Cartão de cada versão na aba Novidades (todas no mesmo modelo): borda em
+// degradê, brilho no fundo, o número da versão grandão, os marcos da versão em
+// blocos (se tiver) e o que chegou nela. Versão com "-" (alpha, beta) é de teste.
+function CartaoVersao({ v }) {
+  const [base, sufixo] = v.versao.replace(/^v/, '').split('-');
+  const numero = base.replace(/\.0$/, '');  // 'v2.0.0' -> '2.0', 'v3.0.0-alpha.2' -> '3.0'
+  const deTeste = !!sufixo;
   return (
     <div className="rounded-2xl p-px bg-gradient-to-br from-emerald-400 via-cyan-400 to-violet-500 shadow-lg shadow-emerald-500/10">
       <div className="relative rounded-[15px] bg-slate-900 overflow-hidden">
@@ -49,9 +52,15 @@ function VersaoDestaque({ v }) {
         <div className="pointer-events-none absolute -bottom-20 -left-12 w-44 h-44 rounded-full bg-violet-500/20 blur-3xl"/>
         <div className="relative p-4">
           <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-400/15 border border-emerald-400/30 text-[10px] font-black uppercase tracking-wider text-emerald-200">
-              <Rocket size={11}/> Versão oficial
-            </span>
+            {deTeste ? (
+              <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/30 text-[10px] font-black uppercase tracking-wider text-amber-200">
+                <FlaskConical size={11}/> Versão de teste
+              </span>
+            ) : (
+              <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-400/15 border border-emerald-400/30 text-[10px] font-black uppercase tracking-wider text-emerald-200">
+                <Rocket size={11}/> Versão oficial
+              </span>
+            )}
             {v.data && <span className="text-[10px] text-slate-400">{dataBR(v.data)}</span>}
           </div>
           <div className="mt-3 flex items-end gap-3">
@@ -263,22 +272,7 @@ export default function Sininho({ user, novas, onNovas, onAbrirCard, onAbrirTela
                   <p className="text-xs text-slate-400">Nenhuma novidade publicada ainda.</p>
                   <p className="text-[11px] text-slate-500">Quando sair uma versão nova, o que mudou aparece aqui.</p>
                 </div>
-              ) : NOVIDADES.map((v, i) => v.destaque ? (
-                <VersaoDestaque key={v.versao} v={v}/>
-              ) : (
-                <div key={v.versao} className={`p-3 rounded-xl border ${i === 0 ? 'border-emerald-500/30 bg-emerald-500/[0.05]' : 'border-slate-800'}`}>
-                  <div className="flex items-baseline gap-2 flex-wrap">
-                    <span className="text-[11px] font-mono font-bold text-emerald-300">{v.versao}</span>
-                    {v.data && <span className="text-[10px] text-slate-500">{dataBR(v.data)}</span>}
-                  </div>
-                  {v.titulo && <p className="mt-1 text-sm font-bold text-slate-100">{v.titulo}</p>}
-                  <ul className="mt-1.5 space-y-1">
-                    {(v.itens || []).map((t, j) => (
-                      <li key={j} className="flex gap-1.5 text-xs text-slate-300 leading-snug"><span className="text-emerald-400">•</span>{t}</li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
+              ) : NOVIDADES.map(v => <CartaoVersao key={v.versao} v={v}/>)}
             </div>
           )}
         </div>

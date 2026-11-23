@@ -3,7 +3,7 @@
 // Tudo fica em rascunho aqui até o "Salvar Tudo".
 
 import React, { useState, useEffect } from 'react';
-import { AlertTriangle, ArrowLeft, AlignLeft, CheckSquare, Circle, CheckCircle2, MessageSquare, Send, Calendar, ChevronDown, ChevronRight, MoreHorizontal, FileText, PenLine, ExternalLink, Network, Repeat, Merge, ListTree, Minus, Plus, Eye, EyeOff, Trash2, Bell, BellOff } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, AlignLeft, CheckSquare, Circle, CheckCircle2, MessageSquare, Send, Calendar, ChevronDown, ChevronRight, MoreHorizontal, FileText, PenLine, ExternalLink, Network, Repeat, Merge, ArrowRightLeft, ListTree, Minus, Plus, Eye, EyeOff, Trash2, Bell, BellOff } from 'lucide-react';
 import { PRIORIDADES_BADGE, userColor, formatarData, hasPermission, autorRoleChips, renderTextWithLinks, GitHubIcon, ehLinkGithub } from '../constants.jsx';
 import { API, authFetch } from '../api.js';
 import DrawingThumbnail from './DrawingThumbnail.jsx';
@@ -11,6 +11,7 @@ import SuggestionsSection from './SuggestionsSection.jsx';
 import AttachmentsSection from './AttachmentsSection.jsx';
 import GithubPrSection from './GithubPrSection.jsx';
 import MergeCardDialog from './MergeCardDialog.jsx';
+import EnviarCardDialog from './EnviarCardDialog.jsx';
 import EtapasEditor from './EtapasEditor.jsx';
 import EtapasLista from './EtapasLista.jsx';
 import TempoSection from './TempoSection.jsx';
@@ -49,7 +50,7 @@ function Dialogo({ titulo, children, acoes, onFechar }) {
 }
 
 // `card` sem id = card novo sendo criado.
-export default function CardPage({ card, col, allColumns, user, allUsers, allCards, onClose, onSave, onDelete, onOpenLinkedItem, onNavigateToCard, onMerged, cronometro, onCronometroChange, guardaSaidaRef }) {
+export default function CardPage({ card, col, allColumns, user, allUsers, allCards, onClose, onSave, onDelete, onOpenLinkedItem, onNavigateToCard, onMerged, onTransferido, cronometro, onCronometroChange, guardaSaidaRef }) {
   // ---------------------------------------------------- rascunho do card (vai no "Salvar Tudo")
   const [titulo, setTitulo] = useState(card?.titulo || '');
   const [desc, setDesc] = useState(card?.descricao || '');
@@ -96,6 +97,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
   const [githubMenuAberto, setGithubMenuAberto] = useState(false);  // editar link do GitHub
   const [githubUrlTemp, setGithubUrlTemp] = useState('');
   const [mergeAberto, setMergeAberto] = useState(false);  // diálogo de fundir cards
+  const [enviarAberto, setEnviarAberto] = useState(false);  // diálogo de clonar/transferir pra outro painel
   const [organizando, setOrganizando] = useState(false);  // modo EtapasEditor ligado
   // Layout novo das etapas em teste: o antigo continua a um clique.
   const [layoutEtapas, setLayoutEtapas] = usePreferencia('kyndo_etapas_layout', 'novo');
@@ -189,6 +191,8 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
   // forte do sistema, não numa permissão de cargo. O backend revalida.
   const isAdmin = user?.role === 'admin' || user?.role === 'superadmin' || !!user?.superadminDoPainel;  // fundir cards
   const podeFundir = isAdmin && card?.id && (allCards || []).some(c => c.id !== card.id);
+  // clonar/transferir pra outro painel (o servidor confere o destino e o resto)
+  const podeEnviar = !!card?.id && hasPermission(user, 'enviar_cards_paineis');
 
   // Mantido igual a antes dos cargos (RBAC): o autor ainda edita o próprio card
   // em coluna pública / card novo, além do que os cargos dele permitem.
@@ -402,7 +406,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
                 </div>
               </Campo>
 
-              {/* GitHub: link + menu "..." pra editar (e, pra admin, fundir cards) */}
+              {/* GitHub: link + menu "..." pra editar, clonar/transferir pra outro painel e (admin) fundir cards */}
               <Campo rotulo="GitHub">
                 <div className="relative flex items-center gap-1.5">
                   {ehLinkGithub(githubUrl) ? (
@@ -412,10 +416,10 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
                   ) : (
                     <span className="flex-1 text-xs text-slate-500">Sem link</span>
                   )}
-                  {(canEditCard || podeFundir) && <button onClick={() => { setGithubUrlTemp(githubUrl); setGithubMenuAberto(true); }} title="Configurar link do GitHub" className="flex items-center justify-center w-8 h-8 shrink-0 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-slate-800 transition-colors">
+                  {(canEditCard || podeFundir || podeEnviar) && <button onClick={() => { setGithubUrlTemp(githubUrl); setGithubMenuAberto(true); }} title="Mais opções do card" className="flex items-center justify-center w-8 h-8 shrink-0 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-slate-800 transition-colors">
                     <MoreHorizontal size={16}/>
                   </button>}
-                  {githubMenuAberto && (canEditCard || podeFundir) && (
+                  {githubMenuAberto && (canEditCard || podeFundir || podeEnviar) && (
                     <>
                       {/* fundo invisível: clicar fora fecha */}
                       <div className="fixed inset-0 z-[210]" onClick={() => setGithubMenuAberto(false)}/>
@@ -442,9 +446,21 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
                           <button onClick={() => { setGithubUrl(''); setGithubUrlTemp(''); setGithubMenuAberto(false); }} className="mt-2 text-[10px] text-red-400 hover:text-red-300 font-bold">Remover link</button>
                         )}
                         </>}
-                        {podeFundir && (
+                        {podeEnviar && (
                           <>
                             {canEditCard && <div className="border-t border-slate-700 my-3"/>}
+                            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2">Outros painéis</p>
+                            <button
+                              onClick={() => { setGithubMenuAberto(false); setEnviarAberto(true); }}
+                              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-emerald-300 hover:bg-emerald-500/10 transition-colors text-xs font-bold"
+                            >
+                              <ArrowRightLeft size={14}/> Clonar ou transferir
+                            </button>
+                          </>
+                        )}
+                        {podeFundir && (
+                          <>
+                            {(canEditCard || podeEnviar) && <div className="border-t border-slate-700 my-3"/>}
                             <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2">Administração</p>
                             <button
                               onClick={() => { setGithubMenuAberto(false); setMergeAberto(true); }}
@@ -854,7 +870,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
         )}
       </div>
 
-      {/* ===== diálogos: sair sem salvar, excluir, fundir ===== */}
+      {/* ===== diálogos: sair sem salvar, excluir, enviar pra outro painel, fundir ===== */}
       {saidaPendente && (
         <Dialogo titulo={<><AlertTriangle size={18} className="text-amber-400"/> Sair sem salvar?</>} onFechar={() => setSaidaPendente(null)}
           acoes={<>
@@ -874,6 +890,11 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
           </>}>
           <span className="font-bold text-slate-200">{titulo || card?.titulo}</span> vai para a lixeira junto com as etapas, os comentários, os anexos e o tempo registrado nela. Dá para recuperar pelo log de auditoria em até 30 dias.
         </Dialogo>
+      )}
+
+      {enviarAberto && (
+        <EnviarCardDialog card={card} temAlteracoes={temAlteracoes} onFechar={() => setEnviarAberto(false)}
+          onTransferido={resultado => { setEnviarAberto(false); onTransferido?.(resultado); }}/>
       )}
 
       {mergeAberto && (

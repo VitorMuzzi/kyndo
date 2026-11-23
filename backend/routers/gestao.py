@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import AtividadeDB, CardDB, ColumnDB, TimeEntryDB, UserDB
+from transferencia import titulos_transferidos
 from equipe import equipe_visivel, tem_subordinados
 from membros import dados_do_membro, membro, membros_q
 from rbac import get_visible_column_ids, require_permission
@@ -165,12 +166,14 @@ def visao_geral(inicio: Optional[str] = None, fim: Optional[str] = None, so_equi
     cols = _colunas_visiveis(db, current_user.id)
     cards = db.query(CardDB).filter(CardDB.status.in_(list(cols))).all() if cols else []
     cards_por_id = {c.id: c for c in cards}
+    # cards que foram transferidos pra outro painel: o tempo deles continua contando aqui
+    transferidos = titulos_transferidos(db)
 
     # soma o tempo do período por card e por pessoa
     seg_card = defaultdict(int)
     seg_user = defaultdict(int)
     cards_user = defaultdict(set)
-    for e in _entradas_no_periodo(db, list(cards_por_id), ini, fim_dt):
+    for e in _entradas_no_periodo(db, list(cards_por_id) + list(transferidos), ini, fim_dt):
         seg = _sobreposicao(e, ini, fim_dt, agora)
         if not seg or not da_equipe(e.user_id):
             continue
@@ -236,9 +239,10 @@ def ficha_funcionario(user_id: str, inicio: Optional[str] = None, fim: Optional[
     cols = _colunas_visiveis(db, current_user.id)
     cards = db.query(CardDB).filter(CardDB.status.in_(list(cols))).all() if cols else []
     cards_por_id = {c.id: c for c in cards}
+    transferidos = titulos_transferidos(db)  # tempo de card que foi pra outro painel continua aqui
 
-    # registros da pessoa no período: de cards visíveis + atividades, mais novos primeiro
-    entradas = [e for e in _entradas_no_periodo(db, list(cards_por_id), ini, fim_dt) if e.user_id == alvo.id]
+    # registros da pessoa no período: de cards visíveis + transferidos + atividades, mais novos primeiro
+    entradas = [e for e in _entradas_no_periodo(db, list(cards_por_id) + list(transferidos), ini, fim_dt) if e.user_id == alvo.id]
     entradas += [e for e in _entradas_de_atividades(db, ini, fim_dt) if e.user_id == alvo.id]
     entradas.sort(key=lambda e: e.inicio, reverse=True)
     titulos_atv = _titulos_atividades(db)
@@ -269,10 +273,12 @@ def ficha_funcionario(user_id: str, inicio: Optional[str] = None, fim: Optional[
                 "inicio": e.inicio, "fim": e.fim, "segundos": seg,
             })
             continue
-        card = cards_por_id[e.card_id]
-        etapa = _etapas_por_id(card.checklist).get(e.item_id) if e.item_id else None
+        card = cards_por_id.get(e.card_id)
+        etapa = _etapas_por_id(card.checklist).get(e.item_id) if (card and e.item_id) else None
         registros.append({
-            "id": e.id, "card_id": e.card_id, "card_titulo": card.titulo,
+            # card transferido: sem link (card_id None), com o nome de onde foi parar
+            "id": e.id, "card_id": e.card_id if card else None,
+            "card_titulo": card.titulo if card else transferidos.get(e.card_id, "Card"),
             "etapa_texto": etapa.get("texto") if etapa else None,
             "inicio": e.inicio, "fim": e.fim, "segundos": seg,
         })
@@ -303,7 +309,9 @@ def ficha_funcionario(user_id: str, inicio: Optional[str] = None, fim: Optional[
         "total_segundos": sum(por_card.values()) + sum(por_atividade.values()),
         "por_dia": dias,
         "por_card": sorted(
-            ({"card_id": cid, "titulo": cards_por_id[cid].titulo, "segundos": s} for cid, s in por_card.items()),
+            ({"card_id": cid if cid in cards_por_id else None,
+              "titulo": cards_por_id[cid].titulo if cid in cards_por_id else transferidos.get(cid, "Card"), "segundos": s}
+             for cid, s in por_card.items()),
             key=lambda c: -c["segundos"],
         ),
         "por_atividade": sorted(

@@ -20,6 +20,7 @@ PERMISSIONS = {
     "criar_card_coluna_privada": "Criar card em qualquer coluna",
     "editar_card": "Editar título/descrição de qualquer card",
     "excluir_card": "Excluir qualquer card",
+    "enviar_cards_paineis": "Clonar e transferir cards para outros painéis",
     "editar_prioridade": "Editar prioridade de qualquer card",
     "editar_prazo": "Editar prazo de qualquer card",
     "gerenciar_etapas": "Criar/editar/excluir etapas e sub-etapas",

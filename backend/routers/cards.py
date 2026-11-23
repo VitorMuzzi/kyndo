@@ -1,5 +1,5 @@
-"""Cards do quadro: listar, criar, editar, reordenar, seguir, excluir, fundir
-e marcar como visto (card e etapa). Rotas /cards/*.
+"""Cards do quadro: listar, criar, editar, reordenar, seguir, excluir, fundir,
+clonar/transferir pra outro painel e marcar como visto (card e etapa). Rotas /cards/*.
 
 Cada campo da edição tem sua permissão (ver _revert_unauthorized_fields), e
 card em coluna escondida pro cargo responde 404."""
@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -19,6 +20,7 @@ from audit import _mk_log, carimbar_autoria_checklist, log_card_created, log_car
 from card_merge import CONFIRMACAO, confirmacao_valida, fundir_cards
 from lixeira import excluir_card
 import notificacoes
+import transferencia
 from rbac import filter_checklist_for_permission, get_user_permissions, get_visible_column_ids, is_superadmin, require_permission
 from routers.github import validar_github_url
 
@@ -447,6 +449,39 @@ def delete_card(card_id: str, db: Session = Depends(get_db), current_user: UserD
         log_card_deleted(db, db_card, current_user.nome, lixeira_id)
         db.commit()
     return {"msg": "deletado"}
+
+
+# ------------------------------------------------------------ outros painéis
+
+class EnvioDeCard(BaseModel):
+    painel_id: str = Field(..., max_length=40)
+    coluna_id: str = Field(..., max_length=100)
+    modo: str = Field(..., max_length=20)  # "clonar" ou "transferir"
+
+
+def _card_que_vejo(db, current_user, card_id):
+    db_card = db.query(CardDB).filter(CardDB.id == card_id).first()
+    if not db_card:
+        raise HTTPException(status_code=404, detail="Card não encontrado")
+    _assert_card_visible(db, current_user, db_card)
+    return db_card
+
+
+# pra onde dá pra mandar o card: painéis e colunas — precisa enviar_cards_paineis
+@router.get("/cards/{card_id}/destinos")
+def destinos_do_card(card_id: str, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
+    _card_que_vejo(db, current_user, card_id)
+    pode = transferencia.pode_enviar(db, current_user)
+    if not pode["clonar"]:
+        raise HTTPException(status_code=403, detail="Sem permissão: Clonar e transferir cards para outros painéis")
+    return {"pode": pode, "paineis": transferencia.destinos(db, current_user)}
+
+
+# clona ou transfere o card pra coluna de outro painel (regras em transferencia.py)
+@router.post("/cards/{card_id}/enviar")
+def enviar_card(card_id: str, body: EnvioDeCard, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
+    db_card = _card_que_vejo(db, current_user, card_id)
+    return transferencia.enviar_card(db, current_user, db_card, body.painel_id, body.coluna_id, body.modo)
 
 
 @router.post("/cards/{card_id}/merge")

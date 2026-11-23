@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from database import get_db
 from membros import membros_q
 from models import AtividadeDB, TimeEntryDB, UserDB
-from routers.tempo import _em_andamento, _parar, _segundos, _serializar_atual
+from routers.tempo import _em_andamento, _em_andamento_conferido, _segundos, _serializar_atual, parar_ou_desligar
 from security import get_current_user
 
 router = APIRouter()
@@ -106,7 +106,7 @@ def _minha(db, user, atividade_id):
 def _ligar(db, user, atv, agora):
     anterior = _em_andamento(db, user.id)
     if anterior:  # só um cronômetro por pessoa
-        _parar(anterior, agora)
+        parar_ou_desligar(db, anterior, agora)
     entry = TimeEntryDB(id=f"tempo-{uuid.uuid4().hex[:10]}", card_id=None, atividade_id=atv.id,
                         user_id=user.id, usuario=user.nome, inicio=agora.isoformat())
     db.add(entry)
@@ -185,7 +185,7 @@ def criar(corpo: NovaAtividade, db: Session = Depends(get_db), current_user: Use
         raise HTTPException(status_code=400, detail="Modo inválido")
     db.commit()
     return {"atividade": _uma(db, atv, current_user),
-            "cronometro": _serializar_atual(db, _em_andamento(db, current_user.id), datetime.now())}
+            "cronometro": _serializar_atual(db, _em_andamento_conferido(db, current_user.id, agora), agora)}
 
 
 # edita nome/agendamento — só a dona

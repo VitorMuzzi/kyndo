@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 import relatorios_envio
 from database import get_db
+from transferencia import titulos_transferidos
 from models import (
     AtividadeDB, AuditLogDB, CardDB, ColumnDB, RelatorioAgendamentoDB, RelatorioAutomaticoDB, RelatorioDB,
     RelatorioEnvioDB, RelatorioMensagemDB, RelatorioModeloDB, TimeEntryDB, UserDB,
@@ -116,6 +117,7 @@ def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
         return por_card[card_id]
 
     cards = {}
+    transferidos = titulos_transferidos(db)  # card que foi pra outro painel: o tempo continua com nome
 
     # busca o card uma vez só (cache); None se já foi excluído
     def card_atual(card_id):
@@ -136,7 +138,7 @@ def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
             por_atividade[e.atividade_id] += seg
             continue
         card = card_atual(e.card_id)
-        item = card_de(e.card_id, card.titulo if card else "")
+        item = card_de(e.card_id, card.titulo if card else transferidos.get(e.card_id, ""))
         item["segundos"] += seg
         etapa = _etapas_por_id(card.checklist if card else None).get(e.item_id) if e.item_id else None
         item["etapas"][etapa.get("texto") if etapa else ("Etapa removida" if e.item_id else None)] += seg

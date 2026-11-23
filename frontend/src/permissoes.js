@@ -6,7 +6,7 @@
 export const GRUPOS_PERMISSOES = [
   { titulo: 'Usuários', chaves: ['gerenciar_usuarios', 'excluir_usuarios', 'trocar_senha_outros', 'gerenciar_cargos', 'ver_log_auditoria', 'restaurar_alteracoes', 'configurar_emails'] },
   { titulo: 'Quadro', chaves: ['gerenciar_colunas', 'reordenar_cards', 'criar_card_coluna_privada'] },
-  { titulo: 'Cards', chaves: ['editar_card', 'excluir_card', 'editar_prioridade', 'editar_prazo', 'ver_etapas', 'gerenciar_etapas', 'concluir_etapas', 'gerenciar_responsaveis'] },
+  { titulo: 'Cards', chaves: ['editar_card', 'excluir_card', 'editar_prioridade', 'editar_prazo', 'ver_etapas', 'gerenciar_etapas', 'concluir_etapas', 'gerenciar_responsaveis', 'enviar_cards_paineis'] },
   { titulo: 'Sugestões', chaves: ['decidir_sugestoes'] },
   { titulo: 'Tempo e gestão', chaves: ['ver_tempo_equipe', 'acessar_gestao'] },
 ];
@@ -31,6 +31,7 @@ export const INFO_PERMISSOES = {
   gerenciar_etapas: ['Gerenciar etapas', 'Cria, edita, reordena e exclui etapas e sub-etapas.'],
   concluir_etapas: ['Concluir etapas', 'Marca e desmarca etapas e sub-etapas como concluídas.'],
   gerenciar_responsaveis: ['Gerenciar responsáveis', 'Adiciona e tira responsáveis dos cards.'],
+  enviar_cards_paineis: ['Clonar e transferir para outros painéis', 'Copia um card para outro painel em que a pessoa também está. Transferir (tirar daqui) pede também "Excluir qualquer card". No outro painel, ela precisa poder criar card na coluna escolhida.'],
   decidir_sugestoes: ['Decidir sugestões', 'Aceita ou recusa as sugestões de mudança nos cards.'],
   ver_tempo_equipe: ['Ver tempo da equipe', 'Vê os horários registrados por cada pessoa dentro dos cards.'],
   acessar_gestao: ['Acessar a Gestão', 'Abre a tela de Gestão, com as horas e o andamento da equipe.'],

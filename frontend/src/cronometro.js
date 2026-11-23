@@ -47,6 +47,20 @@ export const iniciarCronometro = async (cardId, itemId) => {
   return { ...(await res.json()), recebidoEm: Date.now() };
 };
 
+// "Continuo trabalhando" no "Ainda está aí?": zera a contagem das 4h. Se o
+// tempo de responder já acabou, o servidor desliga e a exceção vem com
+// `desligado = true`.
+export const continuarCronometro = async () => {
+  const res = await authFetch(`${API}/tempo/continuar`, { method: 'POST' });
+  if (!res.ok) {
+    const corpo = await res.json().catch(() => ({}));
+    const erro = new Error(corpo.detail || 'Não foi possível confirmar.');
+    erro.desligado = res.status === 409;
+    throw erro;
+  }
+  return { ...(await res.json()), recebidoEm: Date.now() };
+};
+
 // Para o cronômetro de quem está logado (seja qual card for).
 export const pararCronometro = async () => {
   const res = await authFetch(`${API}/tempo/parar`, { method: 'POST' });

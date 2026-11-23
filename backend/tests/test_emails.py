@@ -377,8 +377,9 @@ def test_stale_card_warns_responsibles_and_interested_managers(client, admin_tok
     assert len(_parados(caixa, "resp.parado@email.teste")) == 2
 
 
-# Cronômetro ligado há mais de 12h avisa o dono uma vez só.
-def test_timer_left_running_for_12_hours_warns_its_owner_once(client, admin_token, caixa):
+# Cronômetro sem resposta ao "ainda está aí?" é desligado pelo agendador
+# (aba fechada) e o dono recebe um e-mail, uma vez só.
+def test_timer_without_answer_is_turned_off_and_owner_gets_email(client, admin_token, caixa):
     from datetime import datetime
     from models import TimeEntryDB
     pessoa = _com_email(client, admin_token, "esquece_crono", "esquece.crono@email.teste")
@@ -388,25 +389,27 @@ def test_timer_left_running_for_12_hours_warns_its_owner_once(client, admin_toke
     def rodar():
         db = SessionLocal()
         try:
-            notificacoes.avisar_cronometros_longos(db)
+            return notificacoes.desligar_cronometros_sem_resposta(db)
         finally:
             db.close()
 
-    def recuar(horas):
+    def recuar(horas, segundos=0):
         db = SessionLocal()
         try:
-            e = db.query(TimeEntryDB).filter(TimeEntryDB.user_id == pessoa["id"], TimeEntryDB.fim == None).first()  # noqa: E711
-            e.inicio = (datetime.now() - timedelta(hours=horas)).isoformat()
+            e = db.query(TimeEntryDB).filter(TimeEntryDB.user_id == pessoa["id"], TimeEntryDB.card_id == card["id"]).first()
+            e.inicio = (datetime.now() - timedelta(hours=horas, seconds=segundos)).isoformat()
             db.commit()
         finally:
             db.close()
 
-    recuar(11)
-    rodar()
-    assert not _para(caixa, "esquece.crono@email.teste")
-    recuar(13)
-    rodar()
-    rodar()
+    recuar(4, 30)  # pergunta aberta, ainda dá pra responder
+    assert rodar() == 0 and not _para(caixa, "esquece.crono@email.teste")
+    recuar(4, 61)  # passou o minuto
+    assert rodar() == 1
+    assert rodar() == 0
     msgs = _para(caixa, "esquece.crono@email.teste")
     assert len(msgs) == 1 and "Card do cronometro esquecido" in _texto(msgs[0])
-    client.post("/tempo/parar", headers=auth(pessoa["token"]))
+    assert "desligado" in msgs[0]["Subject"]
+    assert client.get("/tempo/atual", headers=auth(pessoa["token"])).json() is None
+    itens = client.get("/notificacoes", headers=auth(pessoa["token"])).json()["itens"]
+    assert any(n["tipo"] == "cronometro" for n in itens)

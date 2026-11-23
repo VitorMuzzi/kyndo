@@ -271,3 +271,93 @@ def test_board_shows_cards_with_a_running_timer(client, admin_token):
     assert trabalhando() is True
     client.post("/tempo/parar", headers=auth(pessoa["token"]))
     assert trabalhando() is False
+
+
+# ------------------------------------------------------------ "ainda está aí?"
+
+def _mexer_no_registro(entry_id, **campos):
+    """Grava campos (já em ISO) direto no registro de tempo."""
+    db = SessionLocal()
+    try:
+        e = db.query(TimeEntryDB).filter(TimeEntryDB.id == entry_id).first()
+        for k, v in campos.items():
+            setattr(e, k, v)
+        db.commit()
+    finally:
+        db.close()
+
+
+def _o_registro(entry_id):
+    db = SessionLocal()
+    try:
+        return db.query(TimeEntryDB).filter(TimeEntryDB.id == entry_id).first()
+    finally:
+        db.close()
+
+
+def _ha(horas=0, segundos=0):
+    from datetime import datetime, timedelta
+    return (datetime.now() - timedelta(hours=horas, seconds=segundos)).isoformat()
+
+
+# Antes das 4h não pergunta; às 4h a pergunta abre e "continuar" zera a contagem.
+def test_still_there_question_after_4_hours_and_continue_resets(client, admin_token):
+    pessoa = create_user(client, admin_token, "crono_ainda_ai")
+    card = _create_card(client, admin_token, "admin", titulo="Card do ainda ai")
+    entry_id = _iniciar(client, pessoa["token"], card["id"]).json()["id"]
+    atual = _atual(client, pessoa["token"])
+    assert 4 * 3600 - 5 <= atual["pergunta_em_segundos"] <= 4 * 3600
+    assert atual["responder_ate_segundos"] == atual["pergunta_em_segundos"] + 60
+
+    _mexer_no_registro(entry_id, inicio=_ha(4, 20))  # pergunta aberta há 20s
+    atual = _atual(client, pessoa["token"])
+    assert atual is not None and atual["pergunta_em_segundos"] == 0 and 35 <= atual["responder_ate_segundos"] <= 40
+
+    r = client.post("/tempo/continuar", headers=auth(pessoa["token"]))
+    assert r.status_code == 200, r.text
+    assert r.json()["pergunta_em_segundos"] >= 4 * 3600 - 5  # mais 4h até perguntar de novo
+    assert r.json()["decorrido_segundos"] >= 4 * 3600  # o tempo já contado continua
+    assert _o_registro(entry_id).fim is None
+    client.post("/tempo/parar", headers=auth(pessoa["token"]))
+
+
+# Sem resposta no prazo: desliga no fim do prazo (4h + 60s), não na hora em que alguém olha.
+def test_no_answer_turns_timer_off_at_the_deadline(client, admin_token):
+    from datetime import datetime, timedelta
+    pessoa = create_user(client, admin_token, "crono_sem_resposta")
+    card = _create_card(client, admin_token, "admin", titulo="Card sem resposta")
+    entry_id = _iniciar(client, pessoa["token"], card["id"]).json()["id"]
+    inicio = _ha(5)
+    _mexer_no_registro(entry_id, inicio=inicio)
+    assert _atual(client, pessoa["token"]) is None  # consultar já desliga
+    fim = datetime.fromisoformat(_o_registro(entry_id).fim)
+    assert fim == datetime.fromisoformat(inicio) + timedelta(hours=4, seconds=60)
+    # responder depois do prazo não religa
+    assert client.post("/tempo/continuar", headers=auth(pessoa["token"])).status_code == 409
+
+
+# Responder tarde (cronômetro ainda não desligado por ninguém) também não vale.
+def test_late_continue_turns_timer_off(client, admin_token):
+    pessoa = create_user(client, admin_token, "crono_tarde")
+    card = _create_card(client, admin_token, "admin", titulo="Card respondido tarde")
+    entry_id = _iniciar(client, pessoa["token"], card["id"]).json()["id"]
+    _mexer_no_registro(entry_id, confirmado_em=_ha(4, 90))
+    r = client.post("/tempo/continuar", headers=auth(pessoa["token"]))
+    assert r.status_code == 409 and "desligado" in r.json()["detail"]
+    assert _o_registro(entry_id).fim is not None
+
+
+# Ligar outro (ou parar) depois do prazo fecha o anterior no prazo, não agora.
+def test_switching_after_deadline_closes_previous_at_deadline(client, admin_token):
+    from datetime import datetime, timedelta
+    pessoa = create_user(client, admin_token, "crono_troca_tarde")
+    card = _create_card(client, admin_token, "admin", titulo="Card da troca tarde")
+    outro = _create_card(client, admin_token, "admin", titulo="Outro card da troca")
+    entry_id = _iniciar(client, pessoa["token"], card["id"]).json()["id"]
+    confirmado = _ha(6)
+    _mexer_no_registro(entry_id, inicio=_ha(9), confirmado_em=confirmado)
+    assert _iniciar(client, pessoa["token"], outro["id"]).status_code == 200
+    fim = datetime.fromisoformat(_o_registro(entry_id).fim)
+    assert fim == datetime.fromisoformat(confirmado) + timedelta(hours=4, seconds=60)
+    assert _atual(client, pessoa["token"])["card_id"] == outro["id"]
+    client.post("/tempo/parar", headers=auth(pessoa["token"]))

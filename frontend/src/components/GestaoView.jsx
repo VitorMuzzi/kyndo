@@ -248,7 +248,8 @@ function FichaFuncionario({ ficha, onVoltar, onAbrirCard }) {
   const maxDia = Math.max(1, ...ficha.por_dia.map(d => d.segundos));
   // Atividades fora de card (saída de campo...) entram na mesma lista, em roxo.
   const porItem = [
-    ...ficha.por_card.map(c => ({ ...c, chave: c.card_id })),
+    // card transferido pra outro painel vem sem card_id: não abre (não existe mais aqui)
+    ...ficha.por_card.map((c, i) => ({ ...c, chave: c.card_id || `transferido-${i}`, transferido: !c.card_id })),
     ...(ficha.por_atividade || []).map(a => ({ ...a, chave: a.atividade_id, atividade: true })),
   ];
   const maxCard = Math.max(1, ...porItem.map(c => c.segundos));
@@ -305,9 +306,9 @@ function FichaFuncionario({ ficha, onVoltar, onAbrirCard }) {
           {porItem.length === 0 ? <p className="text-xs text-slate-500">Nenhuma hora registrada no período.</p> : (
             <div className="space-y-1">
               {porItem.map(c => (
-                <button key={c.chave} onClick={() => !c.atividade && onAbrirCard(c.card_id)}
-                  className={`w-full flex items-center gap-3 px-2 py-1.5 rounded-lg transition-colors text-left ${c.atividade ? 'cursor-default' : 'hover:bg-slate-800'}`}
-                  title={c.atividade ? 'Atividade fora de card' : undefined}>
+                <button key={c.chave} onClick={() => c.card_id && onAbrirCard(c.card_id)}
+                  className={`w-full flex items-center gap-3 px-2 py-1.5 rounded-lg transition-colors text-left ${c.card_id ? 'hover:bg-slate-800' : 'cursor-default'}`}
+                  title={c.atividade ? 'Atividade fora de card' : c.transferido ? 'Card transferido para outro painel' : undefined}>
                   <span className={`w-40 shrink-0 text-xs font-bold truncate ${c.atividade ? 'text-violet-300' : 'text-slate-300'}`}>{c.titulo}</span>
                   <Barra pct={Math.max(4, (c.segundos / maxCard) * 100)} cor={c.atividade ? '#8b5cf6' : '#14b8a6'}/>
                   <span className="w-20 shrink-0 text-right text-xs font-mono font-bold text-slate-200">{formatarDuracao(c.segundos)}</span>
@@ -325,7 +326,7 @@ function FichaFuncionario({ ficha, onVoltar, onAbrirCard }) {
                 <div key={r.id} className="flex items-center gap-2 text-xs py-1">
                   <span className="text-slate-500 font-mono shrink-0">{formatarHorario(r.inicio)}</span>
                   <button onClick={() => r.card_id && onAbrirCard(r.card_id)} className="flex-1 min-w-0 text-left truncate text-slate-300 hover:text-emerald-300">
-                    {!r.card_id && <span className="mr-1.5 px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 text-[9px] font-black uppercase">atividade</span>}{r.card_titulo}{r.etapa_texto && <span className="text-slate-500"> · {r.etapa_texto}</span>}
+                    {r.atividade_id && <span className="mr-1.5 px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 text-[9px] font-black uppercase">atividade</span>}{r.card_titulo}{r.etapa_texto && <span className="text-slate-500"> · {r.etapa_texto}</span>}
                   </button>
                   <span className="font-mono text-slate-300 shrink-0">{r.fim ? formatarDuracao(r.segundos) : <span className="text-emerald-300">em andamento</span>}</span>
                 </div>

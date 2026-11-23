@@ -15,6 +15,7 @@ import AdminPanel from './components/AdminPanel.jsx';
 import ListActionsMenu from './components/ListActionsMenu.jsx';
 import CardPage from './components/CardPage.jsx';
 import CronometroFlutuante from './components/CronometroFlutuante.jsx';
+import AindaEstaAi from './components/AindaEstaAi.jsx';
 import { buscarCronometroAtual, pararCronometro } from './cronometro.js';
 import { FILTRO_VAZIO, compararCards, passaNoFiltro, pessoasDoCard } from './filtrosQuadro.js';
 import { gravarPreferencia, lerPreferencia, usePreferencia } from './preferencias.js';
@@ -652,6 +653,8 @@ export default function App() {
           }).catch(() => alert('Falha de conexão com o servidor.'))}
           onOpenLinkedItem={openLinkedItem}
           onNavigateToCard={onNavigateToCard}
+          // transferido pra outro painel: aqui ele não existe mais
+          onTransferido={() => { setModal(null); sync(); }}
           cronometro={cronometro}
           onCronometroChange={setCronometro}
           guardaSaidaRef={guardaSaidaCard}
@@ -673,6 +676,8 @@ export default function App() {
         onAbrirAtividade={() => setActiveView('cronograma')}
         onParar={() => pararCronometro().then(() => setCronometro(null)).catch(e => alert(e.message))}
       />
+      {/* 4h de cronômetro sem confirmar: pergunta se a pessoa ainda está trabalhando */}
+      <AindaEstaAi cronometro={cronometro} onAtualizar={setCronometro}/>
 
       {/* Menu lateral: fixo no computador, gaveta no celular */}
       <aside className="hidden md:flex h-full shrink-0">

@@ -7,11 +7,19 @@ Só um cronômetro por pessoa: ligar outro encerra o anterior.
 Ligar e desligar não entra no log de auditoria nem acende o aviso de "não
 visto" do card: é registro de quem trabalha, não alteração da demanda.
 
-Rotas: /tempo/atual, /tempo/parar, /tempo/{id} e /cards/{id}/tempo(/iniciar).
-Os helpers daqui também são usados por atividades, gestão e relatórios."""
+"Ainda está aí?": a cada HORAS_ATE_PERGUNTAR horas seguidas sem confirmar, a
+tela pergunta se a pessoa continua trabalhando e dá SEGUNDOS_PARA_RESPONDER
+segundos. Sem resposta, o cronômetro é desligado no fim desse prazo e a
+pessoa recebe aviso (sininho + e-mail). Quem desliga é o servidor — na hora
+em que alguém consulta o cronômetro ou na passada do agendador (a cada
+minuto) —, então vale mesmo com a aba fechada.
+
+Rotas: /tempo/atual, /tempo/continuar, /tempo/parar, /tempo/{id} e
+/cards/{id}/tempo(/iniciar). Os helpers daqui também são usados por
+atividades, gestão, relatórios e pelo agendador (notificacoes.py)."""
 import uuid
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -73,33 +81,98 @@ def _parar(entry: TimeEntryDB, agora: datetime):
     entry.fim = agora.isoformat()
 
 
+# ------------------------------------------------------------ "ainda está aí?"
+
+HORAS_ATE_PERGUNTAR = 4
+SEGUNDOS_PARA_RESPONDER = 60
+
+
+def momento_da_pergunta(entry: TimeEntryDB) -> datetime:
+    """Quando a tela pergunta "ainda está aí?": 4h depois da última confirmação (ou do início)."""
+    base = datetime.fromisoformat(entry.confirmado_em or entry.inicio)
+    return base + timedelta(hours=HORAS_ATE_PERGUNTAR)
+
+
+def prazo_da_resposta(entry: TimeEntryDB) -> datetime:
+    """Até quando dá pra responder; passou disso, o cronômetro é desligado."""
+    return momento_da_pergunta(entry) + timedelta(seconds=SEGUNDOS_PARA_RESPONDER)
+
+
+def desligar_se_sem_resposta(db, entry, agora: datetime) -> bool:
+    """Se o prazo de responder já passou, fecha o registro no fim do prazo
+    (o tempo depois disso não conta) e avisa o dono. Devolve True se desligou.
+    Faz commit quando desliga."""
+    if entry is None or entry.fim is not None:
+        return False
+    prazo = prazo_da_resposta(entry)
+    if agora < prazo:
+        return False
+    _parar(entry, prazo)
+    db.commit()
+    import notificacoes  # import tardio: notificacoes usa este módulo no agendador
+    notificacoes.avisar_cronometro_desligado(db, entry)
+    return True
+
+
+def parar_ou_desligar(db, entry, agora: datetime):
+    """Para o cronômetro de quem liga outro ou aperta "parar": se ele já tinha
+    passado do prazo de responder, fecha no prazo (e avisa), não agora."""
+    if not desligar_se_sem_resposta(db, entry, agora):
+        _parar(entry, agora)
+
+
+# o cronômetro ligado da pessoa, já desligando se ninguém respondeu a tempo
+def _em_andamento_conferido(db, user_id, agora: datetime):
+    entry = _em_andamento(db, user_id)
+    return None if desligar_se_sem_resposta(db, entry, agora) else entry
+
+
 # JSON do cronômetro ligado (de card ou de atividade) pra tela
 def _serializar_atual(db, entry: TimeEntryDB, agora: datetime):
     if entry is None:
         return None
+    # Tudo relativo a "agora" do servidor: o cliente conta a partir daqui em
+    # vez de usar o próprio relógio, que pode estar desacertado.
+    tempos = {
+        "inicio": entry.inicio,
+        "decorrido_segundos": _segundos(entry, agora),
+        # quando abrir o "ainda está aí?" (0 = já) e até quando dá pra responder
+        "pergunta_em_segundos": max(0, int((momento_da_pergunta(entry) - agora).total_seconds())),
+        "responder_ate_segundos": max(0, int((prazo_da_resposta(entry) - agora).total_seconds())),
+    }
     if entry.atividade_id:  # cronômetro numa atividade fora de card
         atv = db.query(AtividadeDB).filter(AtividadeDB.id == entry.atividade_id).first()
         return {
             "id": entry.id, "card_id": None, "card_titulo": "", "item_id": None, "etapa_texto": None,
-            "atividade_id": entry.atividade_id, "atividade_titulo": atv.titulo if atv else "Atividade",
-            "inicio": entry.inicio, "decorrido_segundos": _segundos(entry, agora),
+            "atividade_id": entry.atividade_id, "atividade_titulo": atv.titulo if atv else "Atividade", **tempos,
         }
     card = db.query(CardDB).filter(CardDB.id == entry.card_id).first()
     etapa = _etapas_por_id(card.checklist if card else None).get(entry.item_id) if entry.item_id else None
     return {
         "id": entry.id, "card_id": entry.card_id, "card_titulo": card.titulo if card else "",
-        "item_id": entry.item_id, "etapa_texto": etapa.get("texto") if etapa else None,
-        "inicio": entry.inicio,
-        # O cliente conta a partir daqui em vez de usar o próprio relógio, que
-        # pode estar desacertado em relação ao do servidor.
-        "decorrido_segundos": _segundos(entry, agora),
+        "item_id": entry.item_id, "etapa_texto": etapa.get("texto") if etapa else None, **tempos,
     }
 
 
 # o que está rodando no meu cronômetro agora — qualquer logado
 @router.get("/tempo/atual")
 def cronometro_atual(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
-    return _serializar_atual(db, _em_andamento(db, current_user.id), datetime.now())
+    agora = datetime.now()
+    return _serializar_atual(db, _em_andamento_conferido(db, current_user.id, agora), agora)
+
+
+# "continuo trabalhando": zera a contagem das 4h — qualquer logado, no próprio cronômetro
+@router.post("/tempo/continuar")
+def continuar_cronometro(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
+    agora = datetime.now()
+    entry = _em_andamento(db, current_user.id)
+    if entry is None:
+        raise HTTPException(status_code=409, detail="O cronômetro já estava desligado.")
+    if desligar_se_sem_resposta(db, entry, agora):
+        raise HTTPException(status_code=409, detail="O tempo para responder acabou e o cronômetro foi desligado.")
+    entry.confirmado_em = agora.isoformat()
+    db.commit()
+    return _serializar_atual(db, entry, agora)
 
 
 # liga meu cronômetro no card/etapa (para o anterior) — qualquer logado que veja o card
@@ -113,7 +186,7 @@ def iniciar_cronometro(card_id: str, body: IniciarTempo, db: Session = Depends(g
     agora = datetime.now()
     anterior = _em_andamento(db, current_user.id)
     if anterior:  # só um cronômetro por pessoa
-        _parar(anterior, agora)
+        parar_ou_desligar(db, anterior, agora)
 
     novo = TimeEntryDB(
         id=f"tempo-{uuid.uuid4().hex[:10]}", card_id=card_id, item_id=body.item_id or None,
@@ -129,7 +202,7 @@ def iniciar_cronometro(card_id: str, body: IniciarTempo, db: Session = Depends(g
 def parar_cronometro(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     entry = _em_andamento(db, current_user.id)
     if entry:
-        _parar(entry, datetime.now())
+        parar_ou_desligar(db, entry, datetime.now())
         db.commit()
     return {"ok": True}
 
