@@ -1,13 +1,14 @@
 // Sininho do topo: avisos da pessoa (comentários, responsável, prazos...) e a
-// aba "Novidades" com o que mudou em cada versão do Kyndo.
+// aba "Novidades" com um resumo de cada versão do Kyndo — clicar numa versão
+// abre a tela cheia com tudo o que mudou (NovidadesTela, em Novidades.jsx).
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowRightLeft, Bell, Calendar, CheckCircle2, CheckCheck, Clock, FileText, Flag, FlaskConical, Lightbulb, MessageSquare,
-  Filter, ListChecks, Mail, PanelLeft, Paperclip, PlusSquare, Rocket, ShieldCheck, Sparkles, Timer, UserPlus,
+  ArrowRightLeft, Bell, Calendar, CheckCircle2, CheckCheck, Clock, FileText, Flag, Lightbulb, MessageSquare,
+  Paperclip, PlusSquare, Sparkles, Timer, UserPlus,
 } from 'lucide-react';
 import { API, abrirPainel as irParaPainel, authFetch } from '../api.js';
 import { NOVIDADES } from '../novidades.js';
-import { usePreferencia } from '../preferencias.js';
+import { ResumoVersao } from './Novidades.jsx';
 
 // ícone de cada tipo de aviso (o resto usa o sino)
 const ICONE = {
@@ -28,92 +29,25 @@ const quando = (iso) => {
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 };
 
-const dataBR = (iso) => (iso ? iso.split('-').reverse().join('/') : '');
-
 const aba = (ativa) => `flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-bold border-b-2 transition-colors ${ativa
   ? 'border-emerald-400 text-emerald-200' : 'border-transparent text-slate-400 hover:text-slate-200'}`;
 
 // `novas` = avisos ainda não vistos (o número do sino, vem da sincronização do App).
-// ícone de cada marco de uma versão de destaque (chave `icone` em novidades.js)
-const MARCO_ICONES = { menu: PanelLeft, sino: Bell, email: Mail, etapas: ListChecks, quadro: Filter, seguranca: ShieldCheck };
-
-// Cartão de cada versão na aba Novidades (todas no mesmo modelo): borda em
-// degradê, brilho no fundo, o número da versão grandão, os marcos da versão em
-// blocos (se tiver) e o que chegou nela. Versão com "-" (alpha, beta) é de teste.
-function CartaoVersao({ v }) {
-  const [base, sufixo] = v.versao.replace(/^v/, '').split('-');
-  const numero = base.replace(/\.0$/, '');  // 'v2.0.0' -> '2.0', 'v3.0.0-alpha.2' -> '3.0'
-  const deTeste = !!sufixo;
-  return (
-    <div className="rounded-2xl p-px bg-gradient-to-br from-emerald-400 via-cyan-400 to-violet-500 shadow-lg shadow-emerald-500/10">
-      <div className="relative rounded-[15px] bg-slate-900 overflow-hidden">
-        {/* brilhos de fundo */}
-        <div className="pointer-events-none absolute -top-20 -right-12 w-52 h-52 rounded-full bg-emerald-500/20 blur-3xl"/>
-        <div className="pointer-events-none absolute -bottom-20 -left-12 w-44 h-44 rounded-full bg-violet-500/20 blur-3xl"/>
-        <div className="relative p-4">
-          <div className="flex items-center justify-between gap-2">
-            {deTeste ? (
-              <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/30 text-[10px] font-black uppercase tracking-wider text-amber-200">
-                <FlaskConical size={11}/> Versão de teste
-              </span>
-            ) : (
-              <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-400/15 border border-emerald-400/30 text-[10px] font-black uppercase tracking-wider text-emerald-200">
-                <Rocket size={11}/> Versão oficial
-              </span>
-            )}
-            {v.data && <span className="text-[10px] text-slate-400">{dataBR(v.data)}</span>}
-          </div>
-          <div className="mt-3 flex items-end gap-3">
-            <span className="text-5xl font-black leading-none bg-gradient-to-r from-emerald-300 via-cyan-300 to-violet-300 bg-clip-text text-transparent">{numero}</span>
-            <span className="pb-1 text-[11px] font-mono font-bold text-slate-500">{v.versao}</span>
-          </div>
-          {v.titulo && <p className="mt-2 text-base font-black text-slate-50">{v.titulo}</p>}
-          {v.resumo && <p className="mt-1 text-xs text-slate-300 leading-snug">{v.resumo}</p>}
-
-          {/* o que a versão inteira trouxe */}
-          {v.marcos?.length > 0 && (
-            <div className="mt-3 grid grid-cols-2 gap-1.5">
-              {v.marcos.map(m => {
-                const Icone = MARCO_ICONES[m.icone] || Sparkles;
-                return (
-                  <div key={m.titulo} className="p-2 rounded-lg bg-white/[0.04] border border-white/[0.06]">
-                    <p className="flex items-center gap-1.5 text-[11px] font-bold text-slate-100"><Icone size={12} className="text-emerald-300 shrink-0"/>{m.titulo}</p>
-                    <p className="mt-0.5 text-[10px] text-slate-400 leading-snug">{m.texto}</p>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {/* o que chegou só nesta versão */}
-          {v.itens?.length > 0 && (
-            <>
-              <p className="mt-4 mb-1.5 flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-cyan-300">
-                <Sparkles size={11}/> Novo nesta versão
-              </p>
-              <ul className="space-y-1">
-                {v.itens.map((t, j) => (
-                  <li key={j} className="flex gap-1.5 text-xs text-slate-300 leading-snug"><span className="text-cyan-300">•</span>{t}</li>
-                ))}
-              </ul>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export default function Sininho({ user, novas, onNovas, onAbrirCard, onAbrirTela, painelAtual, variosPaineis = false }) {
+// `vista` = última versão de Novidades que a pessoa já abriu; fica no App
+// porque o pop-up de versão nova (AvisoNovidade) usa a mesma informação.
+// `onAbrirNovidades(versao)` abre a tela cheia das novidades nessa versão.
+export default function Sininho({ novas, onNovas, onAbrirCard, onAbrirTela, painelAtual, variosPaineis = false,
+  vista, onVista, onAbrirNovidades }) {
   const [aberto, setAberto] = useState(false);
   const [abaAtiva, setAbaAtiva] = useState('avisos');  // 'avisos' | 'novidades'
   const [itens, setItens] = useState(null);  // null = carregando
   const [naoLidas, setNaoLidas] = useState(0);  // avisos ainda destacados na lista
   const [erro, setErro] = useState(false);
   const caixa = useRef(null);
-  // última versão de Novidades que esta pessoa já abriu (fica no navegador)
-  const [vista, setVista] = usePreferencia(`kyndo_novidades_vistas:${user?.nome || ''}`, '');
   const novidadeNova = NOVIDADES.length > 0 && NOVIDADES[0].versao !== vista;
+  // A versão que ainda era nova quando o sino abriu: ganha o selo "NOVA" na
+  // lista mesmo depois de contar como vista.
+  const [novaAoAbrir, setNovaAoAbrir] = useState(null);
 
   // busca a lista e, como o sino está aberto, marca tudo como visto (zera o número;
   // o destaque de não lido continua até clicar, abrir o card ou "marcar todas")
@@ -137,7 +71,7 @@ export default function Sininho({ user, novas, onNovas, onAbrirCard, onAbrirTela
 
   // abrir a aba Novidades conta como "vi a versão mais nova"
   useEffect(() => {
-    if (aberto && abaAtiva === 'novidades' && novidadeNova) setVista(NOVIDADES[0].versao);
+    if (aberto && abaAtiva === 'novidades' && novidadeNova) onVista(NOVIDADES[0].versao);
   }, [aberto, abaAtiva, novidadeNova]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   // fecha com clique fora ou Esc
@@ -151,7 +85,10 @@ export default function Sininho({ user, novas, onNovas, onAbrirCard, onAbrirTela
   }, [aberto]);
 
   const abrirPainel = () => {
-    if (!aberto) setAbaAtiva(novas === 0 && novidadeNova ? 'novidades' : 'avisos');
+    if (!aberto) {
+      setAbaAtiva(novas === 0 && novidadeNova ? 'novidades' : 'avisos');
+      setNovaAoAbrir(novidadeNova ? NOVIDADES[0].versao : null);
+    }
     setAberto(a => !a);
   };
 
@@ -265,14 +202,18 @@ export default function Sininho({ user, novas, onNovas, onAbrirCard, onAbrirTela
               </div>
             </>
           ) : (
-            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3 space-y-3">
+            // um cartão curto por versão; clicar abre a tela cheia com tudo
+            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3 space-y-2.5">
               {NOVIDADES.length === 0 ? (
                 <div className="py-8 text-center space-y-1">
                   <Sparkles size={22} className="mx-auto text-slate-600"/>
                   <p className="text-xs text-slate-400">Nenhuma novidade publicada ainda.</p>
                   <p className="text-[11px] text-slate-500">Quando sair uma versão nova, o que mudou aparece aqui.</p>
                 </div>
-              ) : NOVIDADES.map(v => <CartaoVersao key={v.versao} v={v}/>)}
+              ) : NOVIDADES.map(v => (
+                <ResumoVersao key={v.versao} v={v} nova={v.versao === novaAoAbrir}
+                  onAbrir={() => { setAberto(false); onAbrirNovidades(v.versao); }}/>
+              ))}
             </div>
           )}
         </div>

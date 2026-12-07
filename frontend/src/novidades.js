@@ -1,36 +1,93 @@
-// Novidades de cada versão, mostradas na aba "Novidades" do sininho.
+// Novidades de cada versão. Aparecem em três lugares (ver components/Novidades.jsx):
+// o pop-up de versão nova no canto inferior esquerdo e a aba "Novidades" do
+// sininho mostram só o título e o `resumo`; a tela cheia mostra tudo.
 // A versão mais nova vem PRIMEIRO na lista. Quando uma versão nova entra aqui,
-// o sininho ganha um pontinho pra quem ainda não viu.
+// o sininho ganha um pontinho e o pop-up aparece pra quem ainda não viu.
 //
 // Formato de cada versão:
 //   {
-//     versao: 'v2.0.0-beta.8',
-//     data: '2026-11-06',            // AAAA-MM-DD
-//     titulo: 'Sininho de avisos',   // uma frase curta
-//     itens: ['O que mudou, em uma linha cada', '...'],
+//     versao: 'v3.0.0-alpha.5',
+//     data: '2026-12-07',                 // AAAA-MM-DD
+//     titulo: 'Aviso de versão nova',     // uma frase curta
+//     resumo: 'Uma frase com o principal da versão.',
+//     secoes: [                           // o que mudou, separado por assunto
+//       { titulo: 'Pop-up de novidade', itens: ['O que mudou, em uma frase cada', '...'] },
+//     ],
 //   }
-// Toda versão aparece no mesmo cartão (CartaoVersao, no Sininho.jsx); versão
-// com "-" no número (alpha, beta) ganha o selo "Versão de teste". Opcionais:
-// `resumo` (uma frase), `marcos` (o que a versão inteira trouxe, cada um
-// { icone, titulo, texto }, ícones em MARCO_ICONES) e `destaque: true` nas
-// versões grandes (o sininho pisca quando ela é a mais nova).
+// Versões antigas usam `itens` (uma lista só) no lugar de `secoes`: a tela
+// cheia mostra como um assunto só, "Novo nesta versão". Sem `resumo`, o
+// primeiro item faz as vezes dele. Versão com "-" no número (alpha, beta)
+// ganha o selo "Versão de teste". Opcionais: `marcos` (o que a versão inteira
+// trouxe, cada um { icone, titulo, texto }, ícones em MARCO_ICONES) e
+// `destaque: true` nas versões grandes (a bolinha do sininho pisca quando ela
+// é a mais nova).
 export const NOVIDADES = [
+  {
+    versao: 'v3.0.0-alpha.5',
+    data: '2026-12-07',
+    titulo: 'Aviso de versão nova e tela de novidades',
+    resumo: 'Quando sai uma versão nova, um aviso aparece no canto da tela, e tudo o que mudou abre numa tela inteira.',
+    secoes: [
+      {
+        titulo: 'Aviso de versão nova',
+        itens: [
+          'Quando sai uma versão nova do Kyndo, aparece um aviso pequeno no canto inferior esquerdo da tela, com o número da versão e um resumo do que mudou.',
+          'O botão "Ver o que mudou" abre a tela de novidades já nessa versão.',
+          'O X fecha o aviso. A bolinha do sininho continua lá até você abrir as novidades.',
+          'O aviso aparece uma vez por versão, e não volta depois que você abre as novidades pelo sininho.',
+        ],
+      },
+      {
+        titulo: 'Novidades no sininho',
+        itens: [
+          'A aba Novidades do sininho agora mostra só um resumo de cada versão: número, título e uma frase.',
+          'A versão que você ainda não tinha visto ganha o selo "NOVA".',
+          'Clicar numa versão abre a tela de novidades com tudo o que mudou nela.',
+        ],
+      },
+      {
+        titulo: 'Tela de novidades',
+        itens: [
+          'Tela inteira com todas as versões do Kyndo numa lista ao lado e, ao lado dela, tudo o que mudou na versão escolhida, separado por assunto.',
+          'No fim de cada versão dá para ir para a anterior ou para a seguinte.',
+          'No celular, a lista de versões vira uma faixa que desliza para os lados no topo.',
+          'Fecha pelo X ou com a tecla Esc.',
+        ],
+      },
+    ],
+  },
   {
     versao: 'v3.0.0-alpha.4',
     data: '2026-12-07',
     titulo: 'Observação no cronômetro',
-    itens: [
-      'Com o cronômetro ligado, dá para escrever uma observação curta (até 200 caracteres) sobre o que você está fazendo, embaixo do relógio no card.',
-      'A pílula do cronômetro no canto da tela ganhou um botão para escrever a observação de qualquer lugar, inclusive em atividades fora de card.',
-      'No histórico de períodos do card, cada período mostra a sua observação, e você pode escrever ou trocar a dos seus pelo lápis.',
-      'No Relatório do dia, cada etapa trabalhada mostra a observação da etapa e as observações que você escreveu no cronômetro, com a hora.',
-      'O resumo que entra no relatório (botão, campo {resumo} dos modelos e envio automático) também leva as observações.',
+    resumo: 'Escreva no cronômetro o que você está fazendo e veja isso junto com as etapas no relatório do dia.',
+    secoes: [
+      {
+        titulo: 'Observação no cronômetro',
+        itens: [
+          'Com o cronômetro ligado, dá para escrever uma observação curta sobre o que você está fazendo, embaixo do relógio no card.',
+          'A observação tem até 200 caracteres e fica numa linha só. Ela salva com Enter ou quando você sai do campo, e Esc desfaz o que não foi salvo.',
+          'A pílula do cronômetro no canto da tela ganhou um botão para escrever a observação de qualquer lugar, inclusive em atividades fora de card. Uma bolinha verde mostra que o período já tem observação.',
+          'No histórico de períodos do card, cada período mostra a sua observação, e você pode escrever ou trocar a dos seus pelo lápis.',
+          'Só quem trabalhou no período escreve ou troca a observação dele.',
+        ],
+      },
+      {
+        titulo: 'Relatório do dia',
+        itens: [
+          'Em "O que você fez", cada etapa trabalhada no dia mostra a observação da própria etapa e as observações que você escreveu no cronômetro, com a hora.',
+          'Tempo sem etapa e atividades fora de card também mostram as observações do cronômetro.',
+          'O resumo que entra no relatório (botão "Inserir este resumo", campo {resumo} dos modelos e envio automático) também leva as observações.',
+          'No texto do relatório, a observação da etapa entra cortada em 300 caracteres. Na tela, ela aparece inteira.',
+        ],
+      },
     ],
   },
   {
     versao: 'v3.0.0-alpha.3',
     data: '2026-11-23',
     titulo: 'Ainda está aí? e cards entre painéis',
+    resumo: 'O cronômetro pergunta se você ainda está trabalhando, e cards podem ser clonados ou transferidos para outro painel.',
     itens: [
       'Com o cronômetro ligado há 4 horas seguidas, o Kyndo pergunta "Ainda está aí?" e dá 60 segundos para responder. Sem resposta, o cronômetro é desligado e você recebe um aviso no sininho e por e-mail.',
       'Isso vale mesmo com o Kyndo fechado: o tempo depois do prazo não conta.',
@@ -45,6 +102,7 @@ export const NOVIDADES = [
     versao: 'v3.0.0-alpha.2',
     data: '2026-11-09',
     titulo: 'Excluir painel e contas só pela administração',
+    resumo: 'Só o dono exclui um painel, e contas novas passam a ser criadas só pela administração do site.',
     itens: [
       'O dono pode excluir o painel em Configurações → Painel. São duas confirmações, e na última é preciso digitar DELETAR (colar não funciona).',
       'O painel "Principal" não pode ser excluído.',
@@ -57,6 +115,7 @@ export const NOVIDADES = [
     versao: 'v3.0.0-alpha.1',
     data: '2026-11-06',
     titulo: 'Vários painéis (primeira prévia da 3.0)',
+    resumo: 'Primeira prévia da 3.0: vários painéis, cada um com seus cards e pessoas, com uma conta só para todos.',
     itens: [
       'Agora dá para ter vários painéis, cada um com seus próprios cards, colunas, cargos e pessoas. Eles ficam na barra fininha à esquerda.',
       'Qualquer pessoa pode criar um painel pelo botão "+" da barra. Quem cria vira o dono.',
@@ -93,6 +152,7 @@ export const NOVIDADES = [
     versao: 'v2.0.0-beta.7',
     data: '2026-11-05',
     titulo: 'Sininho de avisos e mais segurança',
+    resumo: 'Avisos no sininho, esta aba de Novidades e mais segurança no login.',
     itens: [
       'Sininho no topo da tela com os seus avisos: comentários, cards em que você virou responsável, mudanças de prioridade, prazo e coluna, sugestões, relatórios, prazos vencendo e mais.',
       'O número vermelho mostra quantos avisos novos você tem. Ele some quando você abre o sino ou entra no card do aviso.',
@@ -112,6 +172,7 @@ export const NOVIDADES = [
     versao: 'v2.0.0-beta.6',
     data: '2026-11-05',
     titulo: 'Quadro desliza com o mouse',
+    resumo: 'Arraste o quadro com o mouse para ver as outras colunas.',
     itens: [
       'Segure o mouse num espaço vazio do quadro e arraste para os lados para ver as outras colunas.',
       'As setas da esquerda e da direita saíram. A borda escura continua indicando que há mais colunas daquele lado.',
@@ -123,6 +184,7 @@ export const NOVIDADES = [
     versao: 'v2.0.0-beta.5',
     data: '2026-11-05',
     titulo: 'Etapas com descrição, responsável e prazo',
+    resumo: 'Etapas com descrição, responsável e prazo, num layout novo.',
     itens: [
       'Layout novo das etapas: a primeira linha da descrição aparece embaixo do nome.',
       'Clique numa etapa para ver e editar a descrição, o responsável e o prazo, e para adicionar sub-etapas.',
@@ -138,6 +200,7 @@ export const NOVIDADES = [
     versao: 'v2.0.0-beta.4',
     data: '2026-11-05',
     titulo: 'Mais filtros no quadro',
+    resumo: 'Filtros combinados e novas ordenações no quadro.',
     itens: [
       'Botão Filtros no topo do quadro, mostrando quantos cards estão aparecendo.',
       'Combine filtros: minhas demandas, prioridade, responsável e prazo (vencidos, hoje, próximos 7 dias ou sem prazo).',
@@ -150,6 +213,7 @@ export const NOVIDADES = [
     versao: 'v2.0.0-beta.3',
     data: '2026-11-04',
     titulo: 'Tempo do card organizado por etapa',
+    resumo: 'O tempo do card aparece por etapa, com filtros de período e de pessoa.',
     itens: [
       'O bloco Tempo do card agrupa o tempo por etapa, com as sub-etapas recuadas embaixo.',
       'Períodos agrupados por dia, com um ícone nas tarefas concluídas.',
@@ -163,6 +227,7 @@ export const NOVIDADES = [
     versao: 'v2.0.0-beta.2',
     data: '2026-10-30',
     titulo: 'Cronômetro em etapa recém-criada',
+    resumo: 'O cronômetro já funciona em etapas recém-criadas, antes de salvar o card.',
     itens: [
       'Uma etapa nova já aparece no seletor do cronômetro, antes de salvar o card.',
       'Se o card for fechado sem salvar, o tempo fica como "Etapa removida" e pode ser movido para outra tarefa.',
@@ -172,6 +237,7 @@ export const NOVIDADES = [
     versao: 'v2.0.0-beta.1',
     data: '2026-10-29',
     titulo: 'Kyndo 2.0: e-mails, relatórios e menu novo',
+    resumo: 'Primeira prévia da 2.0: menu lateral, e-mails, relatórios do dia e atividades fora de card.',
     itens: [
       'Menu lateral no lugar das abas do topo. No celular, ele vira uma gaveta.',
       'Cada pessoa pode cadastrar o próprio e-mail para receber avisos e o link de "Esqueci a senha".',

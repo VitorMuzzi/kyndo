@@ -53,6 +53,10 @@ Como várias pessoas usam a mesma conta em alguns setores, quem escreve a sugest
 
 Cada cartão marca o que você ainda não viu. O contador é de alterações, não de acessos: cartão novo não gera aviso, e quem fez a alteração não recebe aviso da própria mudança. As observações de cada etapa têm o aviso separado, por etapa.
 
+**Sininho e novidades das versões**
+
+O sininho do topo junta os avisos da pessoa (de todos os painéis dela) e a aba Novidades, com um resumo de cada versão do Kyndo. Quando sai uma versão nova, um aviso pequeno aparece no canto inferior esquerdo da tela, uma vez por versão. Tanto o aviso quanto os resumos do sininho abrem uma tela inteira com tudo o que mudou em cada versão, separado por assunto. Os textos ficam em `frontend/src/novidades.js`.
+
 **Anexos**
 
 Upload de arquivos por cartão, até 20MB cada. O nome em disco nunca é o nome enviado pelo usuário, só a extensão é aproveitada. Apagar o cartão apaga os anexos e os arquivos junto.

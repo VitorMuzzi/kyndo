@@ -21,6 +21,8 @@ import { FILTRO_VAZIO, compararCards, passaNoFiltro, pessoasDoCard } from './fil
 import { gravarPreferencia, lerPreferencia, usePreferencia } from './preferencias.js';
 import FiltrosQuadro from './components/FiltrosQuadro.jsx';
 import Sininho from './components/Sininho.jsx';
+import { AvisoNovidade, NovidadesTela } from './components/Novidades.jsx';
+import { NOVIDADES } from './novidades.js';
 import CronogramaView from './components/CronogramaView.jsx';
 import NotasView from './components/NotasView.jsx';
 import DesenhoView from './components/DesenhoView.jsx';
@@ -50,6 +52,12 @@ export default function App() {
   const [pedidosSenha, setPedidosSenha] = useState(0);  // "esqueci a senha" esperando quem pode atender
   const [relatoriosNaoLidos, setRelatoriosNaoLidos] = useState(0);  // relatórios recebidos e respostas novas
   const [avisosNovos, setAvisosNovos] = useState(0);  // número vermelho do sininho (avisos ainda não vistos)
+  // Novidades das versões: a última que a pessoa já abriu (sininho, pop-up ou
+  // tela cheia), a última cujo pop-up ela fechou no X e a versão aberta na
+  // tela cheia (null = fechada). Ficam no navegador, por pessoa.
+  const [novidadeVista, setNovidadeVista] = usePreferencia(`kyndo_novidades_vistas:${user?.nome || ''}`, '');
+  const [avisoNovidadeFechado, setAvisoNovidadeFechado] = usePreferencia(`kyndo_novidades_aviso:${user?.nome || ''}`, '');
+  const [novidadesAbertas, setNovidadesAbertas] = useState(null);
   // Painéis (3.0): a lista da pessoa, o aberto (id, nome, cor, se sou Superadmin
   // dele) e quantos avisos não lidos cada um tem (bolinha na barra da esquerda).
   const [paineis, setPaineis] = useState(null);  // null = ainda não carregou
@@ -588,6 +596,14 @@ export default function App() {
     setMenuAberto(false);
     if (key === TELA_CONFIG.key) fetchUsers();
   };
+  // Novidades: a versão mais nova, se esta pessoa ainda não abriu (bolinha do sininho e pop-up).
+  const versaoNova = NOVIDADES.length > 0 && NOVIDADES[0].versao !== novidadeVista ? NOVIDADES[0] : null;
+  // abre a tela cheia numa versão; abrir conta como "vi a mais nova" (some o pop-up e a bolinha)
+  const abrirNovidades = (versao) => {
+    if (NOVIDADES.length > 0) setNovidadeVista(NOVIDADES[0].versao);
+    setNovidadesAbertas(versao);
+  };
+  const fecharNovidades = () => setNovidadesAbertas(null);
   // props do menu lateral (o mesmo no desktop e na gaveta do celular)
   const propsMenu = {
     telas, ativa: activeView, onSelecionar: selecionarTela, user, pedidosSenha, onSair: handleLogout,
@@ -677,6 +693,14 @@ export default function App() {
         onAbrirAtividade={() => setActiveView('cronograma')}
         onParar={() => pararCronometro().then(() => setCronometro(null)).catch(e => alert(e.message))}
       />
+      {/* versão nova que a pessoa ainda não viu nem dispensou: pop-up no canto inferior esquerdo */}
+      {versaoNova && avisoNovidadeFechado !== versaoNova.versao && !novidadesAbertas && (
+        <AvisoNovidade key={versaoNova.versao} v={versaoNova} subir={!!cronometro}
+          onAbrir={() => abrirNovidades(versaoNova.versao)}
+          onFechar={() => setAvisoNovidadeFechado(versaoNova.versao)}/>
+      )}
+      {/* tela cheia com tudo o que mudou em cada versão */}
+      {novidadesAbertas && <NovidadesTela versaoInicial={novidadesAbertas} onFechar={fecharNovidades}/>}
       {/* 4h de cronômetro sem confirmar: pergunta se a pessoa ainda está trabalhando */}
       <AindaEstaAi cronometro={cronometro} onAtualizar={setCronometro}/>
 
@@ -723,8 +747,9 @@ export default function App() {
         })()}
 
         {/* sininho: avisos da pessoa + novidades das versões */}
-        <Sininho user={user} novas={avisosNovos} onNovas={setAvisosNovos} painelAtual={lerPainel()} variosPaineis={paineis.length > 1}
-          onAbrirCard={onNavigateToCard} onAbrirTela={selecionarTela}/>
+        <Sininho novas={avisosNovos} onNovas={setAvisosNovos} painelAtual={lerPainel()} variosPaineis={paineis.length > 1}
+          onAbrirCard={onNavigateToCard} onAbrirTela={selecionarTela}
+          vista={novidadeVista} onVista={setNovidadeVista} onAbrirNovidades={abrirNovidades}/>
 
         <button onClick={sync} className="flex items-center justify-center p-2 bg-white/10 hover:bg-white/20 rounded-xl text-white border border-white/10 transition-colors" title="Atualizar">
           <RefreshCw size={16} className={isSyncing ? 'animate-spin' : ''} />
