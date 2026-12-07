@@ -245,6 +245,9 @@ class TimeEntryDB(Base):
     # Última vez que a pessoa respondeu "continuo trabalhando" (nulo = nunca;
     # conta do início). 4h depois disso o Kyndo pergunta de novo — ver routers/tempo.py.
     confirmado_em = Column(String, nullable=True)
+    # O que a pessoa fez nesse período, em poucas palavras (até 200
+    # caracteres, ver routers/tempo.py). Aparece no relatório do dia.
+    observacao = Column(String, nullable=True)
 
 
 class NoteDB(BaseConta):

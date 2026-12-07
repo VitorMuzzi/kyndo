@@ -82,7 +82,7 @@ export default function EnvioAutomaticoModal({ gestores, onFechar, onSalvo }) {
                 <div className="text-xs font-bold text-slate-400 uppercase mb-1.5">Se eu não escrever nada no dia</div>
                 {[
                   { val: 'nada', label: 'Não enviar' },
-                  { val: 'resumo', label: 'Enviar o resumo do dia gerado pelo Kyndo (cards, etapas e tempo)' },
+                  { val: 'resumo', label: 'Enviar o resumo do dia gerado pelo Kyndo (cards, etapas, tempo e observações)' },
                 ].map(o => (
                   <label key={o.val} className="flex items-start gap-2 py-1 cursor-pointer text-sm text-slate-200">
                     <input type="radio" name="sem_texto" checked={cfg.sem_texto === o.val} onChange={() => mudar('sem_texto', o.val)} className="mt-1 accent-emerald-500"/>

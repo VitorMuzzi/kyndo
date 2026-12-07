@@ -65,7 +65,7 @@ Qualquer nota ou desenho pode ser vinculada a um cartão, deixada pública ou co
 
 **Cronômetro e tempo**
 
-Cada pessoa liga o cronômetro num cartão (ou numa etapa dele) e o tempo corre no servidor — fechar a aba não perde nada, e só um cronômetro roda por vez. No cartão, o tempo aparece somado por tarefa, com o histórico de cada período (início e fim) e a opção de mover um registro para outra etapa depois. A cada 4 horas seguidas sem confirmação, a tela pergunta "Ainda está aí?" com uma contagem de 60 segundos; sem resposta, o servidor desliga o cronômetro no fim do prazo (mesmo com a aba fechada) e avisa a pessoa no sininho e por e-mail.
+Cada pessoa liga o cronômetro num cartão (ou numa etapa dele) e o tempo corre no servidor — fechar a aba não perde nada, e só um cronômetro roda por vez. No cartão, o tempo aparece somado por tarefa, com o histórico de cada período (início e fim) e a opção de mover um registro para outra etapa depois. Com o cronômetro ligado dá para escrever uma observação curta (até 200 caracteres) sobre o que se está fazendo, no card ou pela pílula do cronômetro no canto da tela, que também serve para atividades. Cada período guarda a sua observação, que aparece no histórico e pode ser trocada depois pelo dono. A cada 4 horas seguidas sem confirmação, a tela pergunta "Ainda está aí?" com uma contagem de 60 segundos; sem resposta, o servidor desliga o cronômetro no fim do prazo (mesmo com a aba fechada) e avisa a pessoa no sininho e por e-mail.
 
 **Cronograma e atividades fora de cartão**
 
@@ -75,7 +75,7 @@ Também registra atividades que não são de nenhum cartão — saída de campo,
 
 **Relatórios**
 
-Cada pessoa escreve o relatório de cada dia (salva sozinho) com, ao lado, o que fez naquele dia: tempo por cartão, etapa e atividade, mais as ações registradas (etapas concluídas, cartões criados, mudanças de coluna, comentários). Um botão cola esse resumo no texto.
+Cada pessoa escreve o relatório de cada dia (salva sozinho) com, ao lado, o que fez naquele dia: tempo por cartão, etapa e atividade, mais as ações registradas (etapas concluídas, cartões criados, mudanças de coluna, comentários). Cada etapa trabalhada no dia traz a observação da própria etapa e as observações escritas no cronômetro, com a hora. Um botão cola esse resumo no texto, com as observações junto (a da etapa vai cortada em 300 caracteres).
 
 Modelos de relatório guardam um texto pronto com campos que se preenchem sozinhos (`{data}`, `{dia_da_semana}`, `{nome}`, `{tempo_total}`, `{resumo}`).
 

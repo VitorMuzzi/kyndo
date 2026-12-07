@@ -1,4 +1,4 @@
-"""Cronômetro dos cards: iniciar/parar, tempo por etapa e por pessoa, filtros e permissões."""
+"""Cronômetro dos cards: iniciar/parar, tempo por etapa e por pessoa, filtros, observação do período e permissões."""
 from database import sessao_principal as SessionLocal
 from models import TimeEntryDB
 from tests.conftest import auth, create_user
@@ -181,6 +181,31 @@ def test_finished_entry_can_be_linked_to_a_step_later(client, admin_token):
     # Voltar para o card inteiro.
     assert client.put(url, json={"item_id": None}, headers=auth(dono["token"])).status_code == 200
     assert _tempo(client, dono["token"], card["id"])["por_etapa"] == {}
+
+
+# Observação do período: só o dono escreve, até 200 caracteres, numa linha; vazio apaga.
+def test_period_note_is_own_short_and_shows_up(client, admin_token):
+    dono = create_user(client, admin_token, "crono_obs")
+    outro = create_user(client, admin_token, "crono_obs_outro")
+    card = _create_card(client, admin_token, "admin")
+    entry_id = _iniciar(client, dono["token"], card["id"]).json()["id"]
+    assert _atual(client, dono["token"])["observacao"] == ""
+
+    url = f"/tempo/{entry_id}/observacao"
+    assert client.put(url, json={"observacao": "x"}, headers=auth(outro["token"])).status_code == 403
+    assert client.put(url, json={"observacao": "a" * 201}, headers=auth(dono["token"])).status_code == 400
+    r = client.put(url, json={"observacao": "  Revisando\n o layout  "}, headers=auth(dono["token"]))
+    assert r.status_code == 200 and r.json()["observacao"] == "Revisando o layout"
+    assert _atual(client, dono["token"])["observacao"] == "Revisando o layout"
+
+    # Depois de parar continua no registro e dá pra trocar.
+    client.post("/tempo/parar", headers=auth(dono["token"]))
+    assert _tempo(client, dono["token"], card["id"])["registros"][0]["observacao"] == "Revisando o layout"
+    assert client.put(url, json={"observacao": "b" * 200}, headers=auth(dono["token"])).status_code == 200
+    assert client.put(url, json={"observacao": "   "}, headers=auth(dono["token"])).json()["observacao"] == ""
+    assert _tempo(client, dono["token"], card["id"])["registros"][0]["observacao"] == ""
+    assert client.put("/tempo/nao-existe/observacao", json={"observacao": "x"},
+                      headers=auth(dono["token"])).status_code == 404
 
 
 # Excluir o card para o cronômetro que rodava nele.

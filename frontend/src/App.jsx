@@ -672,6 +672,7 @@ export default function App() {
 
       <CronometroFlutuante
         cronometro={cronometro}
+        onCronometroChange={setCronometro}
         onAbrirCard={onNavigateToCard}
         onAbrirAtividade={() => setActiveView('cronograma')}
         onParar={() => pararCronometro().then(() => setCronometro(null)).catch(e => alert(e.message))}

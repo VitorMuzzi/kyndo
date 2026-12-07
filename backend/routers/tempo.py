@@ -14,8 +14,12 @@ pessoa recebe aviso (sininho + e-mail). Quem desliga é o servidor — na hora
 em que alguém consulta o cronômetro ou na passada do agendador (a cada
 minuto) —, então vale mesmo com a aba fechada.
 
-Rotas: /tempo/atual, /tempo/continuar, /tempo/parar, /tempo/{id} e
-/cards/{id}/tempo(/iniciar). Os helpers daqui também são usados por
+Observação: cada período pode ter uma observação curta (até MAX_OBSERVACAO
+caracteres) de quem trabalhou — escrita com o cronômetro rodando ou depois,
+no histórico. Ela vai pro relatório do dia (routers/relatorios.py).
+
+Rotas: /tempo/atual, /tempo/continuar, /tempo/parar, /tempo/{id},
+/tempo/{id}/observacao e /cards/{id}/tempo(/iniciar). Os helpers daqui também são usados por
 atividades, gestão, relatórios e pelo agendador (notificacoes.py)."""
 import uuid
 from collections import defaultdict
@@ -43,6 +47,22 @@ class IniciarTempo(BaseModel):
     # na tela e só chegar ao servidor no "Salvar Tudo". Se nunca chegar, o
     # tempo aparece como "Etapa removida" e pode ser movido.
     item_id: Optional[str] = Field(None, max_length=100)
+
+
+MAX_OBSERVACAO = 200  # observação de um período: coisa curta, cabe no relatório do dia
+
+
+# corpo da observação de um período (vazio = apaga)
+class ObservacaoTempo(BaseModel):
+    observacao: str = ""
+
+
+def _limpar_observacao(texto: str) -> Optional[str]:
+    """Uma linha só, sem espaços sobrando; vazio vira None. Passou do limite = 400."""
+    limpa = " ".join((texto or "").split())
+    if len(limpa) > MAX_OBSERVACAO:
+        raise HTTPException(status_code=400, detail=f"A observação tem no máximo {MAX_OBSERVACAO} caracteres.")
+    return limpa or None
 
 
 def _assert_card_visible(db, current_user, db_card):
@@ -135,6 +155,7 @@ def _serializar_atual(db, entry: TimeEntryDB, agora: datetime):
     # vez de usar o próprio relógio, que pode estar desacertado.
     tempos = {
         "inicio": entry.inicio,
+        "observacao": entry.observacao or "",
         "decorrido_segundos": _segundos(entry, agora),
         # quando abrir o "ainda está aí?" (0 = já) e até quando dá pra responder
         "pergunta_em_segundos": max(0, int((momento_da_pergunta(entry) - agora).total_seconds())),
@@ -253,6 +274,7 @@ def tempo_do_card(card_id: str, desde: Optional[str] = None, ate: Optional[str] 
             registros.append({
                 "id": e.id, "usuario": e.usuario, "item_id": e.item_id,
                 "inicio": e.inicio, "fim": e.fim, "segundos": seg, "meu": meu,
+                "observacao": e.observacao or "",
             })
 
     return {
@@ -286,6 +308,27 @@ def vincular_etapa(entry_id: str, body: IniciarTempo, db: Session = Depends(get_
     entry.item_id = body.item_id or None
     db.commit()
     return {"ok": True, "item_id": entry.item_id}
+
+
+@router.put("/tempo/{entry_id}/observacao")
+def anotar_periodo(entry_id: str, body: ObservacaoTempo, db: Session = Depends(get_db),
+                   current_user: UserDB = Depends(get_current_user)):
+    """Escreve (ou troca, ou apaga) a observação de um período — o que está
+    rodando ou um já fechado, de card ou de atividade. Só o próprio registro.
+    Como ligar e desligar, não entra no log nem acende o "não visto" do card."""
+    entry = db.query(TimeEntryDB).filter(TimeEntryDB.id == entry_id).first()
+    if not entry:
+        raise HTTPException(status_code=404, detail="Registro não encontrado")
+    if entry.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Só dá pra anotar o próprio registro de tempo")
+    observacao = _limpar_observacao(body.observacao)
+    if entry.card_id:
+        card = db.query(CardDB).filter(CardDB.id == entry.card_id).first()
+        if card:  # card que já saiu do painel: o tempo fica, e a anotação também pode
+            _assert_card_visible(db, current_user, card)
+    entry.observacao = observacao
+    db.commit()
+    return {"ok": True, "observacao": entry.observacao or ""}
 
 
 @router.delete("/tempo/{entry_id}")

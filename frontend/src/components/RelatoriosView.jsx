@@ -24,18 +24,66 @@ const rotuloDoDia = (dataIso) => {
   return DIAS_SEMANA[new Date(`${dataIso}T12:00:00`).getDay()];
 };
 
+// A observação da etapa pode ser longa: no texto do relatório vai só o começo
+// (igual ao resumo que o servidor gera no envio automático).
+const MAX_NOTAS_NO_RESUMO = 300;
+const umaLinha = (s) => (s || '').split(/\s+/).filter(Boolean).join(' ');
+
+// Observação da etapa e as do cronômetro (com a hora), uma por linha.
+function linhasDeObservacao(recuo, x) {
+  const linhas = [];
+  let notas = umaLinha(x.notas);
+  if (notas) {
+    if (notas.length > MAX_NOTAS_NO_RESUMO) notas = `${notas.slice(0, MAX_NOTAS_NO_RESUMO).trimEnd()}…`;
+    linhas.push(`${recuo}Obs. da etapa: ${notas}`);
+  }
+  for (const o of x.observacoes || []) linhas.push(`${recuo}Obs. (${hora(o.hora)}): ${o.texto}`);
+  return linhas;
+}
+
 // Os cards do dia em texto: vai no "Inserir no relatório" e no campo {resumo} dos modelos.
 function cardsEmTexto(atividade) {
   const linhas = [];
   for (const c of atividade.cards) {
     linhas.push(`• ${c.titulo || 'Card excluído'}${c.segundos ? ` — ${formatarDuracao(c.segundos)}` : ''}`);
-    for (const e of c.etapas) if (e.texto) linhas.push(`   - ${e.texto}: ${formatarDuracao(e.segundos)}`);
+    for (const e of c.etapas) {
+      if (e.texto) {
+        linhas.push(`   - ${e.texto}: ${formatarDuracao(e.segundos)}`);
+        linhas.push(...linhasDeObservacao('       ', e));
+      } else {
+        // tempo no card inteiro: as observações ficam direto sob o card
+        linhas.push(...linhasDeObservacao('   ', e));
+      }
+    }
     for (const a of c.acoes) {
       if (a.acao === 'etapa_concluida' || a.acao === 'subetapa_concluida') linhas.push(`   - ${a.rotulo}: ${a.detalhe}`);
     }
   }
-  for (const a of atividade.atividades || []) linhas.push(`• ${a.titulo} (atividade) — ${formatarDuracao(a.segundos)}`);
+  for (const a of atividade.atividades || []) {
+    linhas.push(`• ${a.titulo} (atividade) — ${formatarDuracao(a.segundos)}`);
+    linhas.push(...linhasDeObservacao('   ', a));
+  }
   return linhas.join('\n') || '(nada registrado neste dia)';
+}
+
+// Observações (da etapa e do cronômetro) embaixo de uma linha do "O que você fez".
+function Observacoes({ item }) {
+  const notas = (item.notas || '').trim();
+  if (!notas && !item.observacoes?.length) return null;
+  return (
+    <ul className="mt-0.5 mb-1 ml-2 pl-2 border-l border-slate-700 space-y-0.5">
+      {notas && (
+        <li className="text-[11px] text-slate-400 break-words line-clamp-3 whitespace-pre-line" title={notas}>
+          <span className="text-slate-500 font-bold mr-1">Obs. da etapa:</span>{notas}
+        </li>
+      )}
+      {(item.observacoes || []).map((o, i) => (
+        <li key={i} className="text-[11px] text-slate-300 break-words">
+          <span className="text-slate-500 font-mono mr-1.5">{hora(o.hora)}</span>{o.texto}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 // Texto que o botão "Inserir no relatório" cola no fim do que já foi escrito.
@@ -466,21 +514,24 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
                   {ativ.em_andamento && (
                     <p className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-300"><Timer size={12}/> Cronômetro ligado — o total ainda está crescendo.</p>
                   )}
-                  {/* atividades fora de card (roxo) */}
+                  {/* atividades fora de card (roxo), com as observações do cronômetro */}
                   {ativ.atividades?.length > 0 && (
                     <ul className="space-y-1.5">
                       {ativ.atividades.map(a => (
-                        <li key={a.atividade_id} className="flex items-start justify-between gap-2 p-3 rounded-xl bg-violet-500/10 border border-violet-500/30">
-                          <span className="text-sm font-bold text-violet-200 break-words min-w-0">
-                            <span className="mr-1.5 px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 text-[9px] font-black uppercase align-middle">atividade</span>
-                            {a.titulo}
-                          </span>
-                          <span className="shrink-0 text-xs font-black text-violet-300">{formatarDuracao(a.segundos)}</span>
+                        <li key={a.atividade_id} className="p-3 rounded-xl bg-violet-500/10 border border-violet-500/30">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-sm font-bold text-violet-200 break-words min-w-0">
+                              <span className="mr-1.5 px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 text-[9px] font-black uppercase align-middle">atividade</span>
+                              {a.titulo}
+                            </span>
+                            <span className="shrink-0 text-xs font-black text-violet-300">{formatarDuracao(a.segundos)}</span>
+                          </div>
+                          <Observacoes item={a}/>
                         </li>
                       ))}
                     </ul>
                   )}
-                  {/* cards mexidos no dia: tempo por etapa e ações */}
+                  {/* cards mexidos no dia: tempo por etapa (com as observações) e ações */}
                   {ativ.cards.length === 0 ? (
                     !ativ.atividades?.length && <p className="text-sm text-slate-500">Nada registrado neste dia.</p>
                   ) : (
@@ -495,16 +546,19 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
                             )}
                             {c.segundos > 0 && <span className="shrink-0 text-xs font-black text-emerald-300">{formatarDuracao(c.segundos)}</span>}
                           </div>
-                          {c.etapas.some(e => e.texto) && (
+                          {c.etapas.some(e => e.texto) ? (
                             <ul className="mt-1.5 space-y-0.5">
-                              {c.etapas.map(e => (
-                                <li key={e.texto ?? '__card'} className="flex justify-between gap-2 text-xs text-slate-400">
-                                  <span className="truncate">{e.texto ?? 'Card inteiro (sem etapa)'}</span>
-                                  <span className="shrink-0">{formatarDuracao(e.segundos)}</span>
+                              {c.etapas.map((e, i) => (
+                                <li key={i}>
+                                  <div className="flex justify-between gap-2 text-xs text-slate-400">
+                                    <span className="truncate">{e.texto ?? 'Card inteiro (sem etapa)'}</span>
+                                    <span className="shrink-0">{formatarDuracao(e.segundos)}</span>
+                                  </div>
+                                  <Observacoes item={e}/>
                                 </li>
                               ))}
                             </ul>
-                          )}
+                          ) : c.etapas.map((e, i) => <Observacoes key={i} item={e}/>)}
                           {c.acoes.length > 0 && (
                             <ul className="mt-1.5 pt-1.5 border-t border-slate-700/60 space-y-0.5">
                               {c.acoes.map((a, i) => (

@@ -1,12 +1,14 @@
-// Seção "Tempo" do card: iniciar/parar o cronômetro, totais por tarefa e por
-// pessoa, filtros de período/pessoa e os períodos trabalhados (mover/apagar).
+// Seção "Tempo" do card: iniciar/parar o cronômetro (com a observação do
+// período rodando), totais por tarefa e por pessoa, filtros de período/pessoa
+// e os períodos trabalhados (mover, anotar, apagar).
 
 import React, { useEffect, useState } from 'react';
-import { ArrowRightLeft, MoreHorizontal, Play, SlidersHorizontal, Square, Timer, Trash2, X } from 'lucide-react';
+import { ArrowRightLeft, MoreHorizontal, Pencil, Play, SlidersHorizontal, Square, Timer, Trash2, X } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 import { userColor } from '../constants.jsx';
-import { buscarCronometroAtual, formatarDuracao, formatarRelogio, iniciarCronometro, pararCronometro, segundosDesde, useAgora, useDecorrido } from '../cronometro.js';
+import { MAX_OBSERVACAO, anotarPeriodo, buscarCronometroAtual, formatarDuracao, formatarRelogio, iniciarCronometro, pararCronometro, segundosDesde, useAgora, useDecorrido } from '../cronometro.js';
 import { useTarefasOcultas } from '../tarefasOcultas.js';
+import ObservacaoCronometro from './ObservacaoCronometro.jsx';
 import SeletorDeTarefa, { BotaoOcultar, IconeEtapa } from './SeletorDeTarefa.jsx';
 
 const SEM_ETAPA = '';  // id do grupo "card inteiro (sem etapa)"
@@ -86,6 +88,7 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
   const [pessoa, setPessoa] = useState('');  // filtro por pessoa ('' = todos)
   const [verOcultas, setVerOcultas] = useState(false);
   const [ocultas, alternarOculta] = useTarefasOcultas(usuario, cardId);
+  const [editandoObs, setEditandoObs] = useState(null);  // { id, texto } do período com a observação aberta pra editar
 
   const [desde, ate] = intervaloDoPeriodo(periodo, datas);
   // query string do filtro (só com o que está preenchido)
@@ -146,6 +149,21 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
       if (atual !== undefined) onCronometroChange(atual);
     }
     carregar();
+  };
+
+  // grava a observação editada num período meu do histórico
+  const salvarObsPeriodo = async () => {
+    const { id, texto } = editandoObs;
+    setEditandoObs(null);
+    setErro('');
+    try {
+      const gravada = await anotarPeriodo(id, texto);
+      // o que está rodando mostra a observação no campo de cima e na pílula também
+      onCronometroChange(atual => (atual?.id === id ? { ...atual, observacao: gravada } : atual));
+      carregar();
+    } catch (e) {
+      setErro(e.message);
+    }
   };
 
   // apaga um período meu; se era o que está rodando, o cronômetro some
@@ -268,7 +286,8 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
               <div key={d.rotulo}>
                 <div className="text-[10px] font-bold text-slate-400 mb-0.5">{d.rotulo}</div>
                 {d.periodos.map(r => (
-                  <div key={r.id} className="flex items-center gap-2 text-[11px] pl-2 py-0.5 group">
+                  <div key={r.id} className="group">
+                  <div className="flex items-center gap-2 text-[11px] pl-2 py-0.5">
                     <span className="font-mono text-slate-300 shrink-0 tabular-nums">
                       {hora(new Date(r.inicio))} → {r.fim ? fimDoPeriodo(r.inicio, r.fim) : <span className="text-emerald-300">agora</span>}
                     </span>
@@ -289,10 +308,36 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
                       </label>
                     )}
                     {r.meu && (
+                      <button onClick={() => setEditandoObs({ id: r.id, texto: r.observacao || '' })}
+                        className="shrink-0 p-0.5 rounded text-slate-500 hover:text-slate-200 hover:bg-white/10 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                        title={r.observacao ? 'Editar observação' : 'Escrever observação'}>
+                        <Pencil size={12}/>
+                      </button>
+                    )}
+                    {r.meu && (
                       <button onClick={() => apagarPeriodo(r.id)} className="shrink-0 p-0.5 text-slate-600 hover:text-red-400 md:opacity-0 md:group-hover:opacity-100 transition-opacity" title="Apagar período">
                         <Trash2 size={12}/>
                       </button>
                     )}
+                  </div>
+                  {/* observação do período: editando (só os meus) ou só o texto */}
+                  {editandoObs?.id === r.id ? (
+                    <div className="pl-2 pb-1 flex items-center gap-1.5">
+                      <input autoFocus value={editandoObs.texto} maxLength={MAX_OBSERVACAO}
+                        onChange={e => setEditandoObs(o => ({ ...o, texto: e.target.value }))}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') salvarObsPeriodo();
+                          if (e.key === 'Escape') { e.stopPropagation(); setEditandoObs(null); }
+                        }}
+                        placeholder="O que foi feito nesse período"
+                        className="flex-1 min-w-0 text-[11px] bg-slate-950 text-slate-100 border border-slate-700 rounded-md px-2 py-1 outline-none focus:border-emerald-400"/>
+                      <span className="text-[10px] font-mono text-slate-600 shrink-0">{editandoObs.texto.length}/{MAX_OBSERVACAO}</span>
+                      <button onClick={salvarObsPeriodo} className="shrink-0 px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold">Salvar</button>
+                      <button onClick={() => setEditandoObs(null)} className="shrink-0 p-1 text-slate-500 hover:text-slate-200" title="Cancelar"><X size={12}/></button>
+                    </div>
+                  ) : r.observacao && (
+                    <div className="pl-2 pb-1 text-[11px] text-slate-400 italic break-words">“{r.observacao}”</div>
+                  )}
                   </div>
                 ))}
               </div>
@@ -317,9 +362,10 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
         )}
       </div>
 
-      {/* rodando aqui: relógio + Parar; senão: seletor de tarefa + Iniciar */}
+      {/* rodando aqui: relógio + Parar + observação do período; senão: seletor de tarefa + Iniciar */}
       {rodandoAqui ? (
-        <div className="flex items-center gap-3 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
+        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2.5">
+        <div className="flex items-center gap-3">
           <span className="relative flex h-2.5 w-2.5 shrink-0">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60"/>
             <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"/>
@@ -331,6 +377,8 @@ export default function TempoSection({ cardId, usuario, checklist, mostrarEtapas
           <button onClick={parar} className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-red-500/15 text-red-300 hover:bg-red-500/30 text-xs font-bold transition-colors">
             <Square size={12} fill="currentColor"/> Parar
           </button>
+        </div>
+        <ObservacaoCronometro cronometro={cronometro} onCronometroChange={onCronometroChange} onSalvo={carregar}/>
         </div>
       ) : (
         <div className="space-y-1.5">

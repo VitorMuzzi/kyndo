@@ -66,6 +66,22 @@ def _horas(segundos):
     return f"{segundos // 3600}h{segundos % 3600 // 60:02d}"
 
 
+MAX_NOTAS_NO_RESUMO = 300  # a observação da etapa pode ser longa; no resumo vai o começo
+
+
+def _linhas_de_observacao(recuo, etapa_ou_atividade):
+    """Observação da etapa (se tiver) e as do cronômetro, com a hora, uma por linha."""
+    linhas = []
+    notas = " ".join((etapa_ou_atividade.get("notas") or "").split())
+    if notas:
+        if len(notas) > MAX_NOTAS_NO_RESUMO:
+            notas = notas[:MAX_NOTAS_NO_RESUMO].rstrip() + "…"
+        linhas.append(f"{recuo}Obs. da etapa: {notas}")
+    for o in etapa_ou_atividade.get("observacoes") or []:
+        linhas.append(f"{recuo}Obs. ({o['hora'][11:16]}): {o['texto']}")
+    return linhas
+
+
 def resumo_em_texto(data, atividade):
     """O mesmo resumo do botão "Inserir no relatório" da tela — para o envio
     automático de quem não escreveu nada no dia."""
@@ -75,11 +91,15 @@ def resumo_em_texto(data, atividade):
         for e in c["etapas"]:
             if e["texto"]:
                 linhas.append(f"   - {e['texto']}: {_horas(e['segundos'])}")
+                linhas += _linhas_de_observacao("       ", e)
+            else:  # tempo no card inteiro: as observações ficam direto sob o card
+                linhas += _linhas_de_observacao("   ", e)
         for a in c["acoes"]:
             if a["acao"] in ("etapa_concluida", "subetapa_concluida"):
                 linhas.append(f"   - {a['rotulo']}: {a['detalhe']}")
     for a in atividade.get("atividades", []):
         linhas.append(f"• {a['titulo']} (atividade) — {_horas(a['segundos'])}")
+        linhas += _linhas_de_observacao("   ", a)
     # Só o cabeçalho = não houve nada no dia → texto vazio (não envia).
     return "\n".join(linhas) if len(linhas) > 1 else ""
 

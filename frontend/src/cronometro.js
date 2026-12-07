@@ -61,6 +61,20 @@ export const continuarCronometro = async () => {
   return { ...(await res.json()), recebidoEm: Date.now() };
 };
 
+// Limite da observação de um período (igual ao do servidor).
+export const MAX_OBSERVACAO = 200;
+
+// Grava a observação de um período meu (rodando ou já fechado); vazio apaga.
+// Devolve o texto como o servidor guardou (numa linha só, sem espaços sobrando).
+export const anotarPeriodo = async (entryId, observacao) => {
+  const res = await authFetch(`${API}/tempo/${entryId}/observacao`, {
+    method: 'PUT', body: JSON.stringify({ observacao }),
+  });
+  const corpo = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(corpo.detail || 'Não foi possível salvar a observação.');
+  return corpo.observacao;
+};
+
 // Para o cronômetro de quem está logado (seja qual card for).
 export const pararCronometro = async () => {
   const res = await authFetch(`${API}/tempo/parar`, { method: 'POST' });

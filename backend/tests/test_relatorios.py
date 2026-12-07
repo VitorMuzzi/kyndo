@@ -1,4 +1,4 @@
-"""Relatório do dia: atividade registrada, texto salvo, envio pro gestor, conversa e agendamento."""
+"""Relatório do dia: atividade registrada (com as observações), texto salvo, envio pro gestor, conversa e agendamento."""
 from datetime import date, datetime, timedelta
 
 from database import sessao_principal as SessionLocal
@@ -15,14 +15,44 @@ def _create_card(client, token, autor, **overrides):
 
 
 # Grava um intervalo de tempo direto no banco.
-def _registrar(user_id, card_id, inicio, fim):
+def _registrar(user_id, card_id, inicio, fim, item_id=None, observacao=None):
     db = SessionLocal()
     try:
-        db.add(TimeEntryDB(id=f"te-rel-{inicio.timestamp()}", card_id=card_id, user_id=user_id, usuario="x",
-                           inicio=inicio.isoformat(), fim=fim.isoformat()))
+        db.add(TimeEntryDB(id=f"te-rel-{user_id}-{inicio.timestamp()}", card_id=card_id, user_id=user_id, usuario="x",
+                           inicio=inicio.isoformat(), fim=fim.isoformat(), item_id=item_id, observacao=observacao))
         db.commit()
     finally:
         db.close()
+
+
+# Observações do cronômetro e da etapa vão junto com o tempo de cada etapa, na tela e no resumo em texto.
+def test_day_activity_brings_timer_and_step_notes(client, admin_token):
+    from relatorios_envio import resumo_em_texto
+    pessoa = create_user(client, admin_token, "relata_obs")
+    card = _create_card(client, admin_token, "admin", checklist=[
+        {"id": "o-1", "texto": "Montar tela", "concluido": False, "notas": "Seguir o protótipo do Figma"},
+        {"id": "o-2", "texto": "Sem nota", "concluido": False},
+    ])
+    e1, e2 = (e["id"] for e in card["checklist"])  # o servidor pode dar ids novos às etapas
+    hoje = date.today()
+    nove = datetime.combine(hoje, datetime.min.time()) + timedelta(hours=9)
+    _registrar(pessoa["id"], card["id"], nove, nove + timedelta(hours=1), e1, "Header pronto")
+    _registrar(pessoa["id"], card["id"], nove + timedelta(hours=2), nove + timedelta(hours=3), e1, "Rodapé")
+    _registrar(pessoa["id"], card["id"], nove + timedelta(hours=4), nove + timedelta(hours=5), e2)
+    _registrar(pessoa["id"], card["id"], nove + timedelta(hours=6), nove + timedelta(hours=7), None, "Reunião do card")
+
+    ativ = client.get(f"/relatorios/dia/{hoje.isoformat()}", headers=auth(pessoa["token"])).json()["atividade"]
+    etapas = ativ["cards"][0]["etapas"]
+    assert [e["texto"] for e in etapas] == ["Montar tela", "Sem nota", None]
+    assert etapas[0]["segundos"] == 7200 and etapas[0]["notas"] == "Seguir o protótipo do Figma"
+    assert [(o["hora"][11:16], o["texto"]) for o in etapas[0]["observacoes"]] == [("09:00", "Header pronto"), ("11:00", "Rodapé")]
+    assert etapas[1]["observacoes"] == [] and etapas[1]["notas"] == ""
+    assert etapas[2]["observacoes"][0]["texto"] == "Reunião do card"
+
+    texto = resumo_em_texto(hoje.isoformat(), ativ)
+    assert "   - Montar tela: 2h00\n       Obs. da etapa: Seguir o protótipo do Figma\n       Obs. (09:00): Header pronto\n       Obs. (11:00): Rodapé" in texto
+    assert "   - Sem nota: 1h00\n" in texto
+    assert "\n   Obs. (15:00): Reunião do card" in texto
 
 
 # Tempo que vira a meia-noite conta só a parte de cada dia.
@@ -40,7 +70,7 @@ def test_day_activity_counts_only_the_part_inside_the_day(client, admin_token):
     assert ativ["total_segundos"] == 3600
     item = ativ["cards"][0]
     assert item["titulo"] == "Card do relatorio" and item["existe"]
-    assert item["etapas"] == [{"texto": None, "segundos": 3600}]
+    assert item["etapas"] == [{"texto": None, "segundos": 3600, "observacoes": [], "notas": ""}]
     assert any(a["acao"] == "card_criado" for a in item["acoes"])
 
     ontem = client.get(f"/relatorios/dia/{(hoje - timedelta(days=1)).isoformat()}", headers=auth(pessoa["token"])).json()

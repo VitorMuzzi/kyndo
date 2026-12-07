@@ -10,7 +10,7 @@ const CAMPOS_MODELO = [
   { campo: '{dia_da_semana}', dica: 'quarta-feira, quinta-feira…' },
   { campo: '{nome}', dica: 'o seu nome' },
   { campo: '{tempo_total}', dica: 'tempo cronometrado no dia' },
-  { campo: '{resumo}', dica: 'os cards do dia, com tempo e etapas concluídas' },
+  { campo: '{resumo}', dica: 'os cards do dia, com tempo, etapas concluídas e observações' },
 ];
 
 // classe dos inputs do editor

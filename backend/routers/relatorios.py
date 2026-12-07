@@ -3,7 +3,9 @@
 Cada pessoa escreve o próprio relatório de cada dia e, ao lado, vê o que fez
 naquele dia — tempo cronometrado por card e etapa, mais o que o log de
 auditoria registrou em nome dela (etapas concluídas, cards criados, mudanças
-de coluna, comentários, anexos). Só a própria pessoa lê o próprio relatório.
+de coluna, comentários, anexos). Cada etapa com tempo no dia traz junto a
+observação da própria etapa e as observações escritas no cronômetro. Só a
+própria pessoa lê o próprio relatório.
 
 Um cronômetro que atravessa a meia-noite conta só a parte que cai no dia, como
 na tela de Gestão.
@@ -104,8 +106,15 @@ def _do_dia(db, user_id, data):
     return db.query(RelatorioDB).filter(RelatorioDB.user_id == user_id, RelatorioDB.data == data).first()
 
 
+def _observacao(e: TimeEntryDB, ini: datetime):
+    """Observação de um período pro relatório, com a hora em que ele começou no dia."""
+    return {"texto": e.observacao, "hora": max(datetime.fromisoformat(e.inicio), ini).isoformat()}
+
+
 def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
-    """Tempo e ações da pessoa no dia, agrupados por card — o mais trabalhado primeiro."""
+    """Tempo e ações da pessoa no dia, agrupados por card — o mais trabalhado
+    primeiro. Cada etapa traz as observações que a pessoa escreveu no
+    cronômetro naquele dia e a observação da própria etapa (o campo `notas`)."""
     agora = datetime.now()
     por_card = {}
 
@@ -113,8 +122,20 @@ def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
     def card_de(card_id, titulo):
         if card_id not in por_card:
             por_card[card_id] = {"card_id": card_id, "titulo": titulo, "existe": False, "segundos": 0,
-                                 "etapas": defaultdict(int), "acoes": [], "_primeiro": None}
+                                 "etapas": {}, "acoes": [], "_primeiro": None}
         return por_card[card_id]
+
+    # pega/cria a linha da etapa dentro do card; None = card inteiro (sem etapa)
+    def etapa_de(item, item_id, etapa):
+        # Etapas apagadas somam numa linha só, como sempre foi.
+        chave = item_id if (item_id is None or etapa) else "__removida"
+        if chave not in item["etapas"]:
+            item["etapas"][chave] = {
+                "texto": etapa.get("texto") if etapa else ("Etapa removida" if item_id else None),
+                "segundos": 0, "observacoes": [],
+                "notas": (etapa.get("notas") or "").strip() if etapa else "",
+            }
+        return item["etapas"][chave]
 
     cards = {}
     transferidos = titulos_transferidos(db)  # card que foi pra outro painel: o tempo continua com nome
@@ -128,7 +149,9 @@ def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
     # 1) tempo cronometrado no dia, por card/etapa e por atividade
     em_andamento = False
     por_atividade = defaultdict(int)
-    entradas = db.query(TimeEntryDB).filter(TimeEntryDB.user_id == user.id, TimeEntryDB.inicio < fim.isoformat()).all()
+    obs_atividade = defaultdict(list)
+    entradas = (db.query(TimeEntryDB).filter(TimeEntryDB.user_id == user.id, TimeEntryDB.inicio < fim.isoformat())
+                .order_by(TimeEntryDB.inicio).all())
     for e in entradas:
         seg = _sobreposicao(e, ini, fim, agora)
         if seg <= 0:
@@ -136,12 +159,17 @@ def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
         em_andamento = em_andamento or e.fim is None
         if e.atividade_id:
             por_atividade[e.atividade_id] += seg
+            if e.observacao:
+                obs_atividade[e.atividade_id].append(_observacao(e, ini))
             continue
         card = card_atual(e.card_id)
         item = card_de(e.card_id, card.titulo if card else transferidos.get(e.card_id, ""))
         item["segundos"] += seg
         etapa = _etapas_por_id(card.checklist if card else None).get(e.item_id) if e.item_id else None
-        item["etapas"][etapa.get("texto") if etapa else ("Etapa removida" if e.item_id else None)] += seg
+        linha = etapa_de(item, e.item_id, etapa)
+        linha["segundos"] += seg
+        if e.observacao:
+            linha["observacoes"].append(_observacao(e, ini))
         inicio = max(datetime.fromisoformat(e.inicio), ini).isoformat()
         if item["_primeiro"] is None or inicio < item["_primeiro"]:
             item["_primeiro"] = inicio
@@ -169,14 +197,14 @@ def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
     for card_id, item in por_card.items():
         item["existe"] = card_atual(card_id) is not None
         # "Card inteiro" (tempo sem etapa) vai por último.
-        etapas = sorted(item.pop("etapas").items(), key=lambda kv: (kv[0] is None, -kv[1]))
-        item["etapas"] = [{"texto": texto, "segundos": seg} for texto, seg in etapas]
+        item["etapas"] = sorted(item.pop("etapas").values(), key=lambda e: (e["texto"] is None, -e["segundos"]))
         lista.append(item)
     lista.sort(key=lambda i: (-i["segundos"], i["_primeiro"] or ""))
     for item in lista:
         del item["_primeiro"]
     titulos = {a.id: a.titulo for a in db.query(AtividadeDB).filter(AtividadeDB.id.in_(list(por_atividade))).all()}
-    atividades = sorted(({"atividade_id": aid, "titulo": titulos.get(aid, "Atividade"), "segundos": s}
+    atividades = sorted(({"atividade_id": aid, "titulo": titulos.get(aid, "Atividade"), "segundos": s,
+                          "observacoes": obs_atividade.get(aid, [])}
                          for aid, s in por_atividade.items()), key=lambda a: -a["segundos"])
     return {"total_segundos": sum(i["segundos"] for i in lista) + sum(por_atividade.values()),
             "em_andamento": em_andamento, "cards": lista, "atividades": atividades}

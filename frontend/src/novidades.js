@@ -16,6 +16,18 @@
 // versões grandes (o sininho pisca quando ela é a mais nova).
 export const NOVIDADES = [
   {
+    versao: 'v3.0.0-alpha.4',
+    data: '2026-12-07',
+    titulo: 'Observação no cronômetro',
+    itens: [
+      'Com o cronômetro ligado, dá para escrever uma observação curta (até 200 caracteres) sobre o que você está fazendo, embaixo do relógio no card.',
+      'A pílula do cronômetro no canto da tela ganhou um botão para escrever a observação de qualquer lugar, inclusive em atividades fora de card.',
+      'No histórico de períodos do card, cada período mostra a sua observação, e você pode escrever ou trocar a dos seus pelo lápis.',
+      'No Relatório do dia, cada etapa trabalhada mostra a observação da etapa e as observações que você escreveu no cronômetro, com a hora.',
+      'O resumo que entra no relatório (botão, campo {resumo} dos modelos e envio automático) também leva as observações.',
+    ],
+  },
+  {
     versao: 'v3.0.0-alpha.3',
     data: '2026-11-23',
     titulo: 'Ainda está aí? e cards entre painéis',
