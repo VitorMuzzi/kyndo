@@ -1,7 +1,8 @@
 """Ponto de entrada da API do Kyndo (uvicorn main:app).
 
 Carrega o .env, roda as migrações e o seed, limpa a lixeira vencida de cada
-painel, liga o agendador de e-mails/relatórios e registra todos os routers."""
+painel, liga o agendador de e-mails/relatórios e o backup diário e registra
+todos os routers."""
 import os
 
 from dotenv import load_dotenv
@@ -20,7 +21,7 @@ from fastapi.responses import JSONResponse
 
 from init_data import init_db
 from migrations import run_migrations
-from routers import atividades, attachments, audit, auth, avisos, cards, columns, drawings, emails, gestao, github, metrics, notes, paineis, relatorios, roles, suggestions, tempo, users
+from routers import atividades, attachments, audit, auth, avisos, backups, cards, columns, drawings, emails, gestao, github, metrics, notes, paineis, relatorios, roles, suggestions, tempo, users
 
 # Ordem importa: bancos/migrações → conta admin e primeiro painel.
 run_migrations()
@@ -48,6 +49,10 @@ if os.getenv("KYNDO_AGENDADOR", "1") != "0":
     # agendados de relatório (esses rodam mesmo sem SMTP).
     from notificacoes import iniciar_agendador
     iniciar_agendador()
+    # Backup diário dos bancos (backups/kyndo-AAAA-MM-DD.zip). KYNDO_BACKUP_DIARIO=0 desliga.
+    if os.getenv("KYNDO_BACKUP_DIARIO", "1") != "0":
+        from backup import iniciar_backup_diario
+        iniciar_backup_diario()
 
 # /docs, /redoc e /openapi.json entregam o mapa da API inteira: só ligam com
 # KYNDO_DOCS=1 no .env (pra desenvolver), nunca no servidor público.
@@ -104,3 +109,4 @@ app.include_router(emails.router)
 app.include_router(relatorios.router)
 app.include_router(atividades.router)
 app.include_router(avisos.router)
+app.include_router(backups.router)

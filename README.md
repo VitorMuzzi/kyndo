@@ -8,7 +8,7 @@ O quadro funciona no estilo kanban, com colunas configuráveis e arrastar-e-solt
 
 Desde a 3.0 o Kyndo tem vários painéis, no estilo dos servidores do Discord: cada pessoa tem uma conta só e participa dos painéis que quiser, e cada painel tem os próprios cartões, colunas e cargos.
 
-A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.0.0-alpha.6 (mostrada no canto da tela). As versões alpha da 3.0 são de teste: a 3.0 ainda está sendo construída.
+A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.0.0-alpha.7 (mostrada no canto da tela). As versões alpha da 3.0 são de teste: a 3.0 ainda está sendo construída.
 
 ---
 
@@ -139,6 +139,16 @@ O que é excluído (cartão, anexo, nota, desenho, usuário, cargo...) fica 30 d
 
 O log respeita a restrição de colunas do cargo — quem só enxerga certas colunas não lê o histórico das outras.
 
+**Backup**
+
+Uma vez por dia (a primeira logo que o servidor sobe) o Kyndo guarda em `backend/backups/kyndo-AAAA-MM-DD.zip` uma cópia do banco central e do banco de cada painel. A cópia sai inteira mesmo com gente usando o sistema na hora. Ficam os zips dos últimos 14 dias; os mais antigos são apagados sozinhos.
+
+Os anexos não entram no zip, para não copiar arquivo grande todo dia: vão para `backend/backups/anexos/`, uma pasta que só ganha arquivos (o que é apagado no Kyndo continua lá).
+
+A administração do site tem a aba Backups na Administração, com a lista dos zips, o botão de fazer um backup na hora e o de baixar cada zip (vale guardar um de vez em quando fora do computador do servidor).
+
+Para restaurar: pare o Kyndo (`parar.bat`), extraia o zip dentro de `backend/dados/` substituindo os arquivos (e copie `backups/anexos/` para `uploads/`, se perdeu anexos) e suba de novo.
+
 ---
 
 ## Cargos e permissões
@@ -222,6 +232,8 @@ python -m uvicorn main:app --host 0.0.0.0 --port 8095
 ```
 
 Nota: os bancos de dados (SQLite) são criados sozinhos na primeira execução, dentro de `backend/dados/`: o `kyndo.db` é o banco central (contas, painéis, notas, desenhos e sininho) e cada painel tem o seu em `dados/paineis/<id>.db`. Quem vem da 2.0 não precisa fazer nada: na primeira subida, o `demandas.db` antigo vira o painel Principal (e o arquivo antigo fica intacto, como cópia de segurança). As migrations rodam sozinhas na inicialização, então atualizar o código não exige mexer no banco.
+
+O backup diário vai para `backend/backups/`. Para guardar em outro disco ou numa pasta de rede, ponha no `.env` `KYNDO_BACKUP=D:\caminho\da\pasta`; `KYNDO_BACKUP_DIAS=30` muda quantos dias de zip ficam (padrão 14) e `KYNDO_BACKUP_DIARIO=0` desliga o backup automático.
 
 ### Configuração do Frontend
 

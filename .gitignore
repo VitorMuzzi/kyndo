@@ -36,6 +36,7 @@ backend/demandas_demo.db
 
 # Anexos de cards (arquivos enviados pelos usuários — NUNCA SUBIR)
 backend/uploads/
+backend/backups/
 
 # Variáveis de Ambiente e Segredos
 .env

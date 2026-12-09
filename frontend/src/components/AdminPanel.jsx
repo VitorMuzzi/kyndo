@@ -1,7 +1,8 @@
 // Tela de Administração: abas Minha conta (todo mundo), Usuários, Cargos,
-// Log de Auditoria e E-mails — cada aba só aparece pra quem tem a permissão.
-import React, { useEffect, useState } from 'react';
-import { User, Users, Trash2, ScrollText, Shield, Lock, KeyRound, MoreHorizontal, ChevronDown, Pencil, Mail, UserCircle, Network, SlidersHorizontal, LayoutGrid } from 'lucide-react';
+// Log de Auditoria, E-mails e Backups — cada aba só aparece pra quem tem a
+// permissão (Backups: só a administração do site).
+import { useEffect, useState } from 'react';
+import { User, Users, Trash2, ScrollText, Shield, Lock, KeyRound, MoreHorizontal, ChevronDown, Pencil, Mail, UserCircle, Network, SlidersHorizontal, LayoutGrid, Archive } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 import { hasPermission } from '../constants.jsx';
 import AuditLogPanel from './AuditLogPanel.jsx';
@@ -10,6 +11,7 @@ import PermissoesPessoais from './PermissoesPessoais.jsx';
 import { AdicionarMembro, ConfigPainel } from './MembrosPainel.jsx';
 import MinhaConta from './MinhaConta.jsx';
 import ConfigEmails from './ConfigEmails.jsx';
+import Backups from './Backups.jsx';
 
 // Painel de edição que abre embaixo do usuário, por tipo.
 const EDICOES = {
@@ -195,6 +197,7 @@ export default function AdminPanel({ user, currentUsers, refreshUsers, painel, o
   // criar/excluir/renomear, trocar senha ou dar cargos.
   const canSeeUsersTab = canManageUsers || canDeleteUsers || canManageRoles || canChangePasswords;
   const canConfigEmails = hasPermission(user, 'configurar_emails');
+  const canBackups = !!user.admin_site;  // backups são do site inteiro, não do painel
   // Quem gerencia cargos não mexe no próprio acesso e só repassa o que tem
   // (o servidor confere). O Superadmin fica de fora dessas travas.
   const eu = currentUsers.find(u => u.id === user.id);
@@ -333,6 +336,11 @@ export default function AdminPanel({ user, currentUsers, refreshUsers, painel, o
               <Mail size={16}/> E-mails
             </button>
           )}
+          {canBackups && (
+            <button onClick={() => setAba('backups')} className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-colors ${aba === 'backups' ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'}`}>
+              <Archive size={16}/> Backups
+            </button>
+          )}
         </div>
 
         {/* conteúdo da aba (confere a permissão de novo) */}
@@ -343,6 +351,10 @@ export default function AdminPanel({ user, currentUsers, refreshUsers, painel, o
         ) : aba === 'painel' && souSuperadmin ? (
           <div className="p-8">
             <ConfigPainel key={painel?.id} painel={painel} user={user} onSalvo={onPainelSalvo}/>
+          </div>
+        ) : aba === 'backups' && canBackups ? (
+          <div className="p-8">
+            <Backups/>
           </div>
         ) : aba === 'emails' && canConfigEmails ? (
           <div className="p-8">

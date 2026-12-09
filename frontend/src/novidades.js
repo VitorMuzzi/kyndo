@@ -23,6 +23,30 @@
 // é a mais nova).
 export const NOVIDADES = [
   {
+    versao: 'v3.0.0-alpha.7',
+    data: '2026-12-09',
+    titulo: 'Backup diário',
+    resumo: 'O servidor guarda sozinho, todo dia, uma cópia de todos os painéis e das contas.',
+    secoes: [
+      {
+        titulo: 'Backup automático',
+        itens: [
+          'Uma vez por dia (a primeira logo que o servidor sobe) o Kyndo guarda um zip com o banco central e o de cada painel.',
+          'A cópia sai inteira mesmo com gente usando o sistema na hora.',
+          'Ficam os zips dos últimos 14 dias; os mais antigos são apagados sozinhos.',
+          'Os anexos vão para uma pasta à parte, que só ganha arquivos: o que é apagado no Kyndo continua lá.',
+        ],
+      },
+      {
+        titulo: 'Aba Backups',
+        itens: [
+          'A administração do site ganhou a aba Backups na Administração: lista dos zips, botão de fazer um backup na hora e de baixar cada um.',
+          'Para restaurar, o Kyndo é parado e o zip é extraído na pasta dos dados (o passo a passo está na própria aba).',
+        ],
+      },
+    ],
+  },
+  {
     versao: 'v3.0.0-alpha.6',
     data: '2026-12-09',
     titulo: 'Seções nas etapas do card',

@@ -21,6 +21,7 @@ os.environ["SMTP_PASSWORD"] = ""
 os.environ["KYNDO_URL"] = ""
 os.environ["KYNDO_AGENDADOR"] = "0"
 os.environ["UPLOAD_DIR"] = os.path.join(tempfile.gettempdir(), f"kyndo_test_uploads_{uuid.uuid4().hex}")
+os.environ["KYNDO_BACKUP"] = os.path.join(tempfile.gettempdir(), f"kyndo_test_backups_{uuid.uuid4().hex}")
 
 import pytest
 from fastapi.testclient import TestClient
