@@ -72,7 +72,7 @@ export default function SairDoPainel({ painel, user }) {
     <div className="mt-8 pt-6 border-t border-slate-800">
       <h3 className="text-sm font-black text-slate-200 uppercase tracking-wide mb-1">Este painel</h3>
       {souDono ? (
-        <p className="text-sm text-slate-400">Você é o dono de <b className="text-slate-200">{painel.nome}</b>. Para sair, passe a posse para outra pessoa antes (Administração → Painel).</p>
+        <p className="text-sm text-slate-400">Você é o dono de <b className="text-slate-200">{painel.nome}</b>. Para sair, passe a posse para outra pessoa antes (Configurações → Painel).</p>
       ) : (
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-sm text-slate-400 flex-1 min-w-[200px]">Sair de <b className="text-slate-200">{painel.nome}</b> não apaga sua conta nem tira você dos outros painéis.</p>

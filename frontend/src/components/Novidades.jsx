@@ -9,13 +9,16 @@
 // escuro com brilhos e o número da versão em degradê.
 import { useEffect, useRef, useState } from 'react';
 import {
-  Bell, CheckCircle2, ChevronLeft, ChevronRight, Filter, FlaskConical, ListChecks, Mail, PanelLeft, Rocket,
-  ShieldCheck, Sparkles, X,
+  Archive, Bell, CheckCircle2, ChevronLeft, ChevronRight, Filter, FlaskConical, LayoutGrid, ListChecks, Mail,
+  PanelLeft, Rocket, ShieldCheck, Sparkles, X,
 } from 'lucide-react';
 import { NOVIDADES } from '../novidades.js';
 
 // ícone de cada marco de uma versão de destaque (chave `icone` em novidades.js)
-const MARCO_ICONES = { menu: PanelLeft, sino: Bell, email: Mail, etapas: ListChecks, quadro: Filter, seguranca: ShieldCheck };
+const MARCO_ICONES = {
+  menu: PanelLeft, sino: Bell, email: Mail, etapas: ListChecks, quadro: Filter, seguranca: ShieldCheck,
+  paineis: LayoutGrid, backup: Archive,
+};
 
 const dataBR = (iso) => (iso ? iso.split('-').reverse().join('/') : '');
 

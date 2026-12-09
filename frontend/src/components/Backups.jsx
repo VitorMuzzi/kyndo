@@ -1,4 +1,4 @@
-// Administração > Backups (só a administração do site): o backup diário que o
+// Administração do site > Backups: o backup diário que o
 // servidor faz sozinho, botão de gerar um agora e baixar os zips.
 import { useEffect, useState } from 'react';
 import { Archive, Download, RefreshCw, FolderOpen } from 'lucide-react';

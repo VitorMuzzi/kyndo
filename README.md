@@ -8,7 +8,7 @@ O quadro funciona no estilo kanban, com colunas configuráveis e arrastar-e-solt
 
 Desde a 3.0 o Kyndo tem vários painéis, no estilo dos servidores do Discord: cada pessoa tem uma conta só e participa dos painéis que quiser, e cada painel tem os próprios cartões, colunas e cargos.
 
-A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.0.0-alpha.8 (mostrada no canto da tela). As versões alpha da 3.0 são de teste: a 3.0 ainda está sendo construída.
+A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.0.0-beta.1 (mostrada no canto da tela). As versões beta da 3.0 são de teste: tudo o que a 3.0 vai ter já está nela, e agora é hora de usar e corrigir o que aparecer.
 
 ---
 
@@ -20,9 +20,13 @@ Os painéis ficam numa barra à esquerda, e clicar num deles troca o quadro inte
 
 - Qualquer pessoa logada cria um painel e vira a dona dele (com o cargo Superadmin daquele painel).
 - Quem administra o painel traz pessoas que já têm conta, procurando pelo nome de usuário exato ou pelo e-mail inteiro. Tirar alguém do painel não apaga a conta.
-- Cada pessoa pode sair de um painel por conta própria: clique direito no ícone dele na barra, ou Administração → Minha conta. A conta e os outros painéis continuam, o cronômetro ligado ali é parado, e quem administra pode trazer a pessoa de volta pelo log por 30 dias. A dona não sai sem antes passar a posse.
-- A dona passa a posse para outra pessoa do painel em Administração → Painel, confirmando com a própria senha. Quem recebe vira dona, ganha o cargo Superadmin e é avisada no sininho; quem passou continua no painel com os cargos que tinha.
+- Cada pessoa pode sair de um painel por conta própria: clique direito no ícone dele na barra, ou Configurações → Minha conta. A conta e os outros painéis continuam, o cronômetro ligado ali é parado, e quem administra pode trazer a pessoa de volta pelo log por 30 dias. A dona não sai sem antes passar a posse.
+- A dona passa a posse para outra pessoa do painel em Configurações → Painel, confirmando com a própria senha. Quem recebe vira dona, ganha o cargo Superadmin e é avisada no sininho; quem passou continua no painel com os cargos que tinha.
 - Contas novas só são criadas pela administração do site (a conta `admin`). O nome, a senha e o e-mail de quem participa de mais de um painel também só são alterados por ela.
+- A administração do site tem uma tela própria, **Administração do site**, no rodapé do menu:
+  - **Painéis:** todos os painéis, com dono, quantidade de pessoas e de cards, tamanho e última alteração. Ali ela passa a posse de qualquer painel para qualquer conta (por exemplo, quando o dono sai da empresa); quem recebe entra no painel, se ainda não estava, com o cargo Superadmin.
+  - **Contas:** todas as contas, com e-mail, painéis de cada uma e pedidos de nova senha. Ali ela cria contas sem painel (quem administra um painel traz a pessoa depois) e define senhas temporárias.
+  - **Backups:** ver a seção Backup.
 - Só a dona exclui o painel, em duas etapas e digitando DELETAR. O painel Principal nunca pode ser excluído. O banco e os anexos do painel excluído não somem do disco: vão para `dados/paineis_excluidos` e `uploads/paineis_excluidos`.
 
 **Quadro e cartões**
@@ -147,7 +151,7 @@ Uma vez por dia (a primeira logo que o servidor sobe) o Kyndo guarda em `backend
 
 Os anexos não entram no zip, para não copiar arquivo grande todo dia: vão para `backend/backups/anexos/`, uma pasta que só ganha arquivos (o que é apagado no Kyndo continua lá).
 
-A administração do site tem a aba Backups na Administração, com a lista dos zips, o botão de fazer um backup na hora e o de baixar cada zip (vale guardar um de vez em quando fora do computador do servidor).
+A tela Administração do site tem a aba Backups, com a lista dos zips, o botão de fazer um backup na hora e o de baixar cada zip (vale guardar um de vez em quando fora do computador do servidor).
 
 Para restaurar: pare o Kyndo (`parar.bat`), extraia o zip dentro de `backend/dados/` substituindo os arquivos (e copie `backups/anexos/` para `uploads/`, se perdeu anexos) e suba de novo.
 

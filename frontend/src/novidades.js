@@ -23,6 +23,38 @@
 // é a mais nova).
 export const NOVIDADES = [
   {
+    versao: 'v3.0.0-beta.1',
+    data: '2026-12-09',
+    destaque: true,
+    titulo: 'Kyndo 3.0 entra em beta',
+    resumo: 'Tudo o que a 3.0 vai ter já está aqui. Agora é usar no dia a dia e avisar o que precisar de ajuste.',
+    marcos: [
+      { icone: 'paineis', titulo: 'Vários painéis', texto: 'Uma conta só, vários quadros separados, cada um com cards, colunas e cargos próprios.' },
+      { icone: 'etapas', titulo: 'Seções nas etapas', texto: 'Etapas separadas por título e organizadas direto na lista.' },
+      { icone: 'sino', titulo: 'Novidades e avisos', texto: 'Aviso de versão nova e o sininho juntando todos os painéis.' },
+      { icone: 'backup', titulo: 'Backup diário', texto: 'Uma cópia de todos os painéis e contas, todo dia, sem precisar fazer nada.' },
+      { icone: 'seguranca', titulo: 'Administração do site', texto: 'Uma tela para cuidar de todas as contas, todos os painéis e dos backups.' },
+    ],
+    secoes: [
+      {
+        titulo: 'Administração do site',
+        itens: [
+          'A conta da administração do site ganhou uma tela própria, "Administração do site", no rodapé do menu.',
+          'Painéis: lista de todos, com dono, pessoas, cards, tamanho e última alteração.',
+          'Dá para passar a posse de qualquer painel para qualquer conta (por exemplo, quando o dono sai da empresa). Quem recebe entra no painel, se ainda não estava, como Superadmin.',
+          'Contas: lista de todas, com e-mail e os painéis de cada uma. Ali dá para criar conta sem painel e definir senha temporária.',
+          'A aba Backups saiu de Configurações e veio para esta tela.',
+        ],
+      },
+      {
+        titulo: 'Correções',
+        itens: [
+          'Os textos de sair do painel e de passar a posse apontavam para "Administração", mas no menu a tela se chama Configurações. Agora estão certos.',
+        ],
+      },
+    ],
+  },
+  {
     versao: 'v3.0.0-alpha.8',
     data: '2026-12-09',
     titulo: 'Sair do painel e passar a posse',
@@ -31,7 +63,7 @@ export const NOVIDADES = [
       {
         titulo: 'Sair do painel',
         itens: [
-          'Clique com o botão direito no ícone do painel, na barra da esquerda, e escolha "Sair do painel". Também dá em Administração → Minha conta.',
+          'Clique com o botão direito no ícone do painel, na barra da esquerda, e escolha "Sair do painel". Também dá em Configurações → Minha conta.',
           'Sua conta e os outros painéis continuam. Você deixa de ver os cards daquele painel e perde os cargos dele.',
           'Se o cronômetro estiver ligado no painel, ele é parado.',
           'Quem administra o painel pode trazer você de volta pelo log por 30 dias, com os mesmos cargos.',
@@ -41,7 +73,7 @@ export const NOVIDADES = [
       {
         titulo: 'Passar a posse',
         itens: [
-          'O dono escolhe uma pessoa do painel em Administração → Painel e confirma com a própria senha.',
+          'O dono escolhe uma pessoa do painel em Configurações → Painel e confirma com a própria senha.',
           'Quem recebe vira dono, ganha o cargo Superadmin e é avisado no sininho.',
           'Quem passou continua no painel com os cargos que tinha e pode sair depois, se quiser.',
           'A troca fica registrada no log de auditoria.',
@@ -67,7 +99,7 @@ export const NOVIDADES = [
       {
         titulo: 'Aba Backups',
         itens: [
-          'A administração do site ganhou a aba Backups na Administração: lista dos zips, botão de fazer um backup na hora e de baixar cada um.',
+          'A administração do site ganhou a aba Backups em Configurações: lista dos zips, botão de fazer um backup na hora e de baixar cada um.',
           'Para restaurar, o Kyndo é parado e o zip é extraído na pasta dos dados (o passo a passo está na própria aba).',
         ],
       },

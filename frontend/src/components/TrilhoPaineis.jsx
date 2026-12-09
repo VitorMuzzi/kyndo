@@ -124,7 +124,7 @@ function MenuDoPainel({ menu, onFechar, onSair }) {
       onClick={e => e.stopPropagation()} onContextMenu={e => e.preventDefault()}>
       <p className="px-2.5 py-1.5 text-xs font-black text-slate-300 truncate">{painel.nome}</p>
       {painel.dono ? (
-        <p className="px-2.5 pb-1.5 text-[11px] text-slate-500">Você é o dono. Para sair, passe a posse antes em Administração → Painel.</p>
+        <p className="px-2.5 pb-1.5 text-[11px] text-slate-500">Você é o dono. Para sair, passe a posse antes em Configurações → Painel.</p>
       ) : (
         <button onClick={() => onSair(painel)}
           className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm font-bold text-red-300 hover:bg-red-500/15">

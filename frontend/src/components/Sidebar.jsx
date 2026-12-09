@@ -1,7 +1,6 @@
 // Menu lateral do app: nome do painel aberto, lista das telas, Configurações,
 // usuário logado e Sair. (A barra de painéis fica à esquerda dele, em TrilhoPaineis.)
-import React from 'react';
-import { TELA_CONFIG } from '../constants.jsx';
+import { TELA_CONFIG, TELA_SITE } from '../constants.jsx';
 import { LogOut, User, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 
 // Um botão do menu: ícone + nome (só ícone quando recolhido) e bolinha vermelha de novidade
@@ -54,8 +53,11 @@ export default function Sidebar({ telas, ativa, onSelecionar, user, pedidosSenha
         ))}
       </div>
 
-      {/* rodapé: Configurações (bolinha = pedidos de nova senha), usuário e Sair */}
+      {/* rodapé: Administração do site (só ela), Configurações (bolinha = pedidos de nova senha), usuário e Sair */}
       <div className={`shrink-0 border-t border-slate-800 space-y-1 ${curta ? 'p-2' : 'p-3'}`}>
+        {user.admin_site && (
+          <Item tela={TELA_SITE} ativa={ativa === TELA_SITE.key} recolhido={curta} onClick={() => onSelecionar(TELA_SITE.key)}/>
+        )}
         <Item tela={TELA_CONFIG} ativa={ativa === TELA_CONFIG.key} recolhido={curta} onClick={() => onSelecionar(TELA_CONFIG.key)}
           ponto={pedidosSenha > 0} dica={pedidosSenha > 0 ? `Configurações — ${pedidosSenha} pedido(s) de nova senha` : undefined}/>
         <div className={`flex items-center gap-2 rounded-xl text-slate-300 ${curta ? 'flex-col py-1' : 'px-3 py-2'}`}>

@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse
 
 from init_data import init_db
 from migrations import run_migrations
-from routers import atividades, attachments, audit, auth, avisos, backups, cards, columns, drawings, emails, gestao, github, metrics, notes, paineis, relatorios, roles, suggestions, tempo, users
+from routers import atividades, attachments, audit, auth, avisos, backups, cards, columns, drawings, emails, gestao, github, metrics, notes, paineis, relatorios, roles, site, suggestions, tempo, users
 
 # Ordem importa: bancos/migrações → conta admin e primeiro painel.
 run_migrations()
@@ -110,3 +110,4 @@ app.include_router(relatorios.router)
 app.include_router(atividades.router)
 app.include_router(avisos.router)
 app.include_router(backups.router)
+app.include_router(site.router)

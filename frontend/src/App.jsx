@@ -7,11 +7,12 @@ import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
 import { Plus, MoreHorizontal, Lock, Unlock, Calendar, RefreshCw, Maximize2, Minimize2, MessageSquare, Search, Menu } from 'lucide-react';
 
 import { API, CHAVE_TOKEN, CHAVE_USUARIO, abrirPainel, authFetch, encerrarSessao, escolherPainel, guardarSessao, lerPainel } from './api.js';
-import { APP_VERSION, PRIORIDADES_BADGE, PRIORIDADE_CARD_STYLE, formatarData, hasPermission, userColor, GitHubIcon, TELAS, TELA_CONFIG, ehLinkGithub } from './constants.jsx';
+import { APP_VERSION, PRIORIDADES_BADGE, PRIORIDADE_CARD_STYLE, formatarData, hasPermission, userColor, GitHubIcon, TELAS, TELA_CONFIG, TELA_SITE, ehLinkGithub } from './constants.jsx';
 
 import LoginScreen from './components/LoginScreen.jsx';
 import ChangePasswordScreen from './components/ChangePasswordScreen.jsx';
 import AdminPanel from './components/AdminPanel.jsx';
+import AdminSite from './components/AdminSite.jsx';
 import ListActionsMenu from './components/ListActionsMenu.jsx';
 import CardPage from './components/CardPage.jsx';
 import CronometroFlutuante from './components/CronometroFlutuante.jsx';
@@ -589,7 +590,8 @@ export default function App() {
 
   // telas do menu que a pessoa pode ver, e a atual (título/ícone do topo)
   const telas = TELAS.filter(t => !t.permissao || hasPermission(user, t.permissao));
-  const telaAtual = activeView === TELA_CONFIG.key ? TELA_CONFIG : (TELAS.find(t => t.key === activeView) || TELAS[0]);
+  const telaAtual = activeView === TELA_CONFIG.key ? TELA_CONFIG
+    : activeView === TELA_SITE.key ? TELA_SITE : (TELAS.find(t => t.key === activeView) || TELAS[0]);
   const IconeTela = telaAtual.icone;
   const selecionarTela = (key) => {
     setActiveView(key);
@@ -773,6 +775,11 @@ export default function App() {
         <div className="absolute inset-0">
           <AdminPanel user={user} currentUsers={allUsers} refreshUsers={fetchUsers} painel={painel}
             onPainelSalvo={(p) => { setPainel(x => ({ ...x, ...p })); setPaineis(l => l.map(y => (y.id === p.id ? { ...y, ...p } : y))); }}/>
+        </div>
+      )}
+      {activeView === 'site' && user.admin_site && (
+        <div className="absolute inset-0">
+          <AdminSite/>
         </div>
       )}
       {activeView === 'cronograma' && (
