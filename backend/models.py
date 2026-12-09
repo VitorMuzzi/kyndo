@@ -93,7 +93,8 @@ class CardDB(Base):
     autor = Column(String)  # nome de quem criou
     prazo = Column(String, nullable=True)  # AAAA-MM-DD ou vazio
     data_criacao = Column(String)  # DD/MM/AAAA
-    checklist = Column(JSON)  # etapas: [{id, texto, concluido, notas, subetapas: [...]}]
+    checklist = Column(JSON)  # etapas: [{id, texto, concluido, notas, secao, subetapas: [...]}]
+    secoes = Column(JSON)  # títulos que agrupam as etapas na tela: [{id, titulo}] (ver audit.sanitize_secoes)
     comentarios = Column(JSON)  # [{id, texto, ...}]
     responsaveis = Column(JSON)  # lista de nomes
     github_url = Column(String, nullable=True)

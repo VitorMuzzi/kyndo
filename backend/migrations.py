@@ -51,6 +51,7 @@ ALTER_PAINEL = [
     "ALTER TABLE time_entries ADD COLUMN observacao VARCHAR",
     "ALTER TABLE relatorio_envios ADD COLUMN origem VARCHAR DEFAULT 'manual'",
     "ALTER TABLE relatorio_envios ADD COLUMN lido_em VARCHAR",
+    "ALTER TABLE cards ADD COLUMN secoes TEXT",
 ]
 ALTER_CENTRAL = [
     "ALTER TABLE user_notes ADD COLUMN card_id VARCHAR",

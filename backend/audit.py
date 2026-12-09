@@ -7,8 +7,10 @@ from datetime import datetime
 
 from models import AuditLogDB
 
-# campos aceitos do cliente em etapa / sub-etapa (o resto é descartado)
-CHECKLIST_ITEM_FIELDS = ("id", "texto", "concluido", "criador", "concluidoPor", "notas", "responsavel", "prazo")
+# campos aceitos do cliente em etapa / sub-etapa (o resto é descartado).
+# `secao` (id da seção do card onde a etapa está) só existe na etapa: a
+# sub-etapa fica sempre na seção da etapa dela.
+CHECKLIST_ITEM_FIELDS = ("id", "texto", "concluido", "criador", "concluidoPor", "notas", "responsavel", "prazo", "secao")
 SUBETAPA_FIELDS = ("id", "texto", "concluido", "criador", "concluidoPor", "notas", "responsavel", "prazo")
 
 # Campos de etapa/sub-etapa com o mesmo tratamento no histórico e no desfazer:
@@ -21,6 +23,13 @@ CAMPOS_DA_ETAPA = {
 
 # prazo de etapa só vale no formato AAAA-MM-DD
 _DATA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+# Seções do card: títulos que agrupam as etapas na tela (não são tarefas, não
+# contam no progresso). Ficam em `cards.secoes` = [{id, titulo}], na ordem em
+# que aparecem; cada etapa aponta pra sua com `secao`. Etapa sem `secao` (ou
+# com uma que não existe mais) aparece antes da primeira seção.
+_ID_SECAO = re.compile(r"^[A-Za-z0-9_-]{1,60}$")
+MAX_SECOES = 50
 
 # campo simples do card -> nome da ação no log
 SIMPLE_CARD_FIELDS = [
@@ -128,25 +137,79 @@ def _sanitize_subetapas(raw_subetapas, antigos):
 
 
 # limpa uma etapa (e as sub-etapas dela)
-def _sanitize_item(raw_item, antigos):
+def _sanitize_item(raw_item, antigos, secoes_validas):
     item = {k: raw_item.get(k) for k in CHECKLIST_ITEM_FIELDS if k in raw_item}
+    # seção que não existe no card não é guardada (a etapa fica "sem seção")
+    if item.get("secao") not in secoes_validas:
+        item.pop("secao", None)
     _limpar_atribuicao(item)
     item["subetapas"] = _sanitize_subetapas(raw_item.get("subetapas"), antigos)
     _versionar_notas(item, antigos.get(raw_item["id"]), sempre=True)
     return item
 
 
-def sanitize_checklist(raw_checklist, old_checklist):
+def sanitize_checklist(raw_checklist, old_checklist, secoes_validas=frozenset()):
     """Remonta cada etapa só com os campos conhecidos — joga fora chaves
     calculadas no cliente (ex.: notas_nao_vista) e sempre recalcula
     notas_versao no servidor, nunca confia no valor que o cliente devolveu. O antigo é
-    procurado nos dois níveis: etapa que vira sub-etapa leva a versão junto."""
+    procurado nos dois níveis: etapa que vira sub-etapa leva a versão junto.
+    `secoes_validas`: ids das seções do card; `secao` fora delas é descartada."""
     antigos = {iid: no for iid, (_, no, _) in _flatten_niveis(old_checklist).items()}
     result = []
     for raw in raw_checklist or []:
         if isinstance(raw, dict) and "id" in raw:
-            result.append(_sanitize_item(raw, antigos))
+            result.append(_sanitize_item(raw, antigos, secoes_validas))
     return result
+
+
+def sanitize_secoes(raw_secoes):
+    """Seções vindas do cliente: só {id, titulo}, id seguro e sem repetir,
+    título com texto (até 200 caracteres), no máximo MAX_SECOES."""
+    resultado, vistos = [], set()
+    for s in raw_secoes or []:
+        if not isinstance(s, dict):
+            continue
+        sid = s.get("id")
+        titulo = str(s.get("titulo") or "").strip()[:200]
+        if not isinstance(sid, str) or not _ID_SECAO.match(sid) or sid in vistos or not titulo:
+            continue
+        vistos.add(sid)
+        resultado.append({"id": sid, "titulo": titulo})
+    return resultado[:MAX_SECOES]
+
+
+# {id da etapa: id da seção dela (ou None)} — só etapas; sub-etapa segue a mãe
+def mapa_de_secoes(checklist):
+    return {i["id"]: i.get("secao") for i in checklist or [] if isinstance(i, dict) and "id" in i}
+
+
+def diff_secoes(db, card_id, titulo, old_secoes, new_secoes, old_checklist, new_checklist, usuario):
+    """Um registro só ("secoes_alteradas") por salvamento que criou, renomeou,
+    removeu ou reordenou seções, ou trocou etapas de seção. Guarda as seções e
+    a seção de cada etapa antes e depois, pro desfazer. Não conta pro aviso de
+    "não visto": é organização, como reordenar etapas."""
+    old_secoes, new_secoes = old_secoes or [], new_secoes or []
+    old_by = {s["id"]: s for s in old_secoes}
+    new_by = {s["id"]: s for s in new_secoes}
+    partes = [f'criou a seção "{s["titulo"]}"' for s in new_secoes if s["id"] not in old_by]
+    partes += [f'removeu a seção "{s["titulo"]}"' for s in old_secoes if s["id"] not in new_by]
+    partes += [f'renomeou a seção "{old_by[s["id"]]["titulo"]}" para "{s["titulo"]}"'
+               for s in new_secoes if s["id"] in old_by and old_by[s["id"]]["titulo"] != s["titulo"]]
+    if [s["id"] for s in old_secoes if s["id"] in new_by] != [s["id"] for s in new_secoes if s["id"] in old_by]:
+        partes.append("reordenou as seções")
+    antes, depois = mapa_de_secoes(old_checklist), mapa_de_secoes(new_checklist)
+    comuns = [iid for iid in depois if iid in antes]
+    # Etapa que ficou sem seção porque a dela foi removida não "mudou de
+    # seção" — a remoção já está no texto (o mapa guarda as duas pro desfazer).
+    trocaram = sum(1 for iid in comuns if (antes[iid] or None) != (depois[iid] or None)
+                   and not (depois[iid] is None and antes[iid] not in new_by))
+    if trocaram:
+        partes.append("1 etapa mudou de seção" if trocaram == 1 else f"{trocaram} etapas mudaram de seção")
+    if not partes:
+        return
+    _mk_log(db, card_id, titulo, usuario, "secoes_alteradas", detalhe="; ".join(partes),
+            reversao={"antes": {"secoes": old_secoes, "mapa": {iid: antes[iid] for iid in comuns}},
+                      "depois": {"secoes": new_secoes, "mapa": {iid: depois[iid] for iid in comuns}}})
 
 
 
@@ -401,14 +464,18 @@ def process_card_update(db, db_card, new, usuario):
     """Compara o payload com o card gravado e loga cada mudança em AuditLogDB.
     Devolve (checklist_limpo, meaningful); `meaningful` é False quando as únicas
     mudanças no checklist foram exclusões — essas vão pro log mas não acendem
-    o aviso de "não visto" da tela inicial."""
+    o aviso de "não visto" da tela inicial. As seções limpas ficam em
+    `new.secoes` (payload sem `secoes` = não mexeu, valem as gravadas)."""
     titulo_ref = new.titulo or db_card.titulo
+    secoes = sanitize_secoes(db_card.secoes if new.secoes is None else new.secoes)
+    new.secoes = secoes
     sanitized_checklist = carimbar_autoria_checklist(
-        sanitize_checklist(new.checklist, db_card.checklist), db_card.checklist, usuario
+        sanitize_checklist(new.checklist, db_card.checklist, {s["id"] for s in secoes}), db_card.checklist, usuario
     )
     meaningful = diff_card_fields(db, db_card, new, usuario, titulo_ref)
     if diff_checklist(db, db_card.id, titulo_ref, db_card.checklist, sanitized_checklist, usuario):
         meaningful = True
+    diff_secoes(db, db_card.id, titulo_ref, db_card.secoes, secoes, db_card.checklist, sanitized_checklist, usuario)
     if diff_comentarios(db, db_card.id, titulo_ref, db_card.comentarios, new.comentarios, usuario):
         meaningful = True
     return sanitized_checklist, meaningful

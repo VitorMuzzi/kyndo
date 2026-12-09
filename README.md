@@ -6,11 +6,22 @@ A arquitetura é dividida em um frontend construído em React e uma API REST des
 
 O quadro funciona no estilo kanban, com colunas configuráveis e arrastar-e-soltar, mas a ideia foi crescendo e hoje ele tem bem mais coisa do que só o quadro: cronômetro de trabalho, relatórios diários, notas, mapas mentais, desenhos, dashboard, tela de gestão, avisos por e-mail, log de auditoria e um sistema de cargos com permissões separadas uma a uma.
 
-A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v2.0.0-beta.1 (mostrada no canto da tela).
+Desde a 3.0 o Kyndo tem vários painéis, no estilo dos servidores do Discord: cada pessoa tem uma conta só e participa dos painéis que quiser, e cada painel tem os próprios cartões, colunas e cargos.
+
+A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.0.0-alpha.6 (mostrada no canto da tela). As versões alpha da 3.0 são de teste: a 3.0 ainda está sendo construída.
 
 ---
 
 ## Funcionalidades
+
+**Painéis**
+
+Os painéis ficam numa barra à esquerda, e clicar num deles troca o quadro inteiro: cartões, colunas, cargos, relatórios, gestão e log são de cada painel. Notas, desenhos e o sininho são da pessoa e valem em todos os painéis.
+
+- Qualquer pessoa logada cria um painel e vira a dona dele (com o cargo Superadmin daquele painel).
+- Quem administra o painel traz pessoas que já têm conta, procurando pelo nome de usuário exato ou pelo e-mail inteiro. Tirar alguém do painel não apaga a conta.
+- Contas novas só são criadas pela administração do site (a conta `admin`). O nome, a senha e o e-mail de quem participa de mais de um painel também só são alterados por ela.
+- Só a dona exclui o painel, em duas etapas e digitando DELETAR. O painel Principal nunca pode ser excluído. O banco e os anexos do painel excluído não somem do disco: vão para `dados/paineis_excluidos` e `uploads/paineis_excluidos`.
 
 **Quadro e cartões**
 
@@ -18,9 +29,18 @@ Colunas configuráveis, com cor, ordem e a opção de arquivar. Podem ser marcad
 
 Colunas podem ser configuradas para alterar o status da demanda automaticamente — por exemplo mover pra "concluído" quando o checklist termina, ou pra "em andamento" quando ele começa.
 
-Cartões com prioridade, prazo, responsáveis, descrição, comentários e checklist de etapas com sub-etapas. Cada etapa aceita uma observação própria.
+Cartões com prioridade, prazo, responsáveis, descrição, comentários e etapas (ver abaixo).
 
 Filtros de visualização (minhas demandas, por prioridade), ordenação e busca.
+
+**Etapas e seções**
+
+Cada cartão tem uma lista de etapas, cada etapa pode ter sub-etapas, e as etapas podem ser agrupadas em seções com título (por exemplo "Instalação", "Câmeras", "Entrega").
+
+- Cada etapa e sub-etapa tem descrição, responsável e prazo próprios, no painel que abre ao clicar nela.
+- A seção mostra quantas etapas dela estão concluídas e pode ser minimizada. Ela é só um título: não se conclui e não conta na porcentagem do cartão. Excluir uma seção apaga só o título, e as etapas dela passam para a seção de cima.
+- Tudo se organiza direto na lista: arrastar pela alça muda seções, etapas e sub-etapas de lugar (inclusive de uma seção para outra), e Tab/Shift+Tab no título transforma etapa em sub-etapa e vice-versa.
+- Dá para buscar nas etapas, filtrar (minhas, atrasadas, com descrição) e ocultar as concluídas.
 
 **Fundir cartões**
 
@@ -28,7 +48,7 @@ Quando duas pessoas abrem a mesma demanda em dois cartões, dá pra fundir um no
 
 A descrição da origem é anexada no fim da descrição do destino, junto de qualquer valor que tenha se perdido por conflito (prioridade, prazo, GitHub), pra nada sumir sem deixar registro.
 
-É restrito a administrador e exige digitar CONFIRMO, porque não tem desfazer.
+É restrito a administrador e exige digitar CONFIRMO. Dá para desfazer pelo log de auditoria, desde que o cartão de destino não tenha sido alterado depois da fusão.
 
 **Clonar e transferir para outro painel**
 
@@ -111,7 +131,11 @@ Para cada aviso a pessoa escolhe o alcance — não receber, só os cartões del
 
 **Log de auditoria**
 
-Toda alteração vira uma entrada: campo alterado, valor antigo, valor novo, quem fez e quando. Etapas, sub-etapas, comentários, anexos, sugestões, fusões e reinícios de tarefa recorrente entram no log.
+Toda alteração vira uma entrada: campo alterado, valor antigo, valor novo, quem fez e quando. Etapas, sub-etapas, seções, comentários, anexos, sugestões, fusões e reinícios de tarefa recorrente entram no log.
+
+Quem tem a permissão de recuperar itens desfaz uma alteração pelo próprio log. O desfazer só acontece se ninguém mexeu na mesma coisa depois; se mexeu, nada é tocado e o Kyndo diz quem foi e quando. O próprio desfazer também entra no log e pode ser desfeito.
+
+O que é excluído (cartão, anexo, nota, desenho, usuário, cargo...) fica 30 dias na lixeira antes de sumir de vez.
 
 O log respeita a restrição de colunas do cargo — quem só enxerga certas colunas não lê o histórico das outras.
 
@@ -121,15 +145,19 @@ O log respeita a restrição de colunas do cargo — quem só enxerga certas col
 
 Autenticação e autorização via tokens JWT, com senhas hasheadas via Bcrypt.
 
-O controle de acesso é por cargo, e cada cargo liga ou desliga 17 permissões separadas — gerenciar usuários, gerenciar cargos, ver log de auditoria, gerenciar colunas, reordenar cartões, editar cartão, excluir cartão, editar prioridade, editar prazo, gerenciar etapas, concluir etapas, ver etapas, gerenciar responsáveis, decidir sugestões, entre outras.
+O controle de acesso é por cargo, e os cargos são de cada painel: a mesma pessoa pode ser Admin num painel e Usuário em outro. Cada cargo liga ou desliga 22 permissões separadas — gerenciar usuários, gerenciar cargos, ver log de auditoria, gerenciar colunas, reordenar cartões, editar cartão, excluir cartão, clonar e transferir para outros painéis, editar prioridade, editar prazo, gerenciar etapas, concluir etapas, ver etapas, gerenciar responsáveis, decidir sugestões, ver o tempo da equipe, acessar a Gestão, recuperar itens e desfazer alterações, configurar e-mails, entre outras.
 
 Uma pessoa pode ter mais de um cargo, e as permissões somam.
 
+Além dos cargos, cada pessoa pode ter permissões pessoais, com três posições no estilo do Discord: bloquear só para ela (mesmo que o cargo libere), seguir o cargo (o padrão) ou liberar só para ela (mesmo que o cargo não libere).
+
+Cada pessoa também pode ter um chefe no painel. Quem tem subordinados vê a opção "Só minha equipe" na Gestão, e um gestor pode ser limitado a ver só os próprios subordinados (Gestão, relatórios e tempo).
+
 Um cargo também pode ser restrito a colunas específicas. Nesse caso os cartões das outras colunas simplesmente não existem pra ela — a API responde 404 em vez de 403, pra não dar nem pra descobrir que existem.
 
-Três cargos já vêm criados: **Superadmin** (protegido, tem tudo), **Admin** e **Usuário** (não tem nenhuma permissão marcada por padrão).
+Todo painel novo já vem com três cargos: **Superadmin** (protegido, tem tudo; é o cargo da dona do painel), **Admin** e **Usuário** (não tem nenhuma permissão marcada por padrão).
 
-Painel administrativo integrado para gestão de contas e geração de senhas temporárias — quem entra com senha temporária é obrigado a trocar antes de usar o sistema.
+Tela de administração integrada para gestão dos membros do painel e geração de senhas temporárias — quem entra com senha temporária é obrigado a trocar antes de usar o sistema.
 
 ---
 
@@ -193,7 +221,7 @@ Inicie o servidor:
 python -m uvicorn main:app --host 0.0.0.0 --port 8095
 ```
 
-Nota: O banco de dados (demandas.db) será gerado automaticamente na raiz da pasta backend durante a primeira execução. As migrations rodam sozinhas na inicialização, então atualizar o código não exige mexer no banco.
+Nota: os bancos de dados (SQLite) são criados sozinhos na primeira execução, dentro de `backend/dados/`: o `kyndo.db` é o banco central (contas, painéis, notas, desenhos e sininho) e cada painel tem o seu em `dados/paineis/<id>.db`. Quem vem da 2.0 não precisa fazer nada: na primeira subida, o `demandas.db` antigo vira o painel Principal (e o arquivo antigo fica intacto, como cópia de segurança). As migrations rodam sozinhas na inicialização, então atualizar o código não exige mexer no banco.
 
 ### Configuração do Frontend
 
@@ -219,7 +247,7 @@ Na raiz do projeto tem o `iniciar.bat`, que sobe backend e frontend em segundo p
 
 ### Acesso Inicial
 
-A rotina de inicialização do backend cria a conta `admin` caso o banco esteja vazio, com a senha do `SUPERADMIN_PASSWORD` do `.env`. Sem essa variável, o login com a senha padrão `admin` é recusado.
+A rotina de inicialização do backend cria a conta `admin` caso o banco esteja vazio, com a senha do `SUPERADMIN_PASSWORD` do `.env`. Ela é a administração do site (a única que cria contas novas) e, numa instalação nova, já começa com o painel Principal. Sem essa variável, o `admin` entra com a senha `admin`, mas marcada como temporária: a tela obriga a trocar no primeiro login.
 
 **Esqueceu a senha do admin (ou de qualquer pessoa)?** No computador do servidor:
 
@@ -231,6 +259,7 @@ venv\Scripts\python redefinir_senha.py admin
 O script pede a nova senha duas vezes, sem mostrar na tela. Ele só roda na máquina do servidor, então não abre nenhuma brecha pela internet. Com e-mail configurado, o "Esqueci a senha" da tela de login também funciona para o admin, se ele tiver e-mail cadastrado.
 
 Regras de acesso:
+- entra-se com o nome de usuário ou com o e-mail cadastrado;
 - senha com pelo menos 8 caracteres;
 - o login vale 12 horas, e o "Sair" encerra a sessão no servidor;
 - depois de 10 senhas erradas em 15 minutos, o usuário fica travado por 15 minutos;
@@ -241,7 +270,7 @@ Regras de acesso:
 
 ## Testes
 
-O backend tem uma suíte de testes cobrindo autenticação, permissões, visibilidade de colunas, auditoria, sugestões, anexos, recorrência, fusão de cartões e as regressões dos bugs já corrigidos.
+O backend tem uma suíte de testes cobrindo autenticação, permissões, visibilidade de colunas, painéis, auditoria e desfazer, sugestões, anexos, recorrência, etapas e seções, fusão e transferência de cartões, tempo, relatórios, e-mails e as regressões dos bugs já corrigidos. Os testes usam uma pasta de dados temporária: nunca tocam nos bancos de verdade nem mandam e-mail.
 
 ```bash
 cd backend

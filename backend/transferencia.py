@@ -152,6 +152,7 @@ def enviar_card(db, user, card, painel_id, coluna_id, modo):
             id=f"card-{uuid.uuid4().hex[:8]}",
             titulo=card.titulo, descricao=card.descricao, status=coluna_id, prioridade=card.prioridade,
             prazo=card.prazo, github_url=card.github_url, checklist=checklist,
+            secoes=copy.deepcopy(card.secoes or []),  # ids de seção são do card: vão iguais
             ordem=destino.query(CardDB).filter(CardDB.status == coluna_id).count(),  # fim da coluna
             updated_em=agora.isoformat(), alteracoes=0, recorrente=False,
         )

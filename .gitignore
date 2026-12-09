@@ -1,0 +1,65 @@
+# .gitignore único do Kyndo (raiz + backend + frontend).
+
+# ===== Raiz =====
+# Documentos do trabalho (PDFs) — ficam só na máquina
+documentos/
+
+# Instruções pro Claude Code — ficam só na máquina
+CLAUDE.md
+CLAUDE.local.md
+
+# ===== Geral (vale pra qualquer pasta) =====
+*.log
+logs
+.DS_Store
+
+# ===== Backend =====
+# O que nunca vai pro git no backend: venv, cache, banco, anexos e segredos.
+
+# Ambientes Virtuais
+backend/venv/
+backend/env/
+
+# Cache do Python
+__pycache__/
+*.pyc
+
+# Banco de Dados (NUNCA SUBIR) — desde a 3.0 ficam em dados/ (central + um por painel)
+backend/demandas.db
+backend/dados/
+backend/dados_demo/
+*.db
+*.sqlite3
+
+# Banco de demonstração (dados_demo.py)
+backend/demandas_demo.db
+
+# Anexos de cards (arquivos enviados pelos usuários — NUNCA SUBIR)
+backend/uploads/
+
+# Variáveis de Ambiente e Segredos
+.env
+backend/.secret_key
+
+# ===== Frontend =====
+# Logs de gerenciadores de pacote
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+frontend/dist
+frontend/dist-ssr
+*.local
+
+# Editor directories and files
+frontend/.vscode/*
+!frontend/.vscode/extensions.json
+.idea
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

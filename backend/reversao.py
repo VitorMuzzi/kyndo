@@ -16,7 +16,8 @@ from datetime import datetime, timedelta
 
 from fastapi import HTTPException
 
-from audit import CAMPOS_DA_ETAPA, SIMPLE_CARD_FIELDS, SIMPLE_CARD_FIELDS_MAP, SUBETAPA_FIELDS, _mk_log, posicao_em
+from audit import (CAMPOS_DA_ETAPA, SIMPLE_CARD_FIELDS, SIMPLE_CARD_FIELDS_MAP, SUBETAPA_FIELDS, _mk_log, mapa_de_secoes,
+                   posicao_em)
 from card_merge import campos_destino
 from lixeira import (
     PRAZO_DIAS, linha_para_dict, RecuperacaoImpossivel, dict_para_linha, excluir_card, excluir_cargo, excluir_linha,
@@ -477,6 +478,33 @@ def _desfazer_reordenacao(ctx):
     ctx.registrar(card.id, card.titulo, "etapas_reordenadas", reversao={"antes": ctx.r["depois"], "depois": ctx.r["antes"]})
 
 
+# volta as seções do card e a seção de cada etapa como eram
+def _desfazer_secoes(ctx):
+    card = _card(ctx)
+    antes, depois = ctx.r["antes"], ctx.r["depois"]
+    atual = _copia(card.secoes or [])
+    quem = ctx.por_quem(card.id, filtro=lambda l: l.acao == "secoes_alteradas")
+    if quem or atual != _copia(depois["secoes"]):
+        raise Conflito(f"As seções mudaram de novo depois{quem}.")
+    checklist = _copia(card.checklist or [])
+    mapa_atual = mapa_de_secoes(checklist)
+    validas = {s["id"] for s in antes["secoes"]}
+    for item in checklist:
+        iid = item.get("id")
+        # Só volta a etapa que ainda está onde esta alteração a deixou; a que
+        # foi mexida depois fica onde está.
+        if iid in antes["mapa"] and (mapa_atual.get(iid) or None) == (depois["mapa"].get(iid) or None):
+            item["secao"] = antes["mapa"][iid]
+        if item.get("secao") not in validas:
+            item.pop("secao", None)  # seção que deixa de existir: etapa fica sem seção
+    card.secoes = _copia(antes["secoes"])
+    card.checklist = checklist
+    _mexeu(card)
+    ctx.registrar(card.id, card.titulo, "secoes_alteradas",
+                  reversao={"antes": {"secoes": atual, "mapa": {i: mapa_atual.get(i) for i in antes["mapa"]}},
+                            "depois": {"secoes": card.secoes, "mapa": {i: mapa_de_secoes(checklist).get(i) for i in antes["mapa"]}}})
+
+
 # ------------------------------------------------------------ comentários
 
 # tira o comentário adicionado (só se não foi editado)
@@ -548,7 +576,10 @@ def _desfazer_fusao(ctx):
     if ctx.db.query(CardDB).filter(CardDB.id == origem_base["id"]).first():
         raise Conflito("O card de origem já existe de novo.")
     depois = ctx.posteriores(destino.id)
-    if depois or _copia(campos_destino(destino)) != _copia(r["destino_depois"]):
+    # Compara só os campos que o registro fotografou: fusão de antes das seções
+    # não tem "secoes" na foto e não pode virar conflito por isso.
+    atual = campos_destino(destino)
+    if depois or _copia({c: atual[c] for c in r["destino_depois"]}) != _copia(r["destino_depois"]):
         quem = f" (a última por {depois[0].usuario} em {_fmt(depois[0].data)})" if depois else ""
         raise Conflito(f'"{destino.titulo}" foi alterado depois da fusão{quem}. Desfazer a fusão apagaria essas alterações.')
     tempo_novo = ctx.db.query(TimeEntryDB).filter(
@@ -964,6 +995,7 @@ TRATADORES = {
     "etapa_desindentada": _desfazer_movimento,
     "subetapa_movida": _desfazer_movimento,
     "etapas_reordenadas": _desfazer_reordenacao,
+    "secoes_alteradas": _desfazer_secoes,
     "comentario_adicionado": _desfazer_comentario_adicionado,
     "comentario_removido": _desfazer_comentario_removido,
     "card_criado": _desfazer_existencia_card,

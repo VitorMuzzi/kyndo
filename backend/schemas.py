@@ -64,6 +64,9 @@ class CardSchema(BaseModel):
     autor: str
     prazo: Optional[str] = Field("", max_length=20)
     checklist: List[Dict[str, Any]] = Field([], max_length=500)
+    # Seções que agrupam as etapas. Sem o campo (None) = não mexeu: um cliente
+    # que não conhece seções não apaga as que existem.
+    secoes: Optional[List[Dict[str, Any]]] = Field(None, max_length=100)
     comentarios: List[Dict[str, Any]] = Field([], max_length=5000)
     responsaveis: List[str] = Field([], max_length=100)
     github_url: Optional[str] = Field("", max_length=TEXTO_CURTO)

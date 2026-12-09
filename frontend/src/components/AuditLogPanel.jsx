@@ -32,6 +32,7 @@ const ACAO_LABELS = {
   etapa_indentada: 'transformou em sub-etapa',
   etapa_desindentada: 'transformou em etapa',
   etapas_reordenadas: 'reordenou as etapas',
+  secoes_alteradas: 'mexeu nas seções das etapas',
   subetapa_criada: 'criou a sub-etapa',
   subetapa_editada: 'editou a sub-etapa',
   subetapa_concluida: 'concluiu a sub-etapa',

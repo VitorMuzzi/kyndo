@@ -23,6 +23,40 @@
 // é a mais nova).
 export const NOVIDADES = [
   {
+    versao: 'v3.0.0-alpha.6',
+    data: '2026-12-09',
+    titulo: 'Seções nas etapas do card',
+    resumo: 'As etapas do card podem ser separadas em seções com título, e tudo se organiza direto na lista.',
+    secoes: [
+      {
+        titulo: 'Seções',
+        itens: [
+          'O botão "Nova seção", no fim das etapas, cria um título que agrupa etapas. Exemplo: "Instalação", "Câmeras", "Entrega".',
+          'Cada seção mostra quantas etapas dela estão concluídas e pode ser minimizada pela setinha.',
+          'Clique no título da seção para renomear. A lixeira apaga só o título: as etapas passam para a seção de cima.',
+          'Cada seção tem o próprio "Adicionar etapa". Enter adiciona e o campo continua aberto para a próxima.',
+          'Seção não é tarefa: não se conclui e não conta na porcentagem do card.',
+        ],
+      },
+      {
+        titulo: 'Organizar sem trocar de modo',
+        itens: [
+          'Arraste pela alça (aparece ao passar o mouse) para mudar seções, etapas e sub-etapas de lugar, inclusive levar uma etapa para outra seção.',
+          'Com o título da etapa aberto, Tab transforma em sub-etapa da etapa de cima e Shift+Tab volta a ser etapa.',
+          'O modo "Organizar" e o layout antigo das etapas saíram: tudo isso agora é feito na própria lista.',
+        ],
+      },
+      {
+        titulo: 'Lista mais limpa',
+        itens: [
+          'Cada linha mostra só a etapa e o que ela tem: prazo, responsável e o aviso de descrição nova.',
+          'O painel da etapa (clique nela) foi refeito: descrição, responsável, prazo e seção no mesmo lugar, nova sub-etapa, e os botões de mudar o nível e de excluir.',
+          'Excluir etapa agora é feito no próprio painel da etapa, com confirmação.',
+        ],
+      },
+    ],
+  },
+  {
     versao: 'v3.0.0-alpha.5',
     data: '2026-12-07',
     titulo: 'Aviso de versão nova e tela de novidades',

@@ -2,8 +2,8 @@
 // anexos, sugestões e a barra lateral (prioridade, prazo, responsáveis...).
 // Tudo fica em rascunho aqui até o "Salvar Tudo".
 
-import React, { useState, useEffect } from 'react';
-import { AlertTriangle, ArrowLeft, AlignLeft, CheckSquare, Circle, CheckCircle2, MessageSquare, Send, Calendar, ChevronDown, ChevronRight, MoreHorizontal, FileText, PenLine, ExternalLink, Network, Repeat, Merge, ArrowRightLeft, ListTree, Minus, Plus, Eye, EyeOff, Trash2, Bell, BellOff } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { AlertTriangle, ArrowLeft, AlignLeft, MessageSquare, Send, Calendar, ChevronDown, MoreHorizontal, FileText, PenLine, ExternalLink, Network, Repeat, Merge, ArrowRightLeft, Trash2, Bell, BellOff } from 'lucide-react';
 import { PRIORIDADES_BADGE, userColor, formatarData, hasPermission, autorRoleChips, renderTextWithLinks, GitHubIcon, ehLinkGithub } from '../constants.jsx';
 import { API, authFetch } from '../api.js';
 import DrawingThumbnail from './DrawingThumbnail.jsx';
@@ -12,10 +12,8 @@ import AttachmentsSection from './AttachmentsSection.jsx';
 import GithubPrSection from './GithubPrSection.jsx';
 import MergeCardDialog from './MergeCardDialog.jsx';
 import EnviarCardDialog from './EnviarCardDialog.jsx';
-import EtapasEditor from './EtapasEditor.jsx';
 import EtapasLista from './EtapasLista.jsx';
 import TempoSection from './TempoSection.jsx';
-import { usePreferencia } from '../preferencias.js';
 
 // Bloco da barra lateral: um rótulo pequeno e o conteúdo. Fica fora do
 // componente — definido dentro, ele remontaria os campos a cada tecla.
@@ -55,6 +53,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
   const [titulo, setTitulo] = useState(card?.titulo || '');
   const [desc, setDesc] = useState(card?.descricao || '');
   const [checklist, setChecklist] = useState(card?.checklist || []);
+  const [secoes, setSecoes] = useState(card?.secoes || []);  // títulos que agrupam as etapas
   const [prioridade, setPrioridade] = useState(card?.prioridade || 'Normal');
   const [comentarios, setComentarios] = useState(card?.comentarios || []);
   const [prazo, setPrazo] = useState(card?.prazo || '');
@@ -81,7 +80,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
   // diz se há alteração que se perderia ao sair. notas_nao_vista é marca de
   // leitura (abrir uma observação), não edição — fica de fora.
   const retrato = () => JSON.stringify({
-    titulo, desc, prioridade, comentarios, prazo, responsaveis, githubUrl, recorrente, recorrenciaDias,
+    titulo, desc, prioridade, comentarios, prazo, responsaveis, githubUrl, recorrente, recorrenciaDias, secoes,
     checklist: checklist.map(i => ({ ...i, notas_nao_vista: undefined })),
   });
   const [retratoInicial] = useState(retrato);  // tirado só na abertura
@@ -91,18 +90,14 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
   const [salvando, setSalvando] = useState(false);
 
   // ---------------------------------------------------- estado da tela (campos, menus abertos)
-  const [novaSubtarefa, setNovaSubtarefa] = useState('');  // campo "nova etapa" do layout antigo
   const [novoComentario, setNovoComentario] = useState('');
   const [prioridadeAberto, setPrioridadeAberto] = useState(false);  // menu de prioridade
   const [githubMenuAberto, setGithubMenuAberto] = useState(false);  // editar link do GitHub
   const [githubUrlTemp, setGithubUrlTemp] = useState('');
   const [mergeAberto, setMergeAberto] = useState(false);  // diálogo de fundir cards
   const [enviarAberto, setEnviarAberto] = useState(false);  // diálogo de clonar/transferir pra outro painel
-  const [organizando, setOrganizando] = useState(false);  // modo EtapasEditor ligado
-  // Layout novo das etapas em teste: o antigo continua a um clique.
-  const [layoutEtapas, setLayoutEtapas] = usePreferencia('kyndo_etapas_layout', 'novo');
 
-  // Etapas minimizadas ficam no navegador de cada pessoa, por card: é
+  // Etapas e seções minimizadas ficam no navegador de cada pessoa, por card: é
   // preferência de leitura, não dado do card — não faz sentido a minimização
   // de um vazar pro outro nem ocupar tabela no servidor.
   const chaveColapso = card?.id ? `kyndo_etapas_colapsadas_${card.id}` : null;
@@ -137,7 +132,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
     });
   };
 
-  // minimiza/expande uma etapa (só guarda as minimizadas)
+  // minimiza/expande uma etapa ou seção (só guarda as minimizadas)
   const alternarColapso = (itemId) => {
     setColapsadas(prev => {
       const proximo = { ...prev, [itemId]: !prev[itemId] };
@@ -149,23 +144,19 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
     });
   };
 
-  // "Minimizar todas" / "Expandir todas"
+  // "Minimizar tudo" (seções e etapas com sub-etapas) / "Expandir tudo"
   const definirColapsoDeTodas = (colapsar) => {
     const proximo = colapsar
-      ? Object.fromEntries(checklist.filter(i => (i.subetapas || []).length > 0).map(i => [i.id, true]))
+      ? Object.fromEntries([
+          ...secoes.map(s => s.id),
+          ...checklist.filter(i => (i.subetapas || []).length > 0).map(i => i.id),
+        ].map(id => [id, true]))
       : {};
     setColapsadas(proximo);
     try {
       if (chaveColapso) localStorage.setItem(chaveColapso, JSON.stringify(proximo));
     } catch { /* idem */ }
   };
-  // edição inline das etapas no layout antigo
-  const [editingItemId, setEditingItemId] = useState(null);
-  const [editingItemText, setEditingItemText] = useState('');
-  const [expandedItemId, setExpandedItemId] = useState(null);  // etapa com observações abertas
-  const [editingSubItemId, setEditingSubItemId] = useState(null);
-  const [editingSubItemText, setEditingSubItemText] = useState('');
-  const [novaSubetapa, setNovaSubetapa] = useState('');
   // notas e desenhos ligados a este card
   const [linkedNotes, setLinkedNotes] = useState([]);
   const [linkedDrawings, setLinkedDrawings] = useState([]);
@@ -226,43 +217,10 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
 
   // id único gerado no navegador (etapas e comentários novos)
   const novoId = (prefixo) => `${prefixo}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  const addSubtarefa = () => { if (!novaSubtarefa.trim() || !canManageEtapas) return; setChecklist([...checklist, { id: novoId('sub'), texto: novaSubtarefa, concluido: false, criador: user.nome }]); setNovaSubtarefa(''); };
   const addComentario = () => { if (!novoComentario.trim()) return; const dataAtual = new Date().toLocaleDateString('pt-BR', { hour: '2-digit', minute: '2-digit' }); setComentarios([...comentarios, { id: novoId('msg'), autor: user.nome, texto: novoComentario, data: dataAtual }]); setNovoComentario(''); };
 
-  const temSubetapas = checklist.some(i => (i.subetapas || []).length > 0);
-
-  // ---------------------------------------------------- etapas visíveis e progresso
-  // Uma etapa concluída sai inteira; uma etapa em aberto fica, mas perde as
-  // sub-etapas já feitas. No modo Editar nada é ocultado — não se organiza o
-  // que não está na tela. A porcentagem segue contando tudo, oculto incluído,
-  // porque ela é progresso real, não o que está visível.
-  const ocultando = ocultarConcluidas && !organizando;
-  const checklistVisivel = ocultando
-    ? checklist
-        .filter(i => !i.concluido)
-        .map(i => ({ ...i, subetapas: (i.subetapas || []).filter(s => !s.concluido) }))
-    : checklist;
-
-  const ocultasEtapas = checklist.filter(i => i.concluido).length;
-  const ocultasSubetapas = checklist
-    .filter(i => !i.concluido)
-    .reduce((acc, i) => acc + (i.subetapas || []).filter(s => s.concluido).length, 0);
-  const totalOcultas = ocultasEtapas + ocultasSubetapas;
-
-  // Abre/fecha o painel de observações da etapa e, ao abrir, marca a
-  // observação como vista. Extraído porque tanto o chevron quanto o losango
-  // de "tem observação" disparam a mesma coisa.
-  const alternarObservacoes = (item) => {
-    const abrindo = expandedItemId !== item.id;
-    setExpandedItemId(abrindo ? item.id : null);
-    setNovaSubetapa('');
-    if (abrindo && item.notas_nao_vista && card?.id) {
-      authFetch(`${API}/cards/${card.id}/items/${item.id}/seen`, { method: 'POST' });
-      setChecklist(cl => cl.map(i => i.id === item.id ? { ...i, notas_nao_vista: false } : i));
-    }
-  };
-
-  // % concluído: cada etapa vale 1; com sub-etapas, vale a fração delas feita
+  // ---------------------------------------------------- progresso das etapas
+  // % concluído (seções não contam: são só títulos): cada etapa vale 1; com sub-etapas, vale a fração delas feita
   const percentual = checklist.length > 0 ? Math.round(
     checklist.reduce((acc, item) => {
       const subs = item.subetapas || [];
@@ -275,7 +233,7 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
   const salvar = async () => {
     setSalvando(true);
     try {
-      return await onSave({ ...card, titulo, descricao: desc, checklist, prioridade, comentarios, prazo, autor: card?.autor || user.nome, responsaveis, github_url: githubUrl, recorrente, recorrencia_dias: recorrente ? recorrenciaDias : null });
+      return await onSave({ ...card, titulo, descricao: desc, checklist, secoes, prioridade, comentarios, prazo, autor: card?.autor || user.nome, responsaveis, github_url: githubUrl, recorrente, recorrencia_dias: recorrente ? recorrenciaDias : null });
     } finally {
       setSalvando(false);
     }
@@ -561,199 +519,16 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
               )}
             </div>
 
-            {/* ----- etapas: layout novo (EtapasLista) ----- */}
-            {mostrarEtapas && layoutEtapas === 'novo' && !organizando && (
+            {/* ----- etapas (com seções) ----- */}
+            {mostrarEtapas && (
               <div className={PAINEL}>
                 <EtapasLista
-                  card={card} checklist={checklist} setChecklist={setChecklist} user={user}
+                  card={card} checklist={checklist} setChecklist={setChecklist} secoes={secoes} setSecoes={setSecoes} user={user}
                   pessoas={[...new Set([...responsaveis, ...(allUsers || []).map(u => u.nome).sort((a, b) => a.localeCompare(b, 'pt-BR'))])]}
                   canManage={canManageEtapas} canComplete={canCompleteEtapas} novoId={novoId} percentual={percentual}
                   colapsadas={colapsadas} alternarColapso={alternarColapso} definirColapsoDeTodas={definirColapsoDeTodas}
                   ocultarConcluidas={ocultarConcluidas} alternarOcultarConcluidas={alternarOcultarConcluidas}
-                  onEditar={() => setOrganizando(true)} onLayoutAntigo={() => setLayoutEtapas('antigo')}
                 />
-              </div>
-            )}
-
-            {/* ----- etapas: layout antigo, ou o modo Organizar (EtapasEditor) ----- */}
-            {mostrarEtapas && (layoutEtapas !== 'novo' || organizando) && (
-              <div className={`${PAINEL} space-y-4`}>
-                {/* cabeçalho: botões de exibição, Editar e % */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-slate-300 font-bold text-sm shrink-0"><CheckSquare size={16}/> Etapas</div>
-                  <div className="flex items-center gap-1 min-w-0">
-                    {!organizando && (
-                      <button onClick={() => setLayoutEtapas('novo')} title="Experimentar o layout novo das etapas"
-                        className="px-2 py-1 rounded-lg text-[10px] font-bold text-emerald-400 hover:bg-slate-800 transition-colors">
-                        Testar layout novo
-                      </button>
-                    )}
-                    {!organizando && checklist.some(i => i.concluido || (i.subetapas || []).some(s => s.concluido)) && (
-                      <button onClick={alternarOcultarConcluidas}
-                        title={ocultarConcluidas ? 'Mostrar etapas concluídas' : 'Ocultar etapas concluídas'}
-                        className={`p-1 rounded-lg transition-colors ${ocultarConcluidas ? 'text-emerald-400 bg-emerald-500/10' : 'text-slate-500 hover:text-slate-200 hover:bg-slate-800'}`}>
-                        {ocultarConcluidas ? <EyeOff size={13}/> : <Eye size={13}/>}
-                      </button>
-                    )}
-                    {temSubetapas && !organizando && (
-                      <>
-                        <button onClick={() => definirColapsoDeTodas(true)} title="Minimizar todas"
-                          className="p-1 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-slate-800 transition-colors">
-                          <Minus size={13}/>
-                        </button>
-                        <button onClick={() => definirColapsoDeTodas(false)} title="Expandir todas"
-                          className="p-1 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-slate-800 transition-colors">
-                          <Plus size={13}/>
-                        </button>
-                      </>
-                    )}
-                    {canManageEtapas && !organizando && checklist.length > 0 && (
-                      <button onClick={() => setOrganizando(true)} title="Reordenar, indentar, renomear e excluir etapas"
-                        className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold text-slate-400 hover:text-emerald-400 hover:bg-slate-800 transition-colors">
-                        <ListTree size={13}/> Editar
-                      </button>
-                    )}
-                    {checklist.length > 0 && <span className="text-sm font-bold text-slate-400 ml-1 shrink-0">{percentual}%</span>}
-                  </div>
-                </div>
-                {checklist.length > 0 && <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div className={`h-full transition-all duration-300 ${percentual === 100 ? 'bg-emerald-500' : 'bg-teal-500'}`} style={{ width: `${percentual}%` }}/></div>}
-                {/* modo Organizar, ou a lista antiga de etapas */}
-                {organizando ? (
-                  <EtapasEditor
-                    checklist={checklist}
-                    novoId={novoId}
-                    usuario={user.nome}
-                    onCancelar={() => setOrganizando(false)}
-                    onAplicar={nova => { setChecklist(nova); setOrganizando(false); }}
-                  />
-                ) : (
-                <div className="space-y-1">
-                  {checklistVisivel.map(item => {
-                    // `item` pode estar filtrado (sub-etapas concluídas
-                    // removidas). O contador da linha minimizada tem que sair
-                    // do item COMPLETO, senão ele mostra "0/3" pra uma etapa
-                    // que na verdade tem 2 de 5 prontas.
-                    const itemCompleto = checklist.find(i => i.id === item.id) || item;
-                    const subetapas = item.subetapas || [];
-                    const subetapasTotais = itemCompleto.subetapas || [];
-                    const isExpanded = expandedItemId === item.id;
-                    const colapsada = !!colapsadas[item.id];
-                    const concluidasSub = subetapasTotais.filter(s => s.concluido).length;
-                    const temObservacao = !!(item.notas || '').trim();
-                    return (
-                      <div key={item.id} id={`etapa-${item.id}`} className="mb-1">
-                        <div className="flex items-center gap-2 group/item">
-                          {/* Dobrar as filhas. Só aparece quando existem — e é
-                              separado do chevron da direita, que abre as
-                              observações, pra não virar dois botões iguais. */}
-                          {subetapas.length > 0 ? (
-                            <button onClick={() => alternarColapso(item.id)}
-                              title={colapsada ? 'Expandir sub-etapas' : 'Minimizar sub-etapas'}
-                              className="shrink-0 -ml-1 p-0.5 text-slate-500 hover:text-emerald-400 transition-colors">
-                              {colapsada ? <ChevronRight size={13}/> : <ChevronDown size={13}/>}
-                            </button>
-                          ) : (
-                            <span className="shrink-0 -ml-1 w-[21px]"/>
-                          )}
-                          {/* concluir a etapa conclui as sub-etapas junto */}
-                          <button disabled={!canCompleteEtapas} onClick={() => { const nowDone = !item.concluido; setChecklist(checklist.map(i => i.id === item.id ? { ...i, concluido: nowDone, concluidoPor: nowDone ? user.nome : null, subetapas: nowDone ? (i.subetapas||[]).map(s => ({...s, concluido: true, concluidoPor: user.nome})) : (i.subetapas||[]) } : i)); }} className={`${!canCompleteEtapas ? 'cursor-default' : 'cursor-pointer hover:scale-110 transition-transform'} shrink-0`}>
-                            {item.concluido ? <CheckCircle2 size={16} className="text-emerald-500"/> : <Circle size={16} className="text-slate-600"/>}
-                          </button>
-                          {/* texto: clicar renomeia (quem gerencia etapas) */}
-                          {canManageEtapas && editingItemId === item.id ? (
-                            <input value={editingItemText} onChange={e => setEditingItemText(e.target.value)} onBlur={() => { if (editingItemText.trim()) setChecklist(checklist.map(i => i.id === item.id ? {...i, texto: editingItemText.trim()} : i)); setEditingItemId(null); }} onKeyDown={e => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') setEditingItemId(null); }} className="flex-1 min-w-0 text-sm border-b-2 border-emerald-400 outline-none bg-transparent text-slate-200 py-0.5" autoFocus/>
-                          ) : (
-                            <span className={`flex-1 min-w-0 text-sm ${item.concluido ? 'text-slate-500 line-through' : 'text-slate-200'} ${canManageEtapas ? 'cursor-pointer hover:text-emerald-400' : ''}`} onClick={() => { if (canManageEtapas) { setEditingItemId(item.id); setEditingItemText(item.texto); } }}>{item.texto}</span>
-                          )}
-                          <div className="flex items-center gap-1 shrink-0">
-                            {/* Escondeu as filhas: mostra quantas e quantas
-                                estão prontas, senão minimizar cega você. */}
-                            {colapsada && (
-                              <button onClick={() => alternarColapso(item.id)} title="Expandir sub-etapas"
-                                className="text-[10px] font-bold px-1.5 py-0.5 rounded-full whitespace-nowrap bg-slate-800 text-slate-400 hover:text-emerald-400 transition-colors">
-                                {concluidasSub}/{subetapasTotais.length}
-                              </button>
-                            )}
-                            {item.concluido && item.concluidoPor && item.concluidoPor === item.criador
-                              ? <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full whitespace-nowrap ring-1 ring-emerald-400 ${userColor(item.concluidoPor)}`}>✓ {item.concluidoPor}</span>
-                              : <>{item.criador && <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full whitespace-nowrap ${userColor(item.criador)}`}>{item.criador}</span>}{item.concluido && item.concluidoPor && <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full whitespace-nowrap ring-1 ring-emerald-400 ${userColor(item.concluidoPor)}`}>✓ {item.concluidoPor}</span>}</>}
-                            {/* Excluir vive só no modo Editar: aqui um X ao
-                                lado da caixa de concluir é clique errado
-                                fácil de dar, e etapa apagada não volta. */}
-                            {temObservacao && (
-                              <button onClick={() => alternarObservacoes(item)}
-                                title="Esta etapa tem observações"
-                                className={`text-[11px] leading-none px-0.5 transition-colors ${isExpanded ? 'text-amber-300' : 'text-amber-400 hover:text-amber-300'}`}>
-                                ◆
-                              </button>
-                            )}
-                            <button onClick={() => alternarObservacoes(item)} className="relative p-0.5 text-slate-500 hover:text-emerald-400 transition-colors">
-                              {item.notas_nao_vista && !isExpanded && (
-                                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-red-500 rounded-full ring-1 ring-slate-900 animate-pulse" title="Nova observação nesta etapa"/>
-                              )}
-                              {isExpanded ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
-                            </button>
-                          </div>
-                        </div>
-                        {/* painel de observações da etapa + nova sub-etapa */}
-                        {isExpanded && (
-                          <div className="ml-7 mt-1 mb-2 pl-3 border-l-2 border-emerald-700 space-y-2">
-                            <textarea value={item.notas || ''} onChange={e => setChecklist(checklist.map(i => i.id === item.id ? {...i, notas: e.target.value} : i))} disabled={!canManageEtapas} placeholder={canManageEtapas ? 'Observações...' : 'Sem observações.'} className="w-full h-20 p-2 bg-slate-800 text-slate-100 rounded-lg border border-slate-700 outline-none focus:border-emerald-500 text-sm resize-none"/>
-                            {canManageEtapas && (
-                              <div className="flex gap-2">
-                                <input value={novaSubetapa} onChange={e => setNovaSubetapa(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && novaSubetapa.trim()) { setChecklist(checklist.map(i => i.id === item.id ? {...i, subetapas: [...(i.subetapas||[]), {id: novoId('sub'), texto: novaSubetapa.trim(), concluido: false, criador: user.nome}]} : i)); setNovaSubetapa(''); } }} className="flex-1 p-1.5 bg-slate-800 text-slate-100 border border-slate-700 rounded text-xs outline-none focus:border-emerald-400" placeholder="Adicionar sub-etapa..."/>
-                                <button onClick={() => { if (!novaSubetapa.trim()) return; setChecklist(checklist.map(i => i.id === item.id ? {...i, subetapas: [...(i.subetapas||[]), {id: novoId('sub'), texto: novaSubetapa.trim(), concluido: false, criador: user.nome}]} : i)); setNovaSubetapa(''); }} className="px-3 py-1.5 bg-emerald-600 text-white rounded text-xs font-bold">Add</button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                        {/* sub-etapas (escondidas se a etapa está minimizada) */}
-                        {subetapas.length > 0 && !colapsada && (
-                          <div className="ml-7 pl-3 mt-1 border-l-2 border-slate-700 space-y-1">
-                            {subetapas.map(sub => (
-                              <div key={sub.id} className="flex items-center gap-2 group/sub">
-                                <button disabled={!canCompleteEtapas} onClick={() => setChecklist(checklist.map(i => i.id === item.id ? {...i, subetapas: (i.subetapas||[]).map(s => s.id === sub.id ? {...s, concluido: !s.concluido, concluidoPor: !s.concluido ? user.nome : null} : s)} : i))} className={`shrink-0 ${!canCompleteEtapas ? 'cursor-default' : 'cursor-pointer hover:scale-110 transition-transform'}`}>
-                                  {sub.concluido ? <CheckCircle2 size={16} className="text-emerald-500"/> : <Circle size={16} className="text-slate-600"/>}
-                                </button>
-                                {canManageEtapas && editingSubItemId === sub.id ? (
-                                  <input value={editingSubItemText} onChange={e => setEditingSubItemText(e.target.value)} onBlur={() => { if (editingSubItemText.trim()) setChecklist(checklist.map(i => i.id === item.id ? {...i, subetapas: (i.subetapas||[]).map(s => s.id === sub.id ? {...s, texto: editingSubItemText.trim()} : s)} : i)); setEditingSubItemId(null); }} onKeyDown={e => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') setEditingSubItemId(null); }} className="flex-1 min-w-0 text-sm border-b border-emerald-400 outline-none bg-transparent text-slate-200 py-0.5" autoFocus/>
-                                ) : (
-                                  <span className={`flex-1 min-w-0 text-sm ${sub.concluido ? 'text-slate-500 line-through' : 'text-slate-300'} ${canManageEtapas ? 'cursor-pointer hover:text-emerald-400' : ''}`} onClick={() => { if (canManageEtapas) { setEditingSubItemId(sub.id); setEditingSubItemText(sub.texto); } }}>{sub.texto}</span>
-                                )}
-                                <div className="flex items-center gap-1 shrink-0">
-                                  {sub.concluido && sub.concluidoPor && sub.concluidoPor === sub.criador
-                                    ? <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full whitespace-nowrap ring-1 ring-emerald-400 ${userColor(sub.concluidoPor)}`}>✓ {sub.concluidoPor}</span>
-                                    : <>{sub.criador && <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full whitespace-nowrap ${userColor(sub.criador)}`}>{sub.criador}</span>}{sub.concluido && sub.concluidoPor && <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full whitespace-nowrap ring-1 ring-emerald-400 ${userColor(sub.concluidoPor)}`}>✓ {sub.concluidoPor}</span>}</>}
-                                  {/* Idem: sub-etapa também só se exclui no modo Editar. */}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                  {/* Estado escondido tem que se anunciar, senão você olha uma
-                      lista curta e acha que perdeu etapa. */}
-                  {ocultando && totalOcultas > 0 && (
-                    <button onClick={alternarOcultarConcluidas}
-                      className="w-full flex items-center justify-center gap-1.5 mt-2 py-1.5 rounded-lg text-[10px] font-bold text-slate-500 hover:text-emerald-400 hover:bg-slate-800/60 transition-colors">
-                      <Eye size={12}/>
-                      {ocultasEtapas > 0 && `${ocultasEtapas} etapa${ocultasEtapas !== 1 ? 's' : ''}`}
-                      {ocultasEtapas > 0 && ocultasSubetapas > 0 && ' e '}
-                      {ocultasSubetapas > 0 && `${ocultasSubetapas} sub-etapa${ocultasSubetapas !== 1 ? 's' : ''}`}
-                      {' '}concluída{totalOcultas !== 1 ? 's' : ''} oculta{totalOcultas !== 1 ? 's' : ''} · mostrar
-                    </button>
-                  )}
-                </div>
-                )}
-                {/* adicionar etapa (layout antigo) */}
-                {canManageEtapas && !organizando && (
-                  <div className="flex flex-row items-center gap-2 pt-2 w-full">
-                    <input value={novaSubtarefa} onChange={e => setNovaSubtarefa(e.target.value)} onKeyDown={e => e.key === 'Enter' && addSubtarefa()} className="flex-grow min-w-0 p-2 bg-slate-800 text-slate-100 border border-slate-700 rounded-lg text-sm outline-none focus:border-emerald-400" placeholder="Adicionar etapa..."/>
-                    <button onClick={addSubtarefa} className="shrink-0 px-4 py-2 bg-emerald-600 text-white rounded-lg text-xs font-bold shadow-md">Add</button>
-                  </div>
-                )}
               </div>
             )}
 
@@ -811,9 +586,12 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
                   user={user}
                   canDecide={canDecideSugestoes}
                   onNavigateToCard={(id) => sairOu(() => onNavigateToCard(id))}
-                  // abre a etapa citada e rola até ela
+                  // rola até a etapa citada, abrindo antes a seção e a etapa-mãe
+                  // se estiverem minimizadas (senão ela nem está na tela)
                   onNavigateToEtapa={(itemId) => {
-                    setExpandedItemId(itemId);
+                    const mae = checklist.find(i => (i.subetapas || []).some(s => s.id === itemId));
+                    const etapa = checklist.find(i => i.id === itemId) || mae;
+                    for (const id of [etapa?.secao, mae?.id]) if (id && colapsadas[id]) alternarColapso(id);
                     setTimeout(() => document.getElementById(`etapa-${itemId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
                   }}
                 />

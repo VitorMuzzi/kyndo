@@ -17,12 +17,30 @@ from lixeira import linha_para_dict
 CONFIRMACAO = "CONFIRMO"
 
 # linha que separa o bloco da fusão na descrição do destino
+def _remap_secoes(origem_secoes, destino_secoes):
+    """Seções da origem vão pro fim das do destino; id repetido ganha um novo
+    (as etapas da origem são reapontadas). Devolve (seções, {id_antigo: id_novo})."""
+    usados = {s.get("id") for s in destino_secoes or [] if isinstance(s, dict)}
+    resultado, remap = [], {}
+    for s in origem_secoes or []:
+        if not isinstance(s, dict):
+            continue
+        nova = dict(s)
+        while nova.get("id") in usados:
+            nova["id"] = f"sec-{uuid.uuid4().hex[:10]}"  # curto: id de seção tem teto (audit._ID_SECAO)
+        if nova["id"] != s.get("id"):
+            remap[s.get("id")] = nova["id"]
+        usados.add(nova["id"])
+        resultado.append(nova)
+    return resultado, remap
+
+
 SEPARADOR = "─" * 24
 
 # Campos do destino que a fusão pode mexer — fotografados antes e depois pra
 # que desfazer a fusão devolva o destino exatamente como era.
 CAMPOS_DESTINO = (
-    "descricao", "prazo", "github_url", "checklist", "comentarios", "responsaveis",
+    "descricao", "prazo", "github_url", "checklist", "secoes", "comentarios", "responsaveis",
     "recorrente", "recorrencia_dias", "recorrencia_coluna_reset", "recorrencia_proximo_reset",
 )
 
@@ -178,7 +196,12 @@ def fundir_cards(db, origem: CardDB, destino: CardDB, usuario: str):
 
     # --- coleções JSON do próprio card
     checklist_origem, remap = _remap_checklist(origem.checklist, destino.checklist)
+    secoes_origem, remap_secoes = _remap_secoes(origem.secoes, destino.secoes)
+    for item in checklist_origem:
+        if item.get("secao"):
+            item["secao"] = remap_secoes.get(item["secao"], item["secao"])
     destino.checklist = list(destino.checklist or []) + checklist_origem
+    destino.secoes = list(destino.secoes or []) + secoes_origem
 
     comentarios_origem = _remap_comentarios(origem.comentarios, destino.comentarios)
     destino.comentarios = list(destino.comentarios or []) + comentarios_origem

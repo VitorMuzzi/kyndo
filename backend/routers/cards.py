@@ -16,7 +16,8 @@ from database import get_db
 from models import CardDB, CardSeenDB, CardSeguidorDB, ColumnDB, ItemSeenDB, SuggestionDB, TimeEntryDB, UserDB
 from schemas import CardMergeRequest, CardReorderItem, CardSchema
 from security import get_current_user
-from audit import _mk_log, carimbar_autoria_checklist, log_card_created, log_card_deleted, process_card_update
+from audit import (_mk_log, carimbar_autoria_checklist, log_card_created, log_card_deleted, process_card_update,
+                   sanitize_secoes)
 from card_merge import CONFIRMACAO, confirmacao_valida, fundir_cards
 from lixeira import excluir_card
 import notificacoes
@@ -122,6 +123,10 @@ def _revert_unauthorized_fields(db, db_card, card, current_user):
         can_manage="gerenciar_etapas" in perms, can_complete="concluir_etapas" in perms,
     )
 
+    # seções das etapas: só quem gerencia etapas (None = ficam as gravadas)
+    if "gerenciar_etapas" not in perms:
+        card.secoes = None
+
     # recorrência também é coisa de gerenciar_etapas
     if (bool(db_card.recorrente) != card.recorrente or db_card.recorrencia_dias != card.recorrencia_dias) and "gerenciar_etapas" not in perms:
         card.recorrente = bool(db_card.recorrente)
@@ -158,7 +163,8 @@ def _serialize_card(c: CardDB, visto_versao, item_seen_map, sugestoes_pendentes=
     return {
         "id": c.id, "titulo": c.titulo, "descricao": c.descricao, "status": c.status,
         "prioridade": c.prioridade, "autor": c.autor, "prazo": c.prazo,
-        "data_criacao": c.data_criacao, "checklist": _annotate_checklist(c.checklist, item_seen_map), "comentarios": c.comentarios,
+        "data_criacao": c.data_criacao, "checklist": _annotate_checklist(c.checklist, item_seen_map), "secoes": c.secoes or [],
+        "comentarios": c.comentarios,
         "responsaveis": c.responsaveis, "github_url": c.github_url, "ordem": c.ordem,
         "updated_em": c.updated_em,
         "alteracoes_nao_vistas": alteracoes_nao_vistas,
@@ -286,6 +292,11 @@ def create_card(card: CardSchema, db: Session = Depends(get_db), current_user: U
     prioridade = card.prioridade if "editar_prioridade" in perms else "Normal"
     prazo = card.prazo if "editar_prazo" in perms else ""
     checklist = card.checklist if "gerenciar_etapas" in perms else []
+    secoes = sanitize_secoes(card.secoes) if "gerenciar_etapas" in perms else []
+    ids_secoes = {s["id"] for s in secoes}
+    # etapa apontando pra seção que não veio junto fica sem seção
+    checklist = [{k: v for k, v in i.items() if k != "secao" or v in ids_secoes} if isinstance(i, dict) else i
+                 for i in checklist]
     github_url = validar_github_url(card.github_url) if "editar_card" in perms else ""
     novo = CardDB(
         id=f"card-{uuid.uuid4().hex[:8]}",
@@ -298,6 +309,7 @@ def create_card(card: CardSchema, db: Session = Depends(get_db), current_user: U
         prazo=prazo,
         data_criacao=data_atual,
         checklist=carimbar_autoria_checklist(checklist, None, current_user.nome),
+        secoes=secoes,
         comentarios=_carimbar_comentarios(None, card.comentarios, current_user.nome),
         responsaveis=responsaveis,
         github_url=github_url or None,
@@ -358,6 +370,7 @@ def update_card(card_id: str, card: CardSchema, db: Session = Depends(get_db), c
         db_card.prioridade = card.prioridade
         db_card.prazo = card.prazo
         db_card.checklist = sanitized_checklist
+        db_card.secoes = card.secoes  # já limpas por process_card_update
         db_card.comentarios = card.comentarios
         # O fallback usa o autor GUARDADO, não o do payload: com `responsaveis`
         # vazio, confiar no `autor` do cliente deixava qualquer um se colocar
