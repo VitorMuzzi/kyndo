@@ -23,6 +23,33 @@
 // é a mais nova).
 export const NOVIDADES = [
   {
+    versao: 'v3.0.0-alpha.8',
+    data: '2026-12-09',
+    titulo: 'Sair do painel e passar a posse',
+    resumo: 'Agora dá para sair de um painel por conta própria, e o dono pode passar o painel para outra pessoa.',
+    secoes: [
+      {
+        titulo: 'Sair do painel',
+        itens: [
+          'Clique com o botão direito no ícone do painel, na barra da esquerda, e escolha "Sair do painel". Também dá em Administração → Minha conta.',
+          'Sua conta e os outros painéis continuam. Você deixa de ver os cards daquele painel e perde os cargos dele.',
+          'Se o cronômetro estiver ligado no painel, ele é parado.',
+          'Quem administra o painel pode trazer você de volta pelo log por 30 dias, com os mesmos cargos.',
+          'O dono não sai do próprio painel: antes, passa a posse para outra pessoa.',
+        ],
+      },
+      {
+        titulo: 'Passar a posse',
+        itens: [
+          'O dono escolhe uma pessoa do painel em Administração → Painel e confirma com a própria senha.',
+          'Quem recebe vira dono, ganha o cargo Superadmin e é avisado no sininho.',
+          'Quem passou continua no painel com os cargos que tinha e pode sair depois, se quiser.',
+          'A troca fica registrada no log de auditoria.',
+        ],
+      },
+    ],
+  },
+  {
     versao: 'v3.0.0-alpha.7',
     data: '2026-12-09',
     titulo: 'Backup diário',

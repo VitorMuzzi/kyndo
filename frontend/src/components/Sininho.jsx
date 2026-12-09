@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRightLeft, Bell, Calendar, CheckCircle2, CheckCheck, Clock, FileText, Flag, Lightbulb, MessageSquare,
-  Paperclip, PlusSquare, Sparkles, Timer, UserPlus,
+  Crown, Paperclip, PlusSquare, Sparkles, Timer, UserPlus,
 } from 'lucide-react';
 import { API, abrirPainel as irParaPainel, authFetch } from '../api.js';
 import { NOVIDADES } from '../novidades.js';
@@ -15,7 +15,7 @@ const ICONE = {
   comentario: MessageSquare, responsavel: UserPlus, prioridade: Flag, prazo_alterado: Calendar, prazo: Calendar,
   coluna: ArrowRightLeft, concluido: CheckCircle2, etapa: CheckCircle2, anexo: Paperclip, card_criado: PlusSquare,
   sugestao: Lightbulb, sugestao_decidida: Lightbulb, parado: Clock, cronometro: Timer,
-  relatorio_recebido: FileText, relatorio_resposta: FileText,
+  relatorio_recebido: FileText, relatorio_resposta: FileText, painel: Crown,
 };
 
 // "agora", "há 5 min", "há 3 h", "ontem", senão a data

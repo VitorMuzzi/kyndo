@@ -1,9 +1,12 @@
 """Painéis e conta: listar os painéis da pessoa, criar um painel novo, mudar
-nome/cor do painel aberto e trocar a própria senha sem estar em painel nenhum.
+nome/cor do painel aberto, passar a posse dele, sair dele e trocar a própria
+senha sem estar em painel nenhum.
 
-Rotas: GET/POST /paineis, PUT/DELETE /painel, PUT /conta/senha."""
+Rotas: GET/POST /paineis, PUT/DELETE /painel, POST /painel/posse,
+POST /painel/sair, PUT /conta/senha."""
 import logging
 import re
+from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -12,9 +15,10 @@ from sqlalchemy.orm import Session
 
 from audit import _mk_log
 from database import PAINEL_PRINCIPAL, get_db, get_db_central
-from membros import painel_da_sessao
-from models import MembroPainelDB, PainelDB, PedidoSenhaDB, TokenSenhaDB, UserDB
-from paineis import NOME_MAXIMO, criar_painel, excluir_painel
+from lixeira import excluir_usuario
+from membros import membro, membros_q, painel_da_sessao
+from models import MembroPainelDB, PainelDB, PedidoSenhaDB, TimeEntryDB, RoleDB, TokenSenhaDB, UserDB, UserRoleDB
+from paineis import CARGO_SUPERADMIN, NOME_MAXIMO, criar_painel, excluir_painel
 from rbac import is_superadmin
 from security import create_access_token, definir_senha, get_conta, get_current_user, validar_senha_nova, verify_password
 import notificacoes
@@ -119,6 +123,60 @@ def apagar_painel(body: ExclusaoDoPainel, db: Session = Depends(get_db), current
     db.close()  # solta a conexão deste painel antes de mover o arquivo
     excluir_painel(painel_id)
     return {"msg": "excluído"}
+
+
+class NovaPosse(BaseModel):
+    user_id: str
+    senha: str = ""
+
+
+# o dono passa o painel aberto para outra pessoa dele. Pede a senha (sessão
+# esquecida aberta não basta para entregar o painel). Quem recebe ganha o
+# cargo Superadmin; quem passou continua no painel com os cargos que tinha.
+@router.post("/painel/posse")
+def passar_posse(body: NovaPosse, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
+    painel = db.query(PainelDB).filter(PainelDB.id == painel_da_sessao(db)).first()
+    if painel.dono_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Só o dono do painel pode passar a posse.")
+    novo = membro(db, body.user_id)
+    if novo is None:
+        raise HTTPException(status_code=404, detail="Essa pessoa não participa deste painel.")
+    if novo.id == current_user.id:
+        raise HTTPException(status_code=400, detail="Você já é o dono deste painel.")
+    if not body.senha or not verify_password(body.senha, current_user.senha):
+        raise HTTPException(status_code=400, detail="Senha incorreta.")
+    cargo = db.query(RoleDB).filter(RoleDB.protegido == True).first()  # noqa: E712
+    cargo_id = cargo.id if cargo else CARGO_SUPERADMIN
+    if not db.query(UserRoleDB).filter(UserRoleDB.user_id == novo.id, UserRoleDB.role_id == cargo_id).first():
+        db.add(UserRoleDB(user_id=novo.id, role_id=cargo_id))
+    painel.dono_id = novo.id
+    _mk_log(db, None, None, current_user.nome, "posse_transferida", alvo_tipo="painel", alvo_id=painel.id,
+            valor_antigo=current_user.nome, valor_novo=novo.nome)
+    notificacoes.registrar(db, novo, "painel", f"{current_user.nome} passou para você a posse do painel {painel.nome}",
+                           ["Agora você é o dono do painel e tem o cargo Superadmin dele."], ator=current_user)
+    db.commit()
+    logger.info("Posse do painel %s passada de %s para %s", painel.id, current_user.nome, novo.nome)
+    return {"id": painel.id, "dono_id": painel.dono_id, "dono": novo.nome}
+
+
+# a própria pessoa sai do painel aberto. Vai para a lixeira como "tirar do
+# painel" (quem administra traz de volta pelo log em 30 dias); a conta continua.
+@router.post("/painel/sair")
+def sair_do_painel(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
+    painel = db.query(PainelDB).filter(PainelDB.id == painel_da_sessao(db)).first()
+    if painel.dono_id == current_user.id:
+        raise HTTPException(status_code=400, detail="Você é o dono deste painel: passe a posse para outra pessoa antes de sair.")
+    if is_superadmin(db, current_user) and sum(1 for u in membros_q(db).all() if is_superadmin(db, u)) <= 1:
+        raise HTTPException(status_code=400, detail="Você é o único Superadmin deste painel: dê o cargo a outra pessoa antes de sair.")
+    # cronômetro ligado aqui não fica rodando num painel que a pessoa nem enxerga mais
+    from routers.tempo import parar_ou_desligar  # import tardio: tempo importa muita coisa
+    for entry in db.query(TimeEntryDB).filter(TimeEntryDB.user_id == current_user.id, TimeEntryDB.fim == None).all():  # noqa: E711
+        parar_ou_desligar(db, entry, datetime.now())
+    lixeira_id = excluir_usuario(db, current_user, current_user.nome)
+    _mk_log(db, None, None, current_user.nome, "usuario_saiu", alvo_tipo="usuario", alvo_id=current_user.id,
+            lixeira_id=lixeira_id, reversao={"lixeira_id": lixeira_id})
+    db.commit()
+    return {"msg": "saiu", "paineis": paineis_de(db, current_user)}
 
 
 class SenhaDaConta(BaseModel):

@@ -68,6 +68,8 @@ const ACAO_LABELS = {
   usuario_criado: 'criou o usuário',
   usuario_excluido: 'tirou do painel',
   usuario_restaurado: 'trouxe de volta ao painel',
+  usuario_saiu: 'saiu do painel',
+  posse_transferida: 'passou a posse do painel',
   membro_adicionado: 'adicionou ao painel',
   painel_renomeado: 'renomeou o painel para',
   usuario_renomeado: 'renomeou o usuário',

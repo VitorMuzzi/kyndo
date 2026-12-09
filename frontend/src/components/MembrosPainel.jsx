@@ -1,8 +1,9 @@
 // Peças do Admin ligadas ao painel (3.0):
 // - AdicionarMembro: põe no painel alguém que já tem conta no Kyndo;
-// - ConfigPainel: nome e cor do painel (só o Superadmin dele) e excluir o painel (só o dono).
+// - ConfigPainel: nome e cor do painel (só o Superadmin dele), passar a posse e
+//   excluir o painel (esses dois só o dono).
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, LayoutGrid, Search, Trash2, UserPlus, X } from 'lucide-react';
+import { AlertTriangle, Crown, LayoutGrid, Search, Trash2, UserPlus, X } from 'lucide-react';
 import { API, abrirPainel, authFetch } from '../api.js';
 import { CORES_PAINEL, IconePainel } from './TrilhoPaineis.jsx';
 
@@ -191,6 +192,67 @@ function ExcluirPainel({ painel, onFechar }) {
 }
 
 // nome e cor do painel aberto; o dono também pode excluir o painel
+// passa o painel para outra pessoa dele (só o dono, confirmando a senha)
+function PassarPosse({ painel, user }) {
+  const [membros, setMembros] = useState([]);
+  const [escolhido, setEscolhido] = useState('');
+  const [senha, setSenha] = useState('');
+  const [erro, setErro] = useState('');
+  const [enviando, setEnviando] = useState(false);
+
+  useEffect(() => {
+    authFetch(`${API}/users`).then(r => (r.ok ? r.json() : [])).then(lista =>
+      setMembros(lista.filter(u => u.id !== user?.id).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))));
+  }, [user?.id]);
+
+  const passar = async (e) => {
+    e.preventDefault();
+    const novo = membros.find(u => u.id === escolhido);
+    if (!novo) return;
+    if (!window.confirm(`Passar a posse de "${painel.nome}" para ${novo.nome}? Só ${novo.nome} vai poder devolver.`)) return;
+    setErro('');
+    setEnviando(true);
+    try {
+      const res = await authFetch(`${API}/painel/posse`, { method: 'POST', body: JSON.stringify({ user_id: novo.id, senha }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { setErro(data.detail || 'Não foi possível passar a posse.'); setEnviando(false); return; }
+      abrirPainel(painel.id);  // recarrega: a tela inteira muda de quem é o dono
+    } catch {
+      setErro('Falha de conexão com o servidor.');
+      setEnviando(false);
+    }
+  };
+
+  return (
+    <form onSubmit={passar} className="p-5 rounded-xl border border-amber-500/30 bg-amber-500/5 space-y-3">
+      <h3 className="text-sm font-black text-amber-300 flex items-center gap-2"><Crown size={16}/> Passar a posse</h3>
+      <p className="text-xs text-slate-400">
+        A pessoa escolhida vira dona do painel e ganha o cargo Superadmin. Você continua no painel com os seus cargos
+        e pode sair depois, se quiser.
+      </p>
+      {membros.length === 0 ? (
+        <p className="text-xs text-slate-500">Ainda não há outra pessoa neste painel.</p>
+      ) : (
+        <>
+          <select value={escolhido} onChange={e => setEscolhido(e.target.value)}
+            className="w-full p-2 bg-slate-950 text-slate-100 border border-slate-700 rounded-lg outline-none focus:border-amber-500 text-sm">
+            <option value="">Escolha a pessoa...</option>
+            {membros.map(u => <option key={u.id} value={u.id}>{u.nome}</option>)}
+          </select>
+          <input type="password" value={senha} onChange={e => setSenha(e.target.value)} placeholder="Sua senha, para confirmar"
+            autoComplete="current-password"
+            className="w-full p-2 bg-slate-950 text-slate-100 border border-slate-700 rounded-lg outline-none focus:border-amber-500 text-sm"/>
+          {erro && <p className="text-xs font-bold text-red-400">{erro}</p>}
+          <button type="submit" disabled={!escolhido || !senha || enviando}
+            className="px-4 py-2 rounded-lg text-sm font-bold border border-amber-500/50 text-amber-200 hover:bg-amber-600 hover:text-white disabled:opacity-50 disabled:hover:bg-transparent transition-colors">
+            {enviando ? 'Passando...' : 'Passar a posse'}
+          </button>
+        </>
+      )}
+    </form>
+  );
+}
+
 export function ConfigPainel({ painel, user, onSalvo }) {
   const [excluindo, setExcluindo] = useState(false);
   const souDono = !!painel?.dono_id && painel.dono_id === user?.id;
@@ -236,6 +298,8 @@ export function ConfigPainel({ painel, user, onSalvo }) {
         Salvar
       </button>
     </form>
+
+    {souDono && <PassarPosse painel={painel} user={user}/>}
 
     {/* zona de perigo: excluir o painel (só o dono; o principal nunca) */}
     <div className="p-5 rounded-xl border border-red-500/30 bg-red-500/5 space-y-3">

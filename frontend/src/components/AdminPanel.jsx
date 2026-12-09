@@ -12,6 +12,7 @@ import { AdicionarMembro, ConfigPainel } from './MembrosPainel.jsx';
 import MinhaConta from './MinhaConta.jsx';
 import ConfigEmails from './ConfigEmails.jsx';
 import Backups from './Backups.jsx';
+import SairDoPainel from './SairDoPainel.jsx';
 
 // Painel de edição que abre embaixo do usuário, por tipo.
 const EDICOES = {
@@ -347,6 +348,7 @@ export default function AdminPanel({ user, currentUsers, refreshUsers, painel, o
         {aba === 'conta' ? (
           <div className="p-8">
             <MinhaConta user={user}/>
+            <SairDoPainel painel={painel} user={user}/>
           </div>
         ) : aba === 'painel' && souSuperadmin ? (
           <div className="p-8">

@@ -8,7 +8,7 @@ O quadro funciona no estilo kanban, com colunas configuráveis e arrastar-e-solt
 
 Desde a 3.0 o Kyndo tem vários painéis, no estilo dos servidores do Discord: cada pessoa tem uma conta só e participa dos painéis que quiser, e cada painel tem os próprios cartões, colunas e cargos.
 
-A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.0.0-alpha.7 (mostrada no canto da tela). As versões alpha da 3.0 são de teste: a 3.0 ainda está sendo construída.
+A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.0.0-alpha.8 (mostrada no canto da tela). As versões alpha da 3.0 são de teste: a 3.0 ainda está sendo construída.
 
 ---
 
@@ -20,6 +20,8 @@ Os painéis ficam numa barra à esquerda, e clicar num deles troca o quadro inte
 
 - Qualquer pessoa logada cria um painel e vira a dona dele (com o cargo Superadmin daquele painel).
 - Quem administra o painel traz pessoas que já têm conta, procurando pelo nome de usuário exato ou pelo e-mail inteiro. Tirar alguém do painel não apaga a conta.
+- Cada pessoa pode sair de um painel por conta própria: clique direito no ícone dele na barra, ou Administração → Minha conta. A conta e os outros painéis continuam, o cronômetro ligado ali é parado, e quem administra pode trazer a pessoa de volta pelo log por 30 dias. A dona não sai sem antes passar a posse.
+- A dona passa a posse para outra pessoa do painel em Administração → Painel, confirmando com a própria senha. Quem recebe vira dona, ganha o cargo Superadmin e é avisada no sininho; quem passou continua no painel com os cargos que tinha.
 - Contas novas só são criadas pela administração do site (a conta `admin`). O nome, a senha e o e-mail de quem participa de mais de um painel também só são alterados por ela.
 - Só a dona exclui o painel, em duas etapas e digitando DELETAR. O painel Principal nunca pode ser excluído. O banco e os anexos do painel excluído não somem do disco: vão para `dados/paineis_excluidos` e `uploads/paineis_excluidos`.
 

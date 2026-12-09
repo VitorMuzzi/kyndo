@@ -1,10 +1,12 @@
 // Barra fininha à esquerda com os painéis da pessoa, como a lista de servidores
 // do Discord: um quadradinho por painel (iniciais na cor dele), o aberto com a
 // marquinha branca do lado, bolinha vermelha quando tem aviso não lido lá, e o
-// "+" pra criar um painel novo.
-import React, { useEffect, useState } from 'react';
-import { Plus, X } from 'lucide-react';
+// "+" pra criar um painel novo. Clique direito num painel abre o menu dele
+// (sair do painel).
+import { useEffect, useState } from 'react';
+import { LogOut, Plus, X } from 'lucide-react';
 import { API, authFetch } from '../api.js';
+import { ConfirmarSaida } from './SairDoPainel.jsx';
 
 // cores que dá pra escolher pro painel
 export const CORES_PAINEL = ['#10b981', '#3b82f6', '#8b5cf6', '#ec4899', '#f97316', '#eab308', '#14b8a6', '#64748b'];
@@ -101,14 +103,49 @@ export function CriarPainel({ onFechar, onCriado }) {
   );
 }
 
+// menuzinho do clique direito num painel, onde o mouse estava
+function MenuDoPainel({ menu, onFechar, onSair }) {
+  useEffect(() => {
+    const fechar = () => onFechar();
+    const tecla = (e) => { if (e.key === 'Escape') onFechar(); };
+    window.addEventListener('click', fechar);
+    window.addEventListener('keydown', tecla);
+    window.addEventListener('resize', fechar);
+    return () => {
+      window.removeEventListener('click', fechar);
+      window.removeEventListener('keydown', tecla);
+      window.removeEventListener('resize', fechar);
+    };
+  }, [onFechar]);
+  const { painel, x, y } = menu;
+  return (
+    <div className="fixed z-[250] w-56 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-1.5"
+      style={{ left: Math.min(x, window.innerWidth - 232), top: Math.min(y, window.innerHeight - 110) }}
+      onClick={e => e.stopPropagation()} onContextMenu={e => e.preventDefault()}>
+      <p className="px-2.5 py-1.5 text-xs font-black text-slate-300 truncate">{painel.nome}</p>
+      {painel.dono ? (
+        <p className="px-2.5 pb-1.5 text-[11px] text-slate-500">Você é o dono. Para sair, passe a posse antes em Administração → Painel.</p>
+      ) : (
+        <button onClick={() => onSair(painel)}
+          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm font-bold text-red-300 hover:bg-red-500/15">
+          <LogOut size={15}/> Sair do painel
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function TrilhoPaineis({ paineis, atual, naoLidos = {}, onAbrir, onCriado }) {
   const [criando, setCriando] = useState(false);
+  const [menu, setMenu] = useState(null);  // { painel, x, y } do clique direito
+  const [saindoDe, setSaindoDe] = useState(null);  // painel com a confirmação de saída aberta
   return (
     <div className="h-full w-[72px] shrink-0 flex flex-col items-center gap-2 py-3 bg-slate-950 border-r border-slate-800/80 overflow-y-auto custom-scrollbar">
       {paineis.map(p => {
         const ativo = p.id === atual;
         return (
           <button key={p.id} onClick={() => !ativo && onAbrir(p.id)} title={p.nome} aria-label={`Painel ${p.nome}`}
+            onContextMenu={(e) => { e.preventDefault(); setMenu({ painel: p, x: e.clientX, y: e.clientY }); }}
             className="group relative flex items-center justify-center w-full">
             {/* marquinha do lado: alta no aberto, pequena no hover */}
             <span className={`absolute left-0 w-1 rounded-r-full bg-white transition-all duration-200 ${ativo ? 'h-10' : 'h-0 group-hover:h-5'}`}/>
@@ -127,6 +164,8 @@ export default function TrilhoPaineis({ paineis, atual, naoLidos = {}, onAbrir, 
         <Plus size={22}/>
       </button>
       {criando && <CriarPainel onFechar={() => setCriando(false)} onCriado={(p) => { setCriando(false); onCriado(p); }}/>}
+      {menu && <MenuDoPainel menu={menu} onFechar={() => setMenu(null)} onSair={(p) => { setMenu(null); setSaindoDe(p); }}/>}
+      {saindoDe && <ConfirmarSaida painel={saindoDe} onFechar={() => setSaindoDe(null)}/>}
     </div>
   );
 }

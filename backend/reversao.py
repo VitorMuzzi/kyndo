@@ -1020,6 +1020,7 @@ TRATADORES = {
     "usuario_criado": _desfazer_existencia_usuario,
     "usuario_restaurado": _desfazer_existencia_usuario,
     "usuario_excluido": _desfazer_exclusao_usuario,
+    "usuario_saiu": _desfazer_exclusao_usuario,  # saiu sozinho: volta igual a quem foi tirado
     "usuario_renomeado": _desfazer_renomeacao,
     "email_alterado": _desfazer_email,
     "config_emails_alterada": _desfazer_config_emails,
