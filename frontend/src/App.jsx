@@ -7,7 +7,7 @@ import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
 import { Plus, MoreHorizontal, Lock, Unlock, Calendar, RefreshCw, Maximize2, Minimize2, MessageSquare, Search, Menu } from 'lucide-react';
 
 import { API, CHAVE_TOKEN, CHAVE_USUARIO, abrirPainel, authFetch, encerrarSessao, escolherPainel, guardarSessao, lerPainel } from './api.js';
-import { APP_VERSION, PRIORIDADES_BADGE, PRIORIDADE_CARD_STYLE, formatarData, hasPermission, userColor, GitHubIcon, TELAS, TELA_CONFIG, TELA_SITE, ehLinkGithub } from './constants.jsx';
+import { APP_VERSION, PRIORIDADES_BADGE, PRIORIDADE_CARD_STYLE, formatarData, hasPermission, userColor, GitHubIcon, TELAS, TELA_CONFIG, TELA_SITE, ehLinkGithub, GITHUB_SINAL_COR } from './constants.jsx';
 
 import LoginScreen from './components/LoginScreen.jsx';
 import ChangePasswordScreen from './components/ChangePasswordScreen.jsx';
@@ -964,8 +964,11 @@ export default function App() {
                                                 ))}
                                               </div>
                                               <div className="flex items-center gap-2">
+                                                {/* ícone colorido pela situação da PR (revisão, CI); a dica diz o porquê */}
                                                 {ehLinkGithub(card.github_url) && (
-                                                  <a href={card.github_url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} title="Abrir repositório no GitHub" className="text-slate-400 hover:text-white transition-colors">
+                                                  <a href={card.github_url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}
+                                                    title={card.github ? `${card.github.motivos.join(' · ')} (abrir no GitHub)` : 'Abrir no GitHub'}
+                                                    className={`${GITHUB_SINAL_COR[card.github?.cor] || 'text-slate-400'} hover:text-white transition-colors`}>
                                                     <GitHubIcon size={14} />
                                                   </a>
                                                 )}

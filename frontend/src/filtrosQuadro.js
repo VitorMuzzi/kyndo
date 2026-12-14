@@ -24,6 +24,8 @@ export const ATRIBUTOS = [
   { val: 'sugestao', label: 'Com sugestão pendente', teste: c => c.sugestoes_pendentes > 0, permissao: 'decidir_sugestoes' },
   { val: 'recorrente', label: 'Recorrentes', teste: c => c.recorrente },
   { val: 'github', label: 'Com link do GitHub', teste: c => !!c.github_url },
+  { val: 'ci_falhando', label: 'CI falhando', teste: c => c.github?.ci === 'falha' },
+  { val: 'esperando_revisao', label: 'PR esperando revisão', teste: c => c.github?.estado === 'aberta' && c.github?.revisao === 'pendente' },
 ];
 
 // ordenações dos cards dentro da coluna

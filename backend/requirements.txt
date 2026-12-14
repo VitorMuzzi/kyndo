@@ -7,6 +7,7 @@ uvicorn==0.49.0
 sqlalchemy==2.0.50
 bcrypt==5.0.0  # hash das senhas (senha acima de 72 bytes é recusada em security.py)
 PyJWT==2.15.0  # token de login
+cryptography==51.0.1  # assinatura RS256 do JWT do GitHub App (github_cliente.py)
 python-multipart==0.0.31  # upload de anexos (form-data)
 python-dotenv==1.2.2  # lê o .env
 # Só pra testes (pytest + TestClient do FastAPI, que usa httpx)

@@ -20,6 +20,9 @@ os.environ["SMTP_USER"] = ""
 os.environ["SMTP_PASSWORD"] = ""
 os.environ["KYNDO_URL"] = ""
 os.environ["KYNDO_AGENDADOR"] = "0"
+# Nem o GitHub App nem o token do .env real: test_github.py liga o que precisa.
+os.environ["GITHUB_TOKEN"] = ""
+os.environ["GITHUB_APP_ID"] = ""
 os.environ["UPLOAD_DIR"] = os.path.join(tempfile.gettempdir(), f"kyndo_test_uploads_{uuid.uuid4().hex}")
 os.environ["KYNDO_BACKUP"] = os.path.join(tempfile.gettempdir(), f"kyndo_test_backups_{uuid.uuid4().hex}")
 

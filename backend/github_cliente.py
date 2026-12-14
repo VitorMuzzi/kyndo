@@ -1,0 +1,312 @@
+"""Conversa com a API do GitHub: autenticação e o resumo de uma pull request.
+
+Quem usa: routers/github.py (seção GitHub do card, buscada na hora) e
+github_atualizacao.py (de 5 em 5 minutos guarda o resumo das PRs abertas em
+github_prs, pro quadro mostrar o sinal do card sem chamar o GitHub).
+
+Autenticação, nesta ordem:
+1. GitHub App (GITHUB_APP_ID + a chave privada .pem): o servidor assina um JWT
+   com a chave e troca por um token da instalação na organização, que vale 1h
+   e é renovado sozinho. Só o App lê o CI (a Checks API, onde o GitHub
+   Actions reporta, não aceita token pessoal).
+2. GITHUB_TOKEN (token pessoal fine-grained, só leitura): tudo menos o CI.
+Sem nenhum dos dois a integração fica desligada."""
+import logging
+import os
+import re
+import threading
+import time
+from datetime import datetime
+
+import httpx
+import jwt
+
+log = logging.getLogger("kyndo.github")
+
+_AQUI = os.path.dirname(os.path.abspath(__file__))
+GITHUB_API = "https://api.github.com"
+GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
+GITHUB_APP_ID = os.getenv("GITHUB_APP_ID", "")
+# Caminho do .pem baixado na criação do App (relativo = dentro de backend/).
+GITHUB_APP_CHAVE = os.getenv("GITHUB_APP_CHAVE", "") or "github-app.pem"
+TIMEOUT = 10
+
+# Dois formatos de link aceitos, e a ordem importa: PR primeiro, senão a de
+# repo poderia engolir o começo de uma URL de pull request.
+# Dono e repositório só com os caracteres que o GitHub aceita: `[^/]+`
+# deixaria passar "..", "?" e "#", que mudariam o caminho chamado na API.
+PR_URL_RE = re.compile(r"^https?://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/(\d+)/?$", re.I)
+REPO_URL_RE = re.compile(r"^https?://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$", re.I)
+
+_CABECALHOS_BASE = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+
+
+class SemAcessoGithub(Exception):
+    """O App não está instalado na organização do link, ou a chave/ID não valem."""
+
+
+# ------------------------------------------------------------ configuração
+
+def _caminho_da_chave():
+    return GITHUB_APP_CHAVE if os.path.isabs(GITHUB_APP_CHAVE) else os.path.join(_AQUI, GITHUB_APP_CHAVE)
+
+
+def modo():
+    """'app', 'token' ou '' (integração desligada)."""
+    if GITHUB_APP_ID and os.path.isfile(_caminho_da_chave()):
+        return "app"
+    return "token" if GITHUB_TOKEN else ""
+
+
+def aviso_de_configuracao():
+    """Explica por que a integração está desligada, quando dá pra saber."""
+    if GITHUB_APP_ID and not os.path.isfile(_caminho_da_chave()):
+        return f"GITHUB_APP_ID está no .env, mas a chave do App não foi encontrada em {_caminho_da_chave()}."
+    return "Integração com GitHub não configurada no servidor (falta o GitHub App ou o GITHUB_TOKEN)."
+
+
+def pr_do_link(url):
+    """(dono, repo, número) se o link é de uma PR, senão None."""
+    m = PR_URL_RE.match((url or "").strip())
+    return (m.group(1), m.group(2), int(m.group(3))) if m else None
+
+
+def chave_da_pr(dono, repo, numero):
+    """Identificador da PR no cache (github_prs): "dono/repo#123", minúsculo."""
+    return f"{dono}/{repo}#{numero}".lower()
+
+
+# ------------------------------------------------------------ autenticação
+
+_instalacoes = {}  # dono (minúsculo) -> id da instalação do App nele
+_tokens = {}  # id da instalação -> (token, quando expira em epoch)
+_trava = threading.Lock()  # o agendador e as requisições pedem token ao mesmo tempo
+
+
+def _jwt_do_app():
+    """JWT de 9 minutos assinado com a chave do App (o GitHub aceita até 10)."""
+    try:
+        with open(_caminho_da_chave(), "rb") as f:
+            chave = f.read()
+        agora = int(time.time())
+        # iat 60s no passado: tolera o relógio do servidor um pouco adiantado
+        return jwt.encode({"iat": agora - 60, "exp": agora + 9 * 60, "iss": str(GITHUB_APP_ID)}, chave, algorithm="RS256")
+    except (OSError, ValueError, TypeError) as e:
+        raise SemAcessoGithub("A chave do GitHub App não pôde ser lida (confira o arquivo .pem).") from e
+
+
+def _epoch(iso):
+    try:
+        return datetime.fromisoformat((iso or "").replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0
+
+
+def _token_da_instalacao(client, dono):
+    """Token da instalação do App na organização (ou conta) `dono`, guardado
+    até faltar 5 minutos pra expirar."""
+    with _trava:
+        dono_min = dono.lower()
+        instalacao = _instalacoes.get(dono_min)
+        token, expira = _tokens.get(instalacao, (None, 0))
+        if token and expira - time.time() > 300:
+            return token
+        cab = {**_CABECALHOS_BASE, "Authorization": f"Bearer {_jwt_do_app()}"}
+        if instalacao is None:
+            r = client.get(f"{GITHUB_API}/orgs/{dono}/installation", headers=cab)
+            if r.status_code == 404:  # não é organização: tenta como conta pessoal
+                r = client.get(f"{GITHUB_API}/users/{dono}/installation", headers=cab)
+            if r.status_code == 401:
+                raise SemAcessoGithub("O GitHub recusou o App (confira o GITHUB_APP_ID e a chave .pem).")
+            if r.status_code != 200:
+                raise SemAcessoGithub(f"O GitHub App do Kyndo não está instalado em “{dono}”.")
+            instalacao = r.json()["id"]
+            _instalacoes[dono_min] = instalacao
+        r = client.post(f"{GITHUB_API}/app/installations/{instalacao}/access_tokens", headers=cab)
+        if r.status_code != 201:
+            _instalacoes.pop(dono_min, None)  # instalação removida: descobre de novo na próxima
+            raise SemAcessoGithub(f"O GitHub App do Kyndo não está instalado em “{dono}”.")
+        dados = r.json()
+        _tokens[instalacao] = (dados["token"], _epoch(dados.get("expires_at")) or time.time() + 3000)
+        return dados["token"]
+
+
+def cabecalhos(client, dono):
+    """Cabeçalhos da API com a autenticação do modo atual."""
+    cab = dict(_CABECALHOS_BASE)
+    m = modo()
+    if m == "app":
+        cab["Authorization"] = f"Bearer {_token_da_instalacao(client, dono)}"
+    elif m == "token":
+        cab["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+    return cab
+
+
+def novo_cliente():
+    return httpx.Client(timeout=TIMEOUT, follow_redirects=True)
+
+
+def msg_nao_encontrado(o_que):
+    """404 do GitHub: no repo privado é também o que volta sem permissão."""
+    if modo() == "app":
+        return f"{o_que} (confira o link e se o GitHub App do Kyndo tem acesso a esse repositório)"
+    return f"{o_que} (verifique o link ou as permissões do token)"
+
+
+# ------------------------------------------------------------ resumo da PR
+
+def serializa_commits(commits_raw, mais_recente_primeiro=True):
+    """Commits da API reduzidos ao que a tela mostra, sempre do mais novo pro mais velho."""
+    itens = list(commits_raw) if isinstance(commits_raw, list) else []
+    if mais_recente_primeiro is False:
+        itens = list(reversed(itens))
+    return [
+        {
+            "sha": c["sha"][:7],
+            "titulo": (c.get("commit", {}).get("message") or "").split("\n")[0],
+            "autor": (c.get("author") or {}).get("login") or c.get("commit", {}).get("author", {}).get("name") or "?",
+            "data": c.get("commit", {}).get("author", {}).get("date"),
+            "url": c.get("html_url"),
+        }
+        for c in itens
+    ]
+
+
+def _resumo_das_revisoes(pr, revisoes_raw):
+    """Última decisão de cada revisor. Comentário solto não muda a decisão, e
+    quem foi chamado de novo pra revisar volta a contar como pendente."""
+    decisao = {}
+    for rev in revisoes_raw if isinstance(revisoes_raw, list) else []:
+        login = (rev.get("user") or {}).get("login")
+        if login and rev.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            decisao[login] = rev["state"]
+    pedidos = [u.get("login") for u in pr.get("requested_reviewers") or [] if u.get("login")]
+    pedidos += [t.get("name") for t in pr.get("requested_teams") or [] if t.get("name")]
+    aprovaram = [u for u, s in decisao.items() if s == "APPROVED" and u not in pedidos]
+    pediram_alteracao = [u for u, s in decisao.items() if s == "CHANGES_REQUESTED" and u not in pedidos]
+    if pediram_alteracao:
+        situacao = "alteracoes"
+    elif pedidos:
+        situacao = "pendente"
+    elif aprovaram:
+        situacao = "aprovada"
+    else:
+        situacao = "sem"  # ninguém foi chamado a revisar
+    return {"situacao": situacao, "pedidos": pedidos, "aprovaram": aprovaram, "pediram_alteracao": pediram_alteracao}
+
+
+_FALHAS = ("failure", "timed_out", "startup_failure", "action_required")
+_CONCLUSAO = {"success": "sucesso", "cancelled": "cancelado", "skipped": "pulado", "neutral": "neutro", "stale": "neutro"}
+
+
+def _resumo_do_ci(check_runs_raw):
+    """Jobs do último commit da PR e a situação geral: falha > rodando > sucesso."""
+    jobs = []
+    runs = check_runs_raw.get("check_runs") if isinstance(check_runs_raw, dict) else None
+    for run in runs or []:
+        if run.get("status") != "completed":
+            situacao = "rodando"
+        elif run.get("conclusion") in _FALHAS:
+            situacao = "falha"
+        else:
+            situacao = _CONCLUSAO.get(run.get("conclusion"), "neutro")
+        inicio, fim = _epoch(run.get("started_at")), _epoch(run.get("completed_at"))
+        jobs.append({
+            "nome": run.get("name") or "?", "situacao": situacao, "url": run.get("html_url"),
+            "duracao": int(fim - inicio) if inicio and fim and fim >= inicio else None,
+        })
+    if not jobs:
+        return None  # repositório sem CI
+    situacoes = {j["situacao"] for j in jobs}
+    geral = next((s for s in ("falha", "rodando", "sucesso") if s in situacoes), "neutro")
+    ordem = {"falha": 0, "rodando": 1, "cancelado": 2, "sucesso": 3, "neutro": 4, "pulado": 5}
+    jobs.sort(key=lambda j: (ordem.get(j["situacao"], 9), j["nome"].lower()))  # o que precisa de atenção primeiro
+    return {"situacao": geral, "jobs": jobs}
+
+
+def calcular_sinal(resumo):
+    """Cor do ícone no quadro e os motivos (que viram a dica ao passar o mouse).
+    vermelho: precisa de alguém agir; amarelo: esperando; verde: nada pendente."""
+    if resumo["estado"] == "mergeada":
+        return {"cor": "roxo", "motivos": ["Mergeada"]}
+    if resumo["estado"] == "fechada":
+        return {"cor": "cinza", "motivos": ["Fechada sem merge"]}
+    ci = (resumo.get("ci") or {}).get("situacao")
+    revisao = resumo.get("revisao") or {}
+    problemas = []
+    if ci == "falha":
+        problemas.append("CI falhou")
+    if revisao.get("situacao") == "alteracoes":
+        problemas.append("Alteração pedida por " + ", ".join(revisao["pediram_alteracao"]))
+    if resumo.get("conflito"):
+        problemas.append("Conflito com o branch de destino")
+    espera = []
+    if resumo.get("rascunho"):
+        espera.append("Rascunho")
+    if ci == "rodando":
+        espera.append("CI rodando")
+    if revisao.get("situacao") == "pendente":
+        espera.append("Esperando revisão de " + ", ".join(revisao["pedidos"]))
+    if problemas:  # a cor é a do pior, mas a dica conta tudo
+        return {"cor": "vermelho", "motivos": problemas + espera}
+    if espera:
+        return {"cor": "amarelo", "motivos": espera}
+    if revisao.get("situacao") == "aprovada":
+        return {"cor": "verde", "motivos": ["Aprovada por " + ", ".join(revisao["aprovaram"])]}
+    return {"cor": "verde", "motivos": ["Aberta, sem pendências"]}
+
+
+def resumo_da_pr(client, dono, repo, numero, com_commits=False):
+    """Busca a PR, as revisões e (com o App, PR aberta) o CI. Devolve o
+    resumo, ou {"erro": ...} se o GitHub não entregou a PR. Pode levantar
+    SemAcessoGithub e httpx.HTTPError — quem chama decide o que mostrar."""
+    cab = cabecalhos(client, dono)
+    base = f"{GITHUB_API}/repos/{dono}/{repo}"
+    r = client.get(f"{base}/pulls/{numero}", headers=cab)
+    if r.status_code == 404:
+        return {"erro": msg_nao_encontrado("Pull request não encontrada")}
+    if r.status_code != 200:
+        return {"erro": f"GitHub retornou {r.status_code}"}
+    pr = r.json()
+    estado = "mergeada" if pr.get("merged") else ("fechada" if pr.get("state") == "closed" else "aberta")
+
+    r_rev = client.get(f"{base}/pulls/{numero}/reviews", headers=cab, params={"per_page": 100})
+    revisao = _resumo_das_revisoes(pr, r_rev.json() if r_rev.status_code == 200 else [])
+
+    # CI só enquanto a PR está aberta (depois do merge não decide mais nada)
+    ci = None
+    sha = (pr.get("head") or {}).get("sha")
+    if modo() == "app" and estado == "aberta" and sha:
+        r_ci = client.get(f"{base}/commits/{sha}/check-runs", headers=cab, params={"per_page": 100})
+        if r_ci.status_code == 200:
+            ci = _resumo_do_ci(r_ci.json())
+
+    resumo = {
+        "tipo": "pr", "owner": dono, "repo": repo, "numero": numero,
+        "titulo": pr.get("title"), "estado": estado, "url": pr.get("html_url"),
+        "rascunho": bool(pr.get("draft")),
+        # o GitHub calcula "mergeable" com atraso (vem null no começo): só False é conflito
+        "conflito": estado == "aberta" and pr.get("mergeable") is False,
+        "autor": (pr.get("user") or {}).get("login"),
+        "branch_origem": (pr.get("head") or {}).get("ref"), "branch_destino": (pr.get("base") or {}).get("ref"),
+        "criado_em": pr.get("created_at"), "atualizado_em": pr.get("updated_at"),
+        "revisao": revisao, "ci": ci,
+    }
+    resumo["sinal"] = calcular_sinal(resumo)
+    if com_commits:
+        r_commits = client.get(f"{base}/pulls/{numero}/commits", headers=cab, params={"per_page": 100})
+        # Nesse endpoint o GitHub devolve do mais antigo pro mais novo.
+        resumo["commits"] = serializa_commits(r_commits.json() if r_commits.status_code == 200 else [],
+                                              mais_recente_primeiro=False)
+    return resumo
+
+
+def sinal_do_quadro(resumo):
+    """O pedaço do resumo guardado que vai junto de cada card na lista do
+    quadro (ícone e filtros "CI falhando"/"esperando revisão")."""
+    if not resumo or "sinal" not in resumo:
+        return None
+    return {
+        "estado": resumo.get("estado"), "cor": resumo["sinal"]["cor"], "motivos": resumo["sinal"]["motivos"],
+        "ci": (resumo.get("ci") or {}).get("situacao"), "revisao": (resumo.get("revisao") or {}).get("situacao"),
+    }

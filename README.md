@@ -8,7 +8,7 @@ O quadro funciona no estilo kanban, com colunas configuráveis e arrastar-e-solt
 
 Desde a 3.0 o Kyndo tem vários painéis, no estilo dos servidores do Discord: cada pessoa tem uma conta só e participa dos painéis que quiser, e cada painel tem os próprios cartões, colunas e cargos.
 
-A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.0.0 (mostrada no canto da tela).
+A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.1.0 (mostrada no canto da tela).
 
 ---
 
@@ -119,9 +119,15 @@ Dashboard traz total de cartões, distribuição por coluna e por prioridade, at
 
 **Integração com GitHub**
 
-Cada cartão pode apontar pra um repositório, e o cartão mostra informação do pull request vinculado. Precisa de um `GITHUB_TOKEN` no `.env`.
+Cada cartão pode apontar para um repositório ou para um pull request (no menu "..." ao lado do campo GitHub, dentro do cartão).
 
-Não mostra status de CI de propósito: a Checks API do GitHub (que é onde o Actions reporta) só é legível por GitHub App, nunca por token pessoal.
+- **Pull request:** o cartão mostra a situação (aberto, rascunho, com conflito, mergeado ou fechado), quem abriu e de qual branch para qual, a revisão (quem aprovou, quem pediu alteração e quem ainda não respondeu), o CI do último commit job a job (o que falhou aparece primeiro, com link para o log) e os commits.
+- **No quadro**, o ícone do GitHub no cartão ganha a cor da situação do pull request: vermelho quando alguém precisa agir (CI falhou, alteração pedida ou conflito), amarelo quando está esperando (rascunho, CI rodando ou revisão pedida e não respondida), verde quando não há pendência, roxo quando foi mergeado e cinza quando foi fechado sem merge. Passando o mouse aparece o motivo. Os filtros do quadro ganharam "CI falhando" e "PR esperando revisão".
+- **Repositório:** os últimos 20 commits do branch padrão.
+
+O servidor atualiza sozinho os pull requests abertos a cada 5 minutos, e abrir o cartão busca na hora. Mergeado ou fechado, o pull request não é mais consultado.
+
+Precisa do GitHub App do Kyndo instalado na organização (ver "Integração com GitHub" na configuração do backend). Ainda funciona com um `GITHUB_TOKEN` no lugar do App, mas sem o CI: a Checks API do GitHub, onde o Actions reporta, só é lida por GitHub App.
 
 **E-mail**
 
@@ -213,10 +219,22 @@ Crie um arquivo `.env` dentro de `backend/`:
 ```
 SECRET_KEY=uma_chave_longa_e_aleatoria_sua
 SUPERADMIN_PASSWORD=a_senha_do_admin
-GITHUB_TOKEN=opcional_so_pra_integracao_com_github
+GITHUB_APP_ID=opcional_so_pra_integracao_com_github
 ```
 
-O `SECRET_KEY` é o que assina os tokens de login (pelo menos 32 caracteres). Se faltar, o servidor gera uma chave aleatória e guarda em `backend/.secret_key` (fora do git). `SUPERADMIN_PASSWORD` é a senha do `admin`. O `GITHUB_TOKEN`, se usar, deve ser um token *fine-grained* só de leitura e só nos repositórios necessários.
+O `SECRET_KEY` é o que assina os tokens de login (pelo menos 32 caracteres). Se faltar, o servidor gera uma chave aleatória e guarda em `backend/.secret_key` (fora do git). `SUPERADMIN_PASSWORD` é a senha do `admin`.
+
+**Integração com GitHub (opcional).** O Kyndo lê os repositórios por um GitHub App da organização, só com permissão de leitura:
+
+1. Na organização, no GitHub: Settings → Developer settings → GitHub Apps → New GitHub App.
+2. Nome (por exemplo "Kyndo"), e em Homepage URL o endereço do Kyndo. Em Webhook, desmarque "Active".
+3. Em Repository permissions, só estas quatro como **Read-only**: Checks, Contents, Metadata (o GitHub marca sozinho) e Pull requests. Todas as outras ficam em "No access", assim como Organization permissions e Account permissions, e em "Subscribe to events" não marque nada.
+4. Em "Where can this GitHub App be installed?", escolha "Only on this account" e crie o App.
+5. Anote o **App ID** que aparece no topo. Em "Private keys", gere uma chave: baixa um arquivo `.pem`. Salve como `backend/github-app.pem` (fica fora do git).
+6. Em "Install App", instale na organização e escolha os repositórios que o Kyndo pode ler.
+7. No `.env`, ponha `GITHUB_APP_ID=<o App ID>` e reinicie o servidor.
+
+Se o `.pem` ficar em outro lugar, informe com `GITHUB_APP_CHAVE=C:\caminho\da\chave.pem`. `KYNDO_GITHUB_INTERVALO` muda de quantos em quantos segundos as PRs abertas são atualizadas (padrão 300, mínimo 60). Sem o App, um `GITHUB_TOKEN` (token *fine-grained* só de leitura, só nos repositórios necessários) também serve, mas não mostra o CI. Com o App configurado, o `GITHUB_TOKEN` não é usado.
 
 A documentação automática da API (`/docs`) fica desligada; pra desenvolver, ponha `KYNDO_DOCS=1` no `.env`.
 

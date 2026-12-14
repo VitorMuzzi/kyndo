@@ -53,6 +53,10 @@ if os.getenv("KYNDO_AGENDADOR", "1") != "0":
     if os.getenv("KYNDO_BACKUP_DIARIO", "1") != "0":
         from backup import iniciar_backup_diario
         iniciar_backup_diario()
+    # Situação das PRs ligadas aos cards (revisão, CI), guardada pro quadro.
+    # Sem GitHub App nem GITHUB_TOKEN no .env cada rodada não faz nada.
+    from github_atualizacao import iniciar_atualizacao_github
+    iniciar_atualizacao_github()
 
 # /docs, /redoc e /openapi.json entregam o mapa da API inteira: só ligam com
 # KYNDO_DOCS=1 no .env (pra desenvolver), nunca no servidor público.

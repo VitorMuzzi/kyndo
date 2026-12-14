@@ -13,7 +13,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import CardDB, CardSeenDB, CardSeguidorDB, ColumnDB, ItemSeenDB, SuggestionDB, TimeEntryDB, UserDB
+from models import CardDB, CardSeenDB, CardSeguidorDB, ColumnDB, GithubPrDB, ItemSeenDB, SuggestionDB, TimeEntryDB, UserDB
 from schemas import CardMergeRequest, CardReorderItem, CardSchema
 from security import get_current_user
 from audit import (_mk_log, carimbar_autoria_checklist, log_card_created, log_card_deleted, process_card_update,
@@ -23,6 +23,7 @@ from lixeira import excluir_card
 import notificacoes
 import transferencia
 from rbac import filter_checklist_for_permission, get_user_permissions, get_visible_column_ids, is_superadmin, require_permission
+import github_cliente as gh
 from routers.github import validar_github_url
 
 router = APIRouter()
@@ -259,9 +260,17 @@ def get_cards(db: Session = Depends(get_db), current_user: UserDB = Depends(get_
     sigo = {s.card_id for s in db.query(CardSeguidorDB).filter(CardSeguidorDB.user_id == current_user.id).all()}
     # Só se tem alguém com o cronômetro ligado no card, não quem — pro filtro do quadro.
     rodando = {card_id for (card_id,) in db.query(TimeEntryDB.card_id).filter(TimeEntryDB.fim == None).all()}  # noqa: E711
+    # Sinal da PR ligada (cor + motivos, CI, revisão), do cache que a
+    # atualização em segundo plano mantém — o quadro nunca chama o GitHub.
+    prs = {g.chave: g.resumo for g in db.query(GithubPrDB).all()}
+
+    def sinal_github(c):
+        pr = gh.pr_do_link(c.github_url)
+        return gh.sinal_do_quadro(prs.get(gh.chave_da_pr(*pr))) if pr else None
+
     return [
         {**_serialize_card(c, seen_map.get(c.id), item_seen_map.get(c.id, {}), pendentes.get(c.id, 0)),
-         "seguindo": c.id in sigo, "trabalhando_agora": c.id in rodando}
+         "seguindo": c.id in sigo, "trabalhando_agora": c.id in rodando, "github": sinal_github(c)}
         for c in all_cards
     ]
 

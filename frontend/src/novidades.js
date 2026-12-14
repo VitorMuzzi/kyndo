@@ -23,6 +23,30 @@
 // é a mais nova).
 export const NOVIDADES = [
   {
+    versao: 'v3.1.0',
+    data: '2026-12-14',
+    titulo: 'Pull requests e CI do GitHub no cartão',
+    resumo: 'Cartão ligado a um pull request mostra a revisão e o CI, e o ícone do GitHub no quadro muda de cor quando algo precisa de atenção.',
+    secoes: [
+      {
+        titulo: 'No quadro',
+        itens: [
+          'O ícone do GitHub no cartão fica vermelho quando alguém precisa agir (CI falhou, alteração pedida ou conflito), amarelo quando está esperando (rascunho, CI rodando ou revisão pedida), verde sem pendência e roxo depois do merge.',
+          'Passando o mouse no ícone aparece o motivo.',
+          'Filtros novos: "CI falhando" e "PR esperando revisão".',
+        ],
+      },
+      {
+        titulo: 'Dentro do cartão',
+        itens: [
+          'A seção GitHub mostra quem abriu o pull request, de qual branch para qual, se é rascunho e se tem conflito.',
+          'Revisão: quem aprovou, quem pediu alteração e quem ainda não respondeu.',
+          'CI: cada job com o resultado e a duração. O que falhou aparece primeiro e abre direto o log no GitHub.',
+        ],
+      },
+    ],
+  },
+  {
     versao: 'v3.0.0',
     data: '2026-12-14',
     destaque: true,

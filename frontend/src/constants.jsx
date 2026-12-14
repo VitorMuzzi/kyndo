@@ -5,7 +5,7 @@ import React from 'react';
 import { SquareKanban, ChartGantt, StickyNote, ClipboardList, PenTool, ChartColumn, Briefcase, Settings, ShieldCheck } from 'lucide-react';
 
 // versão mostrada na tela (sobe junto com o commit)
-export const APP_VERSION = 'v3.0.0';
+export const APP_VERSION = 'v3.1.0';
 
 // cores dos chips de usuário
 export const USER_COLORS = [
@@ -84,6 +84,17 @@ export function formatarData(dataISO) {
 
 // só link https do GitHub vira botão clicável (o servidor também confere)
 export const ehLinkGithub = (url) => /^https:\/\/github\.com\//i.test(url || '');
+
+// Cor do ícone do GitHub no card, conforme o sinal da PR ligada (ver
+// calcular_sinal em backend/github_cliente.py): vermelho pede ação, amarelo
+// está esperando, verde está sem pendência.
+export const GITHUB_SINAL_COR = {
+  vermelho: 'text-red-400',
+  amarelo: 'text-amber-400',
+  verde: 'text-emerald-400',
+  roxo: 'text-purple-400',
+  cinza: 'text-slate-500',
+};
 
 // texto com URLs viradas em links clicáveis (abre em outra aba)
 export function renderTextWithLinks(text) {

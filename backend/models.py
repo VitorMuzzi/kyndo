@@ -107,6 +107,17 @@ class CardDB(Base):
     recorrencia_proximo_reset = Column(String, nullable=True)  # quando reinicia da próxima vez (ISO)
 
 
+class GithubPrDB(Base):
+    """Último retrato de cada pull request ligada a um card do painel (ver
+    github_atualizacao.py). O quadro lê daqui o sinal do card (PR, revisão,
+    CI) sem chamar o GitHub; a seção do modal busca na hora e atualiza."""
+    __tablename__ = "github_prs"
+    chave = Column(String, primary_key=True)  # "dono/repo#123", minúsculo
+    resumo = Column(JSON, nullable=True)  # resumo_da_pr sem os commits; None se nunca deu certo
+    erro = Column(String, nullable=True)  # erro da última tentativa (o resumo anterior fica)
+    atualizado_em = Column(String)  # ISO da última tentativa
+
+
 class CardTransferidoDB(Base):
     """Card que saiu deste painel por transferência. O original vai pra
     lixeira, mas o tempo registrado nele fica aqui (de propósito: as horas

@@ -41,6 +41,8 @@ backend/backups/
 # Variáveis de Ambiente e Segredos
 .env
 backend/.secret_key
+# chave privada do GitHub App (github-app.pem)
+*.pem
 
 # ===== Frontend =====
 # Logs de gerenciadores de pacote

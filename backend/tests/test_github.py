@@ -1,5 +1,5 @@
 """Integração com o GitHub no card: link de PR ou de repositório, com a API falsa (sem rede)."""
-import routers.github as github_module
+import github_cliente as github_module
 from database import sessao_principal as SessionLocal
 from models import CardDB
 from tests.conftest import auth
@@ -23,10 +23,12 @@ class _FakeResponse:
         return self._json
 
 
-# httpx.Client falso: devolve a resposta cuja chave aparece na URL.
+# httpx.Client falso: devolve a resposta cuja chave aparece na URL (a
+# primeira que casar, então a mais específica vem antes) e anota as chamadas.
 class _FakeClient:
-    def __init__(self, responses):
+    def __init__(self, responses, chamadas=None):
         self._responses = responses
+        self.chamadas = chamadas if chamadas is not None else []
 
     def __enter__(self):
         return self
@@ -34,17 +36,27 @@ class _FakeClient:
     def __exit__(self, *a):
         return False
 
-    def get(self, url, headers=None, params=None):
+    def _responder(self, metodo, url, headers):
+        self.chamadas.append((metodo, url, (headers or {}).get("Authorization")))
         for key, resp in self._responses.items():
             if key in url:
                 return resp
         raise AssertionError(f"Unexpected URL requested in test: {url}")
 
+    def get(self, url, headers=None, params=None):
+        return self._responder("GET", url, headers)
 
-# Liga um token falso e troca o httpx pelo cliente falso.
+    def post(self, url, headers=None, json=None):
+        return self._responder("POST", url, headers)
+
+
+# Liga um token falso e troca o httpx pelo cliente falso. Devolve a lista
+# onde ficam anotadas as chamadas feitas.
 def _mock_github_api(monkeypatch, responses):
+    chamadas = []
     monkeypatch.setattr(github_module, "GITHUB_TOKEN", "fake-token-for-tests")
-    monkeypatch.setattr(github_module.httpx, "Client", lambda *a, **kw: _FakeClient(responses))
+    monkeypatch.setattr(github_module.httpx, "Client", lambda *a, **kw: _FakeClient(responses, chamadas))
+    return chamadas
 
 
 # Card sem link responde linked: False.
@@ -61,7 +73,9 @@ def test_pr_link_without_token_reports_unconfigured(client, admin_token, monkeyp
     card = _create_card(client, admin_token, "admin", github_url="https://github.com/acme/kyndo/pull/42")
     r = client.get(f"/cards/{card['id']}/github", headers=auth(admin_token))
     assert r.status_code == 200
-    assert r.json() == {"linked": True, "configurado": False}
+    body = r.json()
+    assert body["linked"] is True and body["configurado"] is False
+    assert "GitHub App" in body["aviso"]
 
 
 # PR aberta traz estado, número e commits (mais novo primeiro).
