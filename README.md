@@ -8,7 +8,7 @@ O quadro funciona no estilo kanban, com colunas configuráveis e arrastar-e-solt
 
 Desde a 3.0 o Kyndo tem vários painéis, no estilo dos servidores do Discord: cada pessoa tem uma conta só e participa dos painéis que quiser, e cada painel tem os próprios cartões, colunas e cargos.
 
-A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.0.0-beta.1 (mostrada no canto da tela). As versões beta da 3.0 são de teste: tudo o que a 3.0 vai ter já está nela, e agora é hora de usar e corrigir o que aparecer.
+A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.0.0 (mostrada no canto da tela).
 
 ---
 

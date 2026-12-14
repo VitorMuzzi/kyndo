@@ -23,6 +23,20 @@
 // é a mais nova).
 export const NOVIDADES = [
   {
+    versao: 'v3.0.0',
+    data: '2026-12-14',
+    destaque: true,
+    titulo: 'Kyndo 3.0 chegou!',
+    resumo: 'Depois de 8 versões alpha e a beta, a 3.0 é oficial. Obrigado a todo mundo que testou pelo caminho.',
+    marcos: [
+      { icone: 'paineis', titulo: 'Vários painéis', texto: 'Uma conta só, vários quadros separados, cada um com cards, colunas e cargos próprios.' },
+      { icone: 'etapas', titulo: 'Seções nas etapas', texto: 'Etapas separadas por título e organizadas direto na lista.' },
+      { icone: 'sino', titulo: 'Novidades e avisos', texto: 'Aviso de versão nova e o sininho juntando todos os painéis.' },
+      { icone: 'backup', titulo: 'Backup diário', texto: 'Uma cópia de todos os painéis e contas, todo dia, sem precisar fazer nada.' },
+      { icone: 'seguranca', titulo: 'Administração do site', texto: 'Uma tela para cuidar de todas as contas, todos os painéis e dos backups.' },
+    ],
+  },
+  {
     versao: 'v3.0.0-beta.1',
     data: '2026-12-09',
     destaque: true,
