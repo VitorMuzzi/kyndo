@@ -13,12 +13,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 import github_cliente as gh
+import github_eventos
 from audit import _mk_log
 from codigos import codigo_do_card, prefixo_do_painel
 from database import get_db
 from github_atualizacao import guardar
 from github_cliente import PR_URL_RE, REPO_URL_RE  # noqa: F401 — outros módulos importam daqui
-from models import CardDB, CardPrDB, UserDB
+from models import AuditLogDB, CardDB, CardPrDB, UserDB
 from rbac import get_user_permissions, get_visible_column_ids
 from security import get_current_user
 
@@ -84,16 +85,20 @@ def _info_do_repo(client, owner, repo):
 NAO_RECONHECIDO = "Link do GitHub não reconhecido. Use github.com/dono/repo ou github.com/dono/repo/pull/123"
 
 
-def _pr_ao_vivo(db, client, dono, repo, numero):
+def _pr_ao_vivo(db, client, dono, repo, numero, acontecimentos):
     """Resumo de uma PR buscado agora (com commits), que também atualiza o
-    cache do quadro. Erro vira {"erro"} sem derrubar as outras PRs do card."""
+    cache do quadro. Erro vira {"erro"} sem derrubar as outras PRs do card.
+    O que mudou desde o resumo guardado entra em `acontecimentos`."""
     try:
         resumo = gh.resumo_da_pr(client, dono, repo, numero, com_commits=True)
     except gh.SemAcessoGithub as e:
         return {"tipo": "pr", "erro": str(e)}
     except httpx.HTTPError:
         return {"tipo": "pr", "erro": "Não foi possível conectar ao GitHub"}
-    guardar(db, gh.chave_da_pr(dono, repo, numero), None if "erro" in resumo else resumo, resumo.get("erro"))
+    chave = gh.chave_da_pr(dono, repo, numero)
+    eventos = guardar(db, chave, None if "erro" in resumo else resumo, resumo.get("erro"))
+    if eventos:
+        acontecimentos.append((chave, eventos, resumo.get("titulo")))
     return {"tipo": "pr", **resumo}
 
 
@@ -101,6 +106,19 @@ def _ligadas_pelo_codigo(db, card_id, chave_manual):
     """PRs ligadas ao card pelo código, sem repetir a do link."""
     return [p for p in db.query(CardPrDB).filter(CardPrDB.card_id == card_id, CardPrDB.desligado_por == None)  # noqa: E711
             .order_by(CardPrDB.ligado_em).all() if p.chave != chave_manual]
+
+
+EVENTOS_NO_CARD = 30
+
+
+def _eventos_do_card(db, card_id):
+    """Histórico do GitHub no card (mais novo primeiro): PR ligada/tirada,
+    CI, revisões, merge — ver github_eventos.py."""
+    logs = (db.query(AuditLogDB).filter(AuditLogDB.card_id == card_id, AuditLogDB.acao.like("github\\_%", escape="\\"),
+                                        AuditLogDB.acao != "github_url_alterado")  # esse é edição do card, não do GitHub
+            .order_by(AuditLogDB.data.desc()).limit(EVENTOS_NO_CARD).all())
+    return [{"data": l.data, "acao": l.acao, "usuario": l.usuario, "texto": l.detalhe or "",
+             "url": l.valor_novo or l.valor_antigo} for l in logs]  # url: da PR ligada/tirada
 
 
 # Dados do GitHub do card, para qualquer logado que veja o card. Os campos
@@ -118,7 +136,7 @@ def get_github_info(card_id: str, db: Session = Depends(get_db), current_user: U
     match_repo = REPO_URL_RE.match(url) if url and not pr else None
     automaticas = _ligadas_pelo_codigo(db, card_id, gh.chave_da_pr(*pr) if pr else None)
     resp = {
-        "linked": bool(url), "automaticas": [],
+        "linked": bool(url), "automaticas": [], "eventos": _eventos_do_card(db, card_id),
         "codigo": codigo_do_card(prefixo_do_painel(db), db_card.numero),
         # tirar do card uma PR que citou o código por engano: quem edita o card
         "pode_desligar": "editar_card" in get_user_permissions(db, current_user.id),
@@ -134,6 +152,7 @@ def get_github_info(card_id: str, db: Session = Depends(get_db), current_user: U
         return resp
 
     resp.update(configurado=True, ci_disponivel=modo == "app")
+    acontecimentos = []
     with gh.novo_cliente() as client:
         if match_repo:
             try:
@@ -143,13 +162,16 @@ def get_github_info(card_id: str, db: Session = Depends(get_db), current_user: U
             except httpx.HTTPError:
                 resp.update(erro="Não foi possível conectar ao GitHub")
         elif pr:
-            resp.update(_pr_ao_vivo(db, client, *pr))
+            resp.update(_pr_ao_vivo(db, client, *pr, acontecimentos))
         for ligada in automaticas:
             alvo = gh.pr_do_link(ligada.url)
-            dados = _pr_ao_vivo(db, client, *alvo) if alvo else {"tipo": "pr", "erro": NAO_RECONHECIDO}
+            dados = _pr_ao_vivo(db, client, *alvo, acontecimentos) if alvo else {"tipo": "pr", "erro": NAO_RECONHECIDO}
             resp["automaticas"].append({**dados, "chave": ligada.chave, "url": dados.get("url") or ligada.url,
                                         "ligado_em": ligada.ligado_em})
     db.commit()  # o que acabou de vir do GitHub também vale pro sinal do quadro
+    for chave, eventos, titulo in acontecimentos:
+        github_eventos.registrar_eventos(db, chave, eventos, titulo)
+    resp["eventos"] = _eventos_do_card(db, card_id)
     return resp
 
 

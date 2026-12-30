@@ -66,6 +66,7 @@ ALTER_CENTRAL = [
     "ALTER TABLE users ADD COLUMN email_prefs TEXT",
     "ALTER TABLE notificacoes ADD COLUMN vista BOOLEAN DEFAULT 0",
     "ALTER TABLE paineis ADD COLUMN prefixo VARCHAR",
+    "ALTER TABLE users ADD COLUMN github_login VARCHAR",
 ]
 # Só no banco antigo, antes de converter: o que a 2.0 guardava na conta e
 # agora é do membro do painel.

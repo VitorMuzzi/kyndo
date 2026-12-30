@@ -22,6 +22,7 @@ from datetime import datetime
 import httpx
 
 import github_cliente as gh
+import github_eventos
 from audit import _mk_log
 from codigos import codigo_do_card, codigos_no_texto, prefixo_do_painel
 from database import sessao_painel
@@ -45,15 +46,19 @@ def buscar(client, dono, repo, numero):
 
 def guardar(db, chave, resumo, erro):
     """Grava a tentativa no cache. Com erro, o último resumo bom continua lá
-    (o quadro segue mostrando o que sabia). Não faz commit."""
+    (o quadro segue mostrando o que sabia). Não faz commit. Devolve o que
+    aconteceu na PR desde o resumo anterior (github_eventos.comparar) —
+    quem chama registra com github_eventos.registrar_eventos depois do commit."""
     linha = db.query(GithubPrDB).filter(GithubPrDB.chave == chave).first()
     if linha is None:
         linha = GithubPrDB(chave=chave)
         db.add(linha)
+    antes = linha.resumo
     if resumo is not None:
         linha.resumo = {k: v for k, v in resumo.items() if k != "commits"}
     linha.erro = erro
     linha.atualizado_em = datetime.now().isoformat()
+    return github_eventos.comparar(antes, resumo) if resumo is not None else []
 
 
 def prs_ligadas(db):
@@ -135,15 +140,21 @@ def atualizar_painel(db, client, buscadas):
         if chave not in ligadas:
             db.delete(linha)
     atualizadas = 0
+    acontecimentos = []  # (chave, eventos, título da PR)
     for chave, (dono, repo, numero) in ligadas.items():
         linha = guardadas.get(chave)
         if linha is not None and linha.resumo and linha.resumo.get("estado") != "aberta":
             continue  # fechada/mergeada não muda mais
         if chave not in buscadas:
             buscadas[chave] = buscar(client, dono, repo, numero)
-        guardar(db, chave, *buscadas[chave])
+        resumo, erro = buscadas[chave]
+        eventos = guardar(db, chave, resumo, erro)
+        if eventos:
+            acontecimentos.append((chave, eventos, resumo.get("titulo")))
         atualizadas += 1
     db.commit()
+    for chave, eventos, titulo in acontecimentos:
+        github_eventos.registrar_eventos(db, chave, eventos, titulo)
     return atualizadas
 
 

@@ -23,6 +23,39 @@
 // é a mais nova).
 export const NOVIDADES = [
   {
+    versao: 'v3.3.0',
+    data: '2026-12-30',
+    titulo: 'Avisos do GitHub no sininho e filtros nos relatórios',
+    resumo: 'O Kyndo avisa quando o CI falha, quando o pull request é aprovado, recebe pedido de alteração ou é mergeado, e quando pedem a sua revisão. E o gestor ganhou filtros nos relatórios recebidos.',
+    secoes: [
+      {
+        titulo: 'Avisos',
+        itens: [
+          'Avisos novos para os pull requests ligados ao cartão: CI falhou, aprovado, alteração pedida e mergeado. Por padrão chegam para quem é responsável e para quem segue o cartão; dá para mudar em Configurações → Minha conta, no grupo GitHub.',
+          'Pediram a sua revisão num pull request ligado a um cartão? O aviso chega só para você.',
+          'Em Minha conta, informe o seu usuário do GitHub: é por ele que o aviso de revisão acha você, e você não recebe aviso do que você mesmo fez lá.',
+          'Os avisos chegam em até 5 minutos depois que acontecem no GitHub.',
+        ],
+      },
+      {
+        titulo: 'Atividade no cartão',
+        itens: [
+          'A seção GitHub do cartão ganhou a lista de atividade: pull request ligado, CI que falhou ou voltou a passar, aprovações, pedidos de alteração e de revisão, merge.',
+        ],
+      },
+      {
+        titulo: 'Relatórios recebidos',
+        itens: [
+          'Filtro por pessoa: a lista mostra só quem mandou relatório para você.',
+          'Filtro por período: hoje, últimos 7 dias, últimos 30 dias, este mês ou duas datas escolhidas.',
+          'Busca por texto, no conteúdo do relatório e no nome de quem escreveu.',
+          'Situação: todos, só os não lidos ou só os que têm resposta nova na conversa.',
+          'Com algum filtro ligado, o topo mostra quantos relatórios apareceram e um botão para limpar os filtros.',
+        ],
+      },
+    ],
+  },
+  {
     versao: 'v3.2.0',
     data: '2026-12-30',
     titulo: 'Código do cartão e pull requests que se ligam sozinhos',

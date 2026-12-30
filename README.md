@@ -8,7 +8,7 @@ O quadro funciona no estilo kanban, com colunas configuráveis e arrastar-e-solt
 
 Desde a 3.0 o Kyndo tem vários painéis, no estilo dos servidores do Discord: cada pessoa tem uma conta só e participa dos painéis que quiser, e cada painel tem os próprios cartões, colunas e cargos.
 
-A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.2.0 (mostrada no canto da tela).
+A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.3.0 (mostrada no canto da tela).
 
 ---
 
@@ -113,6 +113,8 @@ Modelos de relatório guardam um texto pronto com campos que se preenchem sozinh
 
 O relatório vai para um ou mais gestores (quem acessa a Gestão): na hora, agendado para uma data e hora, ou automaticamente nos dias e horário escolhidos (com a opção de mandar o resumo gerado quando nada foi escrito). O gestor recebe na aba Recebidos e, se tiver e-mail, também por e-mail; cada relatório tem uma conversa entre quem escreveu e o gestor, com aviso de lido e de resposta nova.
 
+Na aba Recebidos, o gestor pode filtrar os relatórios por pessoa, por período (hoje, últimos 7 ou 30 dias, este mês ou duas datas escolhidas), por texto (no conteúdo e no nome de quem escreveu) e por situação (não lidos ou com resposta nova). A lista mostra os 200 relatórios mais recentes que batem com os filtros.
+
 **Gestão**
 
 Para quem tem a permissão: horas da equipe no período, quem está trabalhando agora, andamento dos cartões e a ficha de cada pessoa (horas por dia, por cartão e atividade, registros e cartões sob responsabilidade).
@@ -126,6 +128,8 @@ Cada cartão pode apontar para um repositório ou para um pull request (no menu 
 - **Pull request:** o cartão mostra a situação (aberto, rascunho, com conflito, mergeado ou fechado), quem abriu e de qual branch para qual, a revisão (quem aprovou, quem pediu alteração e quem ainda não respondeu), o CI do último commit job a job (o que falhou aparece primeiro, com link para o log) e os commits.
 - **No quadro**, o ícone do GitHub no cartão ganha a cor da situação do pull request: vermelho quando alguém precisa agir (CI falhou, alteração pedida ou conflito), amarelo quando está esperando (rascunho, CI rodando ou revisão pedida e não respondida), verde quando não há pendência, roxo quando foi mergeado e cinza quando foi fechado sem merge. Passando o mouse aparece o motivo. Com vários pull requests, o ícone fica com a cor do que mais precisa de atenção, mostra quantos são e a dica traz uma linha para cada um. Os filtros do quadro ganharam "CI falhando" e "PR esperando revisão".
 - **Repositório:** os últimos 20 commits do branch padrão.
+- **Atividade:** a seção GitHub do cartão lista o que aconteceu nos pull requests dele (ligado pelo código, CI que falhou ou voltou a passar, aprovação, pedido de alteração ou de revisão, merge), mais novo primeiro.
+- **Avisos:** CI falhou, aprovado, alteração pedida e mergeado viram aviso no sininho (e no e-mail, para quem tem) de quem é responsável ou segue o cartão; cada pessoa muda isso em Minha conta, no grupo GitHub. "Pediram sua revisão" vai só para a pessoa chamada, achada pelo usuário do GitHub que ela informa em Minha conta (com ele, ela também não recebe aviso do que ela mesma fez no GitHub). Os avisos chegam em até 5 minutos.
 
 O servidor atualiza sozinho os pull requests abertos a cada 5 minutos (e procura os que citam algum código), e abrir o cartão busca na hora. Mergeado ou fechado, o pull request não é mais consultado.
 

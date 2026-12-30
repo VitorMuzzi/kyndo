@@ -60,6 +60,8 @@ TIPOS = {
     "relatorio_resposta": ("Resposta na conversa de um relatório", "Relatórios", PESSOAL, "meus", None),
     "cronometro": ("Meu cronômetro foi desligado porque não respondi o \"Ainda está aí?\" (a cada 4 horas)", "Cronômetro", PESSOAL, "meus", None),
     "resumo_semanal": ("Resumo semanal da equipe: horas, concluídos e atrasados (segunda, 8h)", "Resumos", PESSOAL, "nenhum", "acessar_gestao"),
+    "github": ("Pull request do card: CI falhou, aprovado, alteração pedida ou mergeado", "GitHub", DE_CARD, "seguidos", None),
+    "github_revisao": ("Pediram minha revisão num pull request (precisa do usuário do GitHub acima)", "GitHub", PESSOAL, "meus", None),
 }
 ROTULO_ALCANCE = {"nenhum": "Não receber", "meus": "Meus cards", "seguidos": "Meus e os que sigo", "todos": "Todos que vejo"}
 ENTREGAS = ("imediato", "resumo")
@@ -240,9 +242,11 @@ def _entregar(db, user, card, ator, linhas, assunto):
     )
 
 
-def avisar_card(db, card, ator, mudancas, candidatos=None):
+def avisar_card(db, card, ator, mudancas, candidatos=None, assunto_curto=None):
     """`mudancas` = [(tipo, linha)]. Cada pessoa recebe, num e-mail só, as
-    linhas dos tipos que ela quer no alcance em que está deste card."""
+    linhas dos tipos que ela quer no alcance em que está deste card.
+    `assunto_curto` troca o rótulo do tipo no assunto (quando o rótulo é
+    longo demais pra título, como o do GitHub)."""
     if not mudancas:
         return
     atuais = modos(db)
@@ -260,7 +264,7 @@ def avisar_card(db, card, ator, mudancas, candidatos=None):
         if minhas:
             linhas = [linha for _, linha in minhas]
             # o assunto fala do tipo que ESTA pessoa recebeu, não do primeiro da lista
-            assunto = (f'{TIPOS[minhas[0][0]][0]}: "{card.titulo}"' if len(minhas) == 1
+            assunto = (f'{assunto_curto or TIPOS[minhas[0][0]][0]}: "{card.titulo}"' if len(minhas) == 1
                        else f'Novidades no card "{card.titulo}"')
             registrar(db, u, minhas[0][0] if len(minhas) == 1 else "card", assunto, linhas, card=card, ator=ator)
             if por_email and u.email:

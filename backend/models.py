@@ -29,6 +29,9 @@ class UserDB(BaseConta):
     sessao_versao = Column(Integer, default=0)  # sobe no "Sair": derruba os tokens já emitidos dessa pessoa
     email = Column(String, nullable=True, index=True)  # minúsculo; único (conferido em routers/emails.py)
     email_prefs = Column(JSON, nullable=True)  # {tipo de aviso: bool}; ausente = ligado — ver notificacoes.py
+    # usuário do GitHub, minúsculo e único (Minha conta): é por ele que o aviso
+    # "pediram sua revisão" acha a pessoa (ver github_eventos.py)
+    github_login = Column(String, nullable=True, index=True)
 
 
 class PainelDB(BaseConta):

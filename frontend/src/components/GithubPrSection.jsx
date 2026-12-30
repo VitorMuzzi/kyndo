@@ -2,9 +2,10 @@
 // - o link escrito no card: commits do repositório, ou da pull request a
 //   situação, as revisões, o CI (job a job) e os commits;
 // - as pull requests que se ligaram sozinhas por citar o código do card
-//   (PRI-42) no título ou no branch, cada uma abrindo os mesmos detalhes.
+//   (PRI-42) no título ou no branch, cada uma abrindo os mesmos detalhes;
+// - a atividade: o que aconteceu nelas (CI, revisões, merge), mais novo primeiro.
 import React, { useEffect, useState } from 'react';
-import { GitPullRequest, GitMerge, XCircle, ExternalLink, GitBranch, Lock, AlertTriangle, CheckCircle2, Loader2, MinusCircle, Ban, GitPullRequestDraft, ChevronDown, ChevronRight, X } from 'lucide-react';
+import { GitPullRequest, GitMerge, XCircle, ExternalLink, GitBranch, Lock, AlertTriangle, CheckCircle2, Loader2, MinusCircle, Ban, GitPullRequestDraft, ChevronDown, ChevronRight, X, Link2, Unlink, Eye, RotateCcw } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 import { GitHubIcon } from '../constants.jsx';
 
@@ -245,6 +246,70 @@ const PrLigada = ({ pr, ciDisponivel, aberta: abertaNoInicio, onDesligar }) => {
   );
 };
 
+// ícone e cor de cada acontecimento do histórico (ações gravadas no backend, github_eventos.py)
+const EVENTO_STYLE = {
+  github_pr_ligado: { icon: Link2, classes: 'text-sky-400' },
+  github_pr_desligado: { icon: Unlink, classes: 'text-slate-500' },
+  github_ci_falhou: { icon: XCircle, classes: 'text-red-400' },
+  github_ci_passou: { icon: CheckCircle2, classes: 'text-emerald-400' },
+  github_pr_aprovado: { icon: CheckCircle2, classes: 'text-emerald-400' },
+  github_alteracao_pedida: { icon: AlertTriangle, classes: 'text-red-400' },
+  github_revisao_pedida: { icon: Eye, classes: 'text-amber-400' },
+  github_pr_mergeado: { icon: GitMerge, classes: 'text-purple-400' },
+  github_pr_fechado: { icon: XCircle, classes: 'text-slate-500' },
+  github_pr_reaberto: { icon: RotateCcw, classes: 'text-emerald-400' },
+};
+const EVENTOS_FECHADO = 5;  // quantos aparecem antes do "ver tudo"
+
+// link de PR → "repo#123" (o resto volta como veio)
+const nomeDoLink = (url) => (url || '').replace(/^https:\/\/github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)\/?$/i, '$1#$2');
+
+// frase de cada acontecimento; ligar e tirar trazem o nome da PR pelo link
+function fraseDoEvento(e) {
+  if (e.acao === 'github_pr_ligado') return `${nomeDoLink(e.url)} ligado pelo código: ${e.texto}`;
+  if (e.acao === 'github_pr_desligado') return `${e.usuario} tirou ${nomeDoLink(e.url)} do card`;
+  return e.texto;
+}
+
+// ISO → "dd/mm hh:mm"
+function formatarQuando(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+// histórico do GitHub no card: PR ligada/tirada, CI, revisões, merge
+const Atividade = ({ eventos }) => {
+  const [tudo, setTudo] = useState(false);
+  if (!eventos?.length) return null;
+  const mostrados = tudo ? eventos : eventos.slice(0, EVENTOS_FECHADO);
+  return (
+    <div className="space-y-1.5">
+      <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Atividade</p>
+      <div className="space-y-1">
+        {mostrados.map((e, i) => {
+          const st = EVENTO_STYLE[e.acao] || { icon: GitPullRequest, classes: 'text-slate-500' };
+          const Icone = st.icon;
+          return (
+            <div key={`${e.data}-${i}`} className="flex items-start gap-2 text-xs">
+              <Icone size={13} className={`shrink-0 mt-0.5 ${st.classes}`}/>
+              <span className="flex-1 min-w-0 text-slate-300 break-words">
+                {fraseDoEvento(e)}
+              </span>
+              <span className="shrink-0 text-[10px] text-slate-500">{formatarQuando(e.data)}</span>
+            </div>
+          );
+        })}
+      </div>
+      {eventos.length > EVENTOS_FECHADO && (
+        <button type="button" onClick={() => setTudo(t => !t)} className="text-[11px] font-bold text-slate-400 hover:text-slate-200">
+          {tudo ? 'Ver menos' : `Ver tudo (${eventos.length})`}
+        </button>
+      )}
+    </div>
+  );
+};
+
 export default function GithubPrSection({ cardId }) {
   const [info, setInfo] = useState(null);  // resposta do servidor: link do card e PRs ligadas pelo código
   const [erroDesligar, setErroDesligar] = useState('');
@@ -299,6 +364,7 @@ export default function GithubPrSection({ cardId }) {
           {erroDesligar && <p className="text-xs text-red-400">{erroDesligar}</p>}
         </div>
       )}
+      <Atividade eventos={info.eventos}/>
     </div>
   );
 }

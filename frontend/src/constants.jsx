@@ -5,7 +5,7 @@ import React from 'react';
 import { SquareKanban, ChartGantt, StickyNote, ClipboardList, PenTool, ChartColumn, Briefcase, Settings, ShieldCheck } from 'lucide-react';
 
 // versão mostrada na tela (sobe junto com o commit)
-export const APP_VERSION = 'v3.2.0';
+export const APP_VERSION = 'v3.3.0';
 
 // cores dos chips de usuário
 export const USER_COLORS = [

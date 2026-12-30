@@ -410,28 +410,74 @@ def configurar_automatico(corpo: EnvioAutomatico, db: Session = Depends(get_db),
 
 # ------------------------------------------------------- recebidos/conversa
 
+SITUACOES = ("nao_lidos", "resposta_nova")
+RECEBIDOS_NA_LISTA = 200
+
+
+def _envios_recebidos(db, user, autor_id=None, de=None, ate=None):
+    """Envios feitos à pessoa (mais antigo primeiro), já sem quem a equipe
+    dela não alcança (gestor limitado à própria equipe)."""
+    q = db.query(RelatorioEnvioDB).filter(RelatorioEnvioDB.para_user_id == user.id)
+    if autor_id:
+        q = q.filter(RelatorioEnvioDB.de_user_id == autor_id)
+    if de:
+        q = q.filter(RelatorioEnvioDB.data >= de)  # AAAA-MM-DD: comparar texto funciona
+    if ate:
+        q = q.filter(RelatorioEnvioDB.data <= ate)
+    equipe = equipe_visivel(db, user)
+    return [e for e in q.order_by(RelatorioEnvioDB.enviado_em).all() if equipe is None or e.de_user_id in equipe]
+
+
 @router.get("/relatorios/recebidos")
-def recebidos(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
-    """Relatórios enviados à pessoa, um por (quem escreveu, dia), mais recente primeiro.
+def recebidos(autor_id: Optional[str] = None, de: Optional[str] = None, ate: Optional[str] = None,
+              busca: Optional[str] = None, situacao: Optional[str] = None,
+              db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
+    """Relatórios enviados à pessoa, um por (quem escreveu, dia), mais recente
+    primeiro, no máximo RECEBIDOS_NA_LISTA. Filtros (todos opcionais, valem
+    antes do limite, então acham relatório antigo também):
+    autor_id (quem escreveu), de/ate (dia do relatório, AAAA-MM-DD), busca
+    (no texto e no nome de quem escreveu) e situacao (nao_lidos | resposta_nova).
     Qualquer logado — na prática só gestor recebe."""
+    if de:
+        _dia(de)
+    if ate:
+        _dia(ate)
+    if situacao and situacao not in SITUACOES:
+        raise HTTPException(status_code=400, detail="Situação inválida.")
     nomes = _nomes(db)
-    equipe = equipe_visivel(db, current_user)  # gestor limitado: só os da equipe dele
     grupos = {}
-    for e in (db.query(RelatorioEnvioDB).filter(RelatorioEnvioDB.para_user_id == current_user.id)
-              .order_by(RelatorioEnvioDB.enviado_em).all()):
-        if equipe is not None and e.de_user_id not in equipe:
-            continue
+    for e in _envios_recebidos(db, current_user, autor_id, de, ate):
         g = grupos.setdefault((e.de_user_id, e.data), {"autor_id": e.de_user_id, "autor_nome": nomes.get(e.de_user_id, e.de_nome),
                                                      "data": e.data, "lido": True})
         g["enviado_em"] = e.enviado_em
-        g["resumo"] = " ".join((e.conteudo or "").split())[:120]
+        g["origem"] = e.origem or "manual"
+        g["conteudo"] = e.conteudo or ""  # o último envio vale (só pra busca; sai antes de responder)
         g["lido"] = g["lido"] and e.lido_em is not None
-    for (autor_id, data), g in grupos.items():
+    termo = (busca or "").strip().lower()
+    itens = []
+    for (autor, data), g in grupos.items():
+        conteudo = g.pop("conteudo")
+        if termo and termo not in conteudo.lower() and termo not in (g["autor_nome"] or "").lower():
+            continue
+        g["resumo"] = " ".join(conteudo.split())[:120]
         g["mensagens_nao_lidas"] = db.query(RelatorioMensagemDB).filter(
-            RelatorioMensagemDB.autor_id == autor_id, RelatorioMensagemDB.data == data,
+            RelatorioMensagemDB.autor_id == autor, RelatorioMensagemDB.data == data,
             RelatorioMensagemDB.gestor_id == current_user.id, RelatorioMensagemDB.de_user_id != current_user.id,
             RelatorioMensagemDB.lida_em == None).count()  # noqa: E711
-    return sorted(grupos.values(), key=lambda g: g["enviado_em"], reverse=True)[:200]
+        if situacao == "nao_lidos" and g["lido"]:
+            continue
+        if situacao == "resposta_nova" and not g["mensagens_nao_lidas"]:
+            continue
+        itens.append(g)
+    return sorted(itens, key=lambda g: g["enviado_em"], reverse=True)[:RECEBIDOS_NA_LISTA]
+
+
+# quem já mandou relatório pra pessoa (opções do filtro "Pessoa"), por nome
+@router.get("/relatorios/recebidos/pessoas")
+def pessoas_dos_recebidos(db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
+    nomes = _nomes(db)
+    pessoas = {e.de_user_id: nomes.get(e.de_user_id, e.de_nome) for e in _envios_recebidos(db, current_user)}
+    return sorted(({"id": i, "nome": n} for i, n in pessoas.items()), key=lambda p: (p["nome"] or "").lower())
 
 
 # abre um relatório recebido (só se foi enviado a quem pede) e marca como lido

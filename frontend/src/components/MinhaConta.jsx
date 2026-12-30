@@ -1,7 +1,8 @@
-// Aba "Minha conta" das Configurações: e-mail, troca de senha e preferências de avisos (sininho e e-mail).
+// Aba "Minha conta" das Configurações: e-mail, troca de senha, usuário do GitHub e preferências de avisos (sininho e e-mail).
 import React, { useEffect, useState } from 'react';
 import { KeyRound, Lock, Mail } from 'lucide-react';
 import { API, authFetch, guardarSessao } from '../api.js';
+import { GitHubIcon } from '../constants.jsx';
 
 // classe dos campos de texto
 const CAMPO = 'w-full p-2 bg-slate-900 text-slate-100 border border-slate-700 rounded-lg outline-none focus:border-emerald-500 text-sm';
@@ -70,8 +71,47 @@ function MinhaSenha({ user }) {
   );
 }
 
+// Bloco "Meu usuário do GitHub": com ele o Kyndo avisa quando pedem sua
+// revisão num pull request e não avisa você do que você mesmo fez lá.
+function MeuGithub({ atual, onSalvo }) {
+  const [login, setLogin] = useState(atual || '');
+  const [erro, setErro] = useState('');
+  const [aviso, setAviso] = useState('');
+
+  const salvar = async (e) => {
+    e.preventDefault();
+    setErro(''); setAviso('');
+    const res = await authFetch(`${API}/me/github`, { method: 'PUT', body: JSON.stringify({ login }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { setErro(data.detail || 'Não foi possível salvar.'); return; }
+    setLogin(data.github_login || '');
+    setAviso(data.github_login ? 'Usuário do GitHub salvo.' : 'Usuário do GitHub removido.');
+    onSalvo(data.github_login);
+  };
+
+  return (
+    <form onSubmit={salvar} className="md:col-span-2 bg-slate-800 p-6 rounded-xl border border-slate-700 space-y-3">
+      <h3 className="text-lg font-bold text-slate-100 flex items-center gap-2"><GitHubIcon size={20}/> Meu usuário do GitHub</h3>
+      <p className="text-xs text-slate-400">
+        Opcional. Com ele, você recebe o aviso quando pedirem sua revisão num pull request ligado a um card,
+        e não recebe aviso do que você mesmo fez no GitHub (como a sua própria aprovação).
+      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex items-center gap-1 flex-1 min-w-[200px] max-w-sm">
+          <span className="text-sm text-slate-500">@</span>
+          <input value={login} onChange={e => setLogin(e.target.value)} placeholder="seu-usuario" maxLength={40} className={CAMPO}/>
+        </div>
+        <button type="submit" disabled={(login || '') === (atual || '')}
+          className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold">Salvar</button>
+      </div>
+      {erro && <p className="text-xs font-bold text-red-400">{erro}</p>}
+      {aviso && <p className="text-xs font-bold text-emerald-400">{aviso}</p>}
+    </form>
+  );
+}
+
 // Aba "Minha conta" das Configurações — aberta a todos: o próprio e-mail, a
-// troca de senha e quais avisos receber.
+// troca de senha, o usuário do GitHub e quais avisos receber.
 export default function MinhaConta({ user }) {
   const [conta, setConta] = useState(null);   // { email, preferencias, entrega, ... } vindo do servidor
   const [editandoEmail, setEditandoEmail] = useState(false);  // formulário de e-mail aberto
@@ -164,6 +204,8 @@ export default function MinhaConta({ user }) {
 
       {/* bloco "Minha senha": ao lado do e-mail */}
       <MinhaSenha user={user}/>
+
+      <MeuGithub atual={conta.github_login} onSalvo={l => setConta(c => ({ ...c, github_login: l }))}/>
 
       {/* bloco "Avisos": vale pro sininho e pro e-mail — como receber + alcance de cada aviso */}
       <div className="md:col-span-2 bg-slate-800 p-6 rounded-xl border border-slate-700 space-y-4">

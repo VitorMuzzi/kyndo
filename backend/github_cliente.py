@@ -290,6 +290,7 @@ def resumo_da_pr(client, dono, repo, numero, com_commits=False):
         "conflito": estado == "aberta" and pr.get("mergeable") is False,
         "autor": (pr.get("user") or {}).get("login"),
         "branch_origem": (pr.get("head") or {}).get("ref"), "branch_destino": (pr.get("base") or {}).get("ref"),
+        "sha": sha,  # último commit: CI que falha de novo num commit novo é outro aviso (github_eventos.py)
         "criado_em": pr.get("created_at"), "atualizado_em": pr.get("updated_at"),
         "revisao": revisao, "ci": ci,
     }

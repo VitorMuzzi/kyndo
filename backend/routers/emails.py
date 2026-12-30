@@ -1,6 +1,6 @@
 """E-mail do usuário, preferências de aviso e configuração dos e-mails automáticos.
 
-Rotas: /me/conta, /me/preferencias, /users/{id}/email e /config/emails (+ /teste)."""
+Rotas: /me/conta, /me/preferencias, /me/github, /users/{id}/email e /config/emails (+ /teste)."""
 import re
 from typing import Dict, Optional
 
@@ -21,6 +21,8 @@ from security import get_current_user, verify_password
 router = APIRouter()
 
 _FORMATO_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")  # checagem básica: algo@algo.algo
+# usuário do GitHub: letras, números e hífen (não no começo, no fim nem dois seguidos), até 39
+_FORMATO_GITHUB = re.compile(r"^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$")
 
 
 # corpo do PUT /users/{id}/email
@@ -68,6 +70,7 @@ def minha_conta(db: Session = Depends(get_db), current_user: UserDB = Depends(ge
     return {
         "nome": current_user.nome,
         "email": current_user.email,
+        "github_login": current_user.github_login,
         "email_ativo": email_envio.configurado(),
         "entrega": notificacoes.entrega(current_user),
         "hora_resumo_avisos": notificacoes.HORA_DO_RESUMO_DE_AVISOS,
@@ -87,6 +90,28 @@ def minhas_preferencias(body: PreferenciasUpdate, db: Session = Depends(get_db),
     notificacoes.gravar_preferencias(db, current_user, body.avisos, body.entrega)
     db.commit()
     return {"entrega": notificacoes.entrega(current_user), "preferencias": notificacoes.preferencias(db, current_user)}
+
+
+# corpo do PUT /me/github
+class GithubLoginUpdate(BaseModel):
+    login: Optional[str] = None  # vazio/nulo = tirar
+
+
+# Usuário do GitHub da própria pessoa — qualquer logado. Serve pro aviso
+# "pediram sua revisão" e pra não receber aviso do que ela mesma fez no
+# GitHub (github_eventos.py). Único entre as contas.
+@router.put("/me/github")
+def meu_github(body: GithubLoginUpdate, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
+    login = (body.login or "").strip().lstrip("@").lower()
+    if login and not _FORMATO_GITHUB.match(login):
+        raise HTTPException(status_code=400, detail="Usuário do GitHub inválido (só letras, números e hífen, até 39).")
+    if login:
+        outro = db.query(UserDB).filter(UserDB.github_login == login, UserDB.id != current_user.id).first()
+        if outro:
+            raise HTTPException(status_code=400, detail="Esse usuário do GitHub já está na conta de outra pessoa.")
+    current_user.github_login = login or None
+    db.commit()
+    return {"github_login": current_user.github_login}
 
 
 # troca e-mail: o próprio (com senha atual) ou de outro (trocar_senha_outros)
