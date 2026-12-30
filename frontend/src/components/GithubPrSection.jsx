@@ -1,8 +1,10 @@
-// Seção "GitHub" dentro do card: se o card tem link do GitHub, mostra os dados
-// buscados pelo servidor — commits do repositório, ou da pull request a
-// situação, as revisões, o CI (job a job) e os commits.
+// Seção "GitHub" dentro do card, com os dados buscados pelo servidor:
+// - o link escrito no card: commits do repositório, ou da pull request a
+//   situação, as revisões, o CI (job a job) e os commits;
+// - as pull requests que se ligaram sozinhas por citar o código do card
+//   (PRI-42) no título ou no branch, cada uma abrindo os mesmos detalhes.
 import React, { useEffect, useState } from 'react';
-import { GitPullRequest, GitMerge, XCircle, ExternalLink, GitBranch, Lock, AlertTriangle, CheckCircle2, Loader2, MinusCircle, Ban, GitPullRequestDraft } from 'lucide-react';
+import { GitPullRequest, GitMerge, XCircle, ExternalLink, GitBranch, Lock, AlertTriangle, CheckCircle2, Loader2, MinusCircle, Ban, GitPullRequestDraft, ChevronDown, ChevronRight, X } from 'lucide-react';
 import { API, authFetch } from '../api.js';
 import { GitHubIcon } from '../constants.jsx';
 
@@ -122,28 +124,35 @@ const ListaCommits = ({ commits }) => (
   </div>
 );
 
-export default function GithubPrSection({ cardId }) {
-  const [info, setInfo] = useState(null);  // resposta do servidor sobre o link do GitHub
-
-  // busca os dados do GitHub quando troca de card
-  useEffect(() => {
-    if (!cardId) return;
-    setInfo(null);
-    authFetch(`${API}/cards/${cardId}/github`).then(r => (r.ok ? r.json() : null)).then(setInfo);
-  }, [cardId]);
-
-  if (!info || !info.linked) return null;  // card sem link: some a seção
-
-  // servidor sem token do GitHub
-  if (!info.configurado) {
-    return (
-      <div className="space-y-2">
-        <Cabecalho/>
-        <p className="text-xs text-slate-500">{info.aviso || 'Integração com GitHub não configurada no servidor.'}</p>
+// estado, título, branches, revisão, CI e commits de uma pull request
+const DetalhesPr = ({ pr, ciDisponivel, comTitulo = true }) => {
+  const estado = ESTADO_STYLE[pr.estado] || ESTADO_STYLE.aberta;
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 flex-wrap">
+        <Selo icon={estado.icon} classes={estado.classes}>{estado.label}</Selo>
+        {pr.estado === 'aberta' && pr.rascunho && <Selo icon={GitPullRequestDraft} classes="bg-slate-700/40 text-slate-300 border-slate-600">Rascunho</Selo>}
+        {pr.conflito && <Selo icon={AlertTriangle} classes="bg-red-500/10 text-red-300 border-red-500/20">Conflito</Selo>}
       </div>
-    );
-  }
+      <div className="min-w-0">
+        {comTitulo && <p className="text-sm text-slate-200 font-bold truncate">{pr.titulo}</p>}
+        {pr.branch_origem && (
+          <p className="text-[11px] text-slate-500 truncate font-mono">
+            {pr.autor && <span className="font-sans">{pr.autor} · </span>}{pr.branch_origem} → {pr.branch_destino}
+          </p>
+        )}
+      </div>
 
+      <BlocoRevisao revisao={pr.revisao}/>
+      {pr.estado === 'aberta' && <BlocoCi ci={pr.ci} disponivel={ciDisponivel}/>}
+
+      {pr.commits?.length > 0 && <ListaCommits commits={pr.commits}/>}
+    </div>
+  );
+};
+
+// o link escrito no card: repositório ou pull request
+const LinkDoCard = ({ info }) => {
   // Erro sem nenhum dado: link irreconhecível, repo/PR inexistente, rede fora.
   if (info.erro && !info.nome_completo && !info.titulo) {
     return (
@@ -190,9 +199,6 @@ export default function GithubPrSection({ cardId }) {
   }
 
   // --- card apontando pra uma pull request
-  const estado = ESTADO_STYLE[info.estado] || ESTADO_STYLE.aberta;
-  const EstadoIcon = estado.icon;
-
   return (
     <div className="space-y-3">
       <Cabecalho>
@@ -200,24 +206,99 @@ export default function GithubPrSection({ cardId }) {
           #{info.numero} <ExternalLink size={11}/>
         </a>
       </Cabecalho>
-      <div className="flex items-center gap-2 flex-wrap">
-        <Selo icon={EstadoIcon} classes={estado.classes}>{estado.label}</Selo>
-        {info.estado === 'aberta' && info.rascunho && <Selo icon={GitPullRequestDraft} classes="bg-slate-700/40 text-slate-300 border-slate-600">Rascunho</Selo>}
-        {info.conflito && <Selo icon={AlertTriangle} classes="bg-red-500/10 text-red-300 border-red-500/20">Conflito</Selo>}
-      </div>
-      <div className="min-w-0">
-        <p className="text-sm text-slate-200 font-bold truncate">{info.titulo}</p>
-        {info.branch_origem && (
-          <p className="text-[11px] text-slate-500 truncate font-mono">
-            {info.autor && <span className="font-sans">{info.autor} · </span>}{info.branch_origem} → {info.branch_destino}
-          </p>
+      <DetalhesPr pr={info} ciDisponivel={info.ci_disponivel}/>
+    </div>
+  );
+};
+
+// cor do ícone de estado na linha compacta da PR
+const COR_DO_ESTADO = { aberta: 'text-emerald-400', mergeada: 'text-purple-400', fechada: 'text-red-400' };
+
+// Uma PR ligada pelo código: linha com estado, nome e título, que abre os
+// detalhes. O X tira a PR do card (código citado por engano).
+const PrLigada = ({ pr, ciDisponivel, aberta: abertaNoInicio, onDesligar }) => {
+  const [aberta, setAberta] = useState(abertaNoInicio);
+  const estado = ESTADO_STYLE[pr.estado];
+  const Seta = aberta ? ChevronDown : ChevronRight;
+  const nome = pr.repo && pr.numero ? `${pr.repo}#${pr.numero}` : pr.chave;
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-950/40">
+      <div className="flex items-center gap-2 p-2">
+        <button type="button" onClick={() => setAberta(a => !a)} className="flex-1 min-w-0 flex items-center gap-2 text-left group">
+          <Seta size={14} className="text-slate-500 shrink-0"/>
+          {estado && <estado.icon size={14} className={`shrink-0 ${COR_DO_ESTADO[pr.estado]}`}/>}
+          <span className="text-[11px] font-mono text-slate-500 shrink-0">{nome}</span>
+          <span className="text-xs text-slate-300 truncate group-hover:text-slate-100">{pr.titulo || pr.erro}</span>
+        </button>
+        <a href={pr.url} target="_blank" rel="noopener noreferrer" title="Abrir no GitHub" className="p-1 text-slate-500 hover:text-slate-200 shrink-0"><ExternalLink size={12}/></a>
+        {onDesligar && (
+          <button type="button" onClick={() => onDesligar(pr)} title="Tirar este pull request do card (o código foi citado por engano)"
+            className="p-1 text-slate-500 hover:text-red-400 shrink-0"><X size={13}/></button>
         )}
       </div>
+      {aberta && (
+        <div className="px-3 pb-3">
+          {pr.erro && !pr.titulo ? <p className="text-xs text-red-400">{pr.erro}</p> : <DetalhesPr pr={pr} ciDisponivel={ciDisponivel} comTitulo={false}/>}
+        </div>
+      )}
+    </div>
+  );
+};
 
-      <BlocoRevisao revisao={info.revisao}/>
-      {info.estado === 'aberta' && <BlocoCi ci={info.ci} disponivel={info.ci_disponivel}/>}
+export default function GithubPrSection({ cardId }) {
+  const [info, setInfo] = useState(null);  // resposta do servidor: link do card e PRs ligadas pelo código
+  const [erroDesligar, setErroDesligar] = useState('');
 
-      {info.commits.length > 0 && <ListaCommits commits={info.commits}/>}
+  // busca os dados do GitHub quando troca de card
+  useEffect(() => {
+    if (!cardId) return;
+    setInfo(null);
+    authFetch(`${API}/cards/${cardId}/github`).then(r => (r.ok ? r.json() : null)).then(setInfo);
+  }, [cardId]);
+
+  // tira a PR do card na hora (e no servidor, que não liga de novo)
+  const desligar = async (pr) => {
+    if (!window.confirm(`Tirar ${pr.repo ? `${pr.repo}#${pr.numero}` : pr.chave} deste card? Ele não volta a se ligar sozinho, mesmo citando o código.`)) return;
+    setErroDesligar('');
+    const res = await authFetch(`${API}/cards/${cardId}/github/desligar`, { method: 'POST', body: JSON.stringify({ chave: pr.chave }) });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setErroDesligar(data.detail || 'Não foi possível tirar o pull request.');
+      return;
+    }
+    setInfo(i => ({ ...i, automaticas: i.automaticas.filter(a => a.chave !== pr.chave) }));
+  };
+
+  const automaticas = info?.automaticas || [];
+  if (!info || (!info.linked && automaticas.length === 0)) return null;  // nada do GitHub: some a seção
+
+  // servidor sem App nem token
+  if (!info.configurado) {
+    return (
+      <div className="space-y-2">
+        <Cabecalho/>
+        <p className="text-xs text-slate-500">{info.aviso || 'Integração com GitHub não configurada no servidor.'}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {info.linked && <LinkDoCard info={info}/>}
+      {automaticas.length > 0 && (
+        <div className="space-y-2">
+          {!info.linked && <Cabecalho/>}
+          <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest"
+            title={`Pull requests que citam ${info.codigo} no título ou no branch se ligam sozinhos (em até 5 minutos).`}>
+            Ligados pelo código {info.codigo}
+          </p>
+          {automaticas.map(pr => (
+            <PrLigada key={pr.chave} pr={pr} ciDisponivel={info.ci_disponivel}
+              aberta={!info.linked && automaticas.length === 1} onDesligar={info.pode_desligar ? desligar : null}/>
+          ))}
+          {erroDesligar && <p className="text-xs text-red-400">{erroDesligar}</p>}
+        </div>
+      )}
     </div>
   );
 }

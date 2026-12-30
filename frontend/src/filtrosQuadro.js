@@ -23,9 +23,10 @@ export const ATRIBUTOS = [
   { val: 'nao_visto', label: 'Com novidade não vista', teste: c => c.nao_visto },
   { val: 'sugestao', label: 'Com sugestão pendente', teste: c => c.sugestoes_pendentes > 0, permissao: 'decidir_sugestoes' },
   { val: 'recorrente', label: 'Recorrentes', teste: c => c.recorrente },
-  { val: 'github', label: 'Com link do GitHub', teste: c => !!c.github_url },
-  { val: 'ci_falhando', label: 'CI falhando', teste: c => c.github?.ci === 'falha' },
-  { val: 'esperando_revisao', label: 'PR esperando revisão', teste: c => c.github?.estado === 'aberta' && c.github?.revisao === 'pendente' },
+  { val: 'github', label: 'Com GitHub', teste: c => !!c.github_url || !!c.github },
+  // c.github.prs: as PRs do card (link e código), ver sinal_dos_prs no backend
+  { val: 'ci_falhando', label: 'CI falhando', teste: c => (c.github?.prs || []).some(p => p.ci === 'falha') },
+  { val: 'esperando_revisao', label: 'PR esperando revisão', teste: c => (c.github?.prs || []).some(p => p.estado === 'aberta' && p.revisao === 'pendente') },
 ];
 
 // ordenações dos cards dentro da coluna

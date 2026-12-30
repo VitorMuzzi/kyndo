@@ -964,12 +964,14 @@ export default function App() {
                                                 ))}
                                               </div>
                                               <div className="flex items-center gap-2">
-                                                {/* ícone colorido pela situação da PR (revisão, CI); a dica diz o porquê */}
-                                                {ehLinkGithub(card.github_url) && (
-                                                  <a href={card.github_url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}
-                                                    title={card.github ? `${card.github.motivos.join(' · ')} (abrir no GitHub)` : 'Abrir no GitHub'}
-                                                    className={`${GITHUB_SINAL_COR[card.github?.cor] || 'text-slate-400'} hover:text-white transition-colors`}>
+                                                {/* ícone colorido pela situação das PRs (revisão, CI): a do link e
+                                                    as ligadas pelo código. A dica diz o porquê, uma linha por PR */}
+                                                {(ehLinkGithub(card.github_url) || card.github) && (
+                                                  <a href={ehLinkGithub(card.github_url) ? card.github_url : card.github.url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}
+                                                    title={card.github ? `${card.github.motivos.join('\n')}\n(abrir no GitHub)` : 'Abrir no GitHub'}
+                                                    className={`flex items-center gap-0.5 ${GITHUB_SINAL_COR[card.github?.cor] || 'text-slate-400'} hover:text-white transition-colors`}>
                                                     <GitHubIcon size={14} />
+                                                    {card.github?.prs?.length > 1 && <span className="text-[10px] font-bold">{card.github.prs.length}</span>}
                                                   </a>
                                                 )}
                                                 {qtdComentarios > 0 && (

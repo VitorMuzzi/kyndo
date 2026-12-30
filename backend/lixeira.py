@@ -13,6 +13,7 @@ import uuid
 from datetime import datetime, timedelta
 
 from attachment_storage import caminho_do_anexo
+from codigos import proximo_numero
 from models import (
     AttachmentDB, CardDB, CardSeenDB, CardSeguidorDB, ColumnDB, DrawingDB, ItemSeenDB, LixeiraDB,
     MembroDB, RoleDB, SuggestionDB, TimeEntryDB, UserDB, UserNoteDB, UserRoleDB,
@@ -101,6 +102,8 @@ def recuperar_card(db, dados):
             raise RecuperacaoImpossivel("Não há nenhuma coluna ativa para receber o card.")
         aviso = f'A coluna original não existe mais — o card voltou para "{primeira.titulo}".'
         card.status = primeira.id
+    if card.numero is None:  # excluído antes de os cards terem código
+        card.numero = proximo_numero(db)
     db.add(card)
     # devolve as dependências, pulando o que já existir de novo
     for r in dados.get("tempo") or []:

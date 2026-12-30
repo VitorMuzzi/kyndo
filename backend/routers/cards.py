@@ -13,12 +13,14 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import CardDB, CardSeenDB, CardSeguidorDB, ColumnDB, GithubPrDB, ItemSeenDB, SuggestionDB, TimeEntryDB, UserDB
+from models import (CardDB, CardPrDB, CardSeenDB, CardSeguidorDB, ColumnDB, GithubPrDB, ItemSeenDB, SuggestionDB,
+                    TimeEntryDB, UserDB)
 from schemas import CardMergeRequest, CardReorderItem, CardSchema
 from security import get_current_user
 from audit import (_mk_log, carimbar_autoria_checklist, log_card_created, log_card_deleted, process_card_update,
                    sanitize_secoes)
 from card_merge import CONFIRMACAO, confirmacao_valida, fundir_cards
+from codigos import codigo_do_card, prefixo_do_painel, proximo_numero
 from lixeira import excluir_card
 import notificacoes
 import transferencia
@@ -166,7 +168,7 @@ def _serialize_card(c: CardDB, visto_versao, item_seen_map, sugestoes_pendentes=
         "prioridade": c.prioridade, "autor": c.autor, "prazo": c.prazo,
         "data_criacao": c.data_criacao, "checklist": _annotate_checklist(c.checklist, item_seen_map), "secoes": c.secoes or [],
         "comentarios": c.comentarios,
-        "responsaveis": c.responsaveis, "github_url": c.github_url, "ordem": c.ordem,
+        "responsaveis": c.responsaveis, "github_url": c.github_url, "ordem": c.ordem, "numero": c.numero,
         "updated_em": c.updated_em,
         "alteracoes_nao_vistas": alteracoes_nao_vistas,
         "nao_visto": alteracoes_nao_vistas > 0,
@@ -260,16 +262,23 @@ def get_cards(db: Session = Depends(get_db), current_user: UserDB = Depends(get_
     sigo = {s.card_id for s in db.query(CardSeguidorDB).filter(CardSeguidorDB.user_id == current_user.id).all()}
     # Só se tem alguém com o cronômetro ligado no card, não quem — pro filtro do quadro.
     rodando = {card_id for (card_id,) in db.query(TimeEntryDB.card_id).filter(TimeEntryDB.fim == None).all()}  # noqa: E711
-    # Sinal da PR ligada (cor + motivos, CI, revisão), do cache que a
-    # atualização em segundo plano mantém — o quadro nunca chama o GitHub.
+    # Sinal das PRs do card (a do link e as ligadas pelo código), do cache que
+    # a atualização em segundo plano mantém: o quadro nunca chama o GitHub.
     prs = {g.chave: g.resumo for g in db.query(GithubPrDB).all()}
+    pelo_codigo = {}
+    for card_id, chave in db.query(CardPrDB.card_id, CardPrDB.chave).filter(CardPrDB.desligado_por == None).all():  # noqa: E711
+        pelo_codigo.setdefault(card_id, []).append(chave)
+    prefixo = prefixo_do_painel(db)
 
     def sinal_github(c):
         pr = gh.pr_do_link(c.github_url)
-        return gh.sinal_do_quadro(prs.get(gh.chave_da_pr(*pr))) if pr else None
+        chaves = [gh.chave_da_pr(*pr)] if pr else []
+        chaves += [k for k in pelo_codigo.get(c.id, []) if k not in chaves]
+        return gh.sinal_dos_prs([prs.get(k) for k in chaves])
 
     return [
         {**_serialize_card(c, seen_map.get(c.id), item_seen_map.get(c.id, {}), pendentes.get(c.id, 0)),
+         "codigo": codigo_do_card(prefixo, c.numero),
          "seguindo": c.id in sigo, "trabalhando_agora": c.id in rodando, "github": sinal_github(c)}
         for c in all_cards
     ]
@@ -322,6 +331,7 @@ def create_card(card: CardSchema, db: Session = Depends(get_db), current_user: U
         comentarios=_carimbar_comentarios(None, card.comentarios, current_user.nome),
         responsaveis=responsaveis,
         github_url=github_url or None,
+        numero=proximo_numero(db),
         ordem=max_ordem,
         updated_em=now_iso,
         recorrente=recorrente,

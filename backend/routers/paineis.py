@@ -1,5 +1,5 @@
 """Painéis e conta: listar os painéis da pessoa, criar um painel novo, mudar
-nome/cor do painel aberto, passar a posse dele, sair dele e trocar a própria
+nome/cor/prefixo dos códigos do painel aberto, passar a posse dele, sair dele e trocar a própria
 senha sem estar em painel nenhum.
 
 Rotas: GET/POST /paineis, PUT/DELETE /painel, POST /painel/posse,
@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from audit import _mk_log
+from codigos import validar_prefixo
 from database import PAINEL_PRINCIPAL, get_db, get_db_central
 from lixeira import excluir_usuario
 from membros import membro, membros_q, painel_da_sessao
@@ -35,7 +36,8 @@ def paineis_de(db, user):
               .join(MembroPainelDB, MembroPainelDB.painel_id == PainelDB.id)
               .filter(MembroPainelDB.user_id == user.id)
               .order_by(MembroPainelDB.entrou_em, PainelDB.nome).all())
-    return [{"id": p.id, "nome": p.nome, "cor": p.cor, "dono": p.dono_id == user.id} for p, _ in linhas]
+    return [{"id": p.id, "nome": p.nome, "cor": p.cor, "prefixo": p.prefixo, "dono": p.dono_id == user.id}
+            for p, _ in linhas]
 
 
 def _nome_valido(nome):
@@ -72,19 +74,22 @@ def novo_painel(body: PainelNovo, db: Session = Depends(get_db_central), conta: 
     nome = _nome_valido(body.nome)
     painel_id = criar_painel(nome, conta.id, cor=_cor_valida(body.cor) or "#10b981")
     p = db.query(PainelDB).filter(PainelDB.id == painel_id).first()
-    return {"id": p.id, "nome": p.nome, "cor": p.cor, "dono": True}
+    return {"id": p.id, "nome": p.nome, "cor": p.cor, "prefixo": p.prefixo, "dono": True}
 
 
 class PainelAlterado(BaseModel):
     nome: Optional[str] = None
     cor: Optional[str] = None
+    prefixo: Optional[str] = None
 
 
-# muda nome/cor do painel aberto — só o Superadmin do painel
+# muda nome, cor e prefixo dos códigos (PRI-42) do painel aberto — só o
+# Superadmin do painel. Trocar o prefixo muda o código de todos os cards; PR
+# já ligada continua ligada (a ligação é pelo card, não pelo texto).
 @router.put("/painel")
 def alterar_painel(body: PainelAlterado, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     if not is_superadmin(db, current_user):
-        raise HTTPException(status_code=403, detail="Só o Superadmin do painel pode mudar o nome e a cor dele.")
+        raise HTTPException(status_code=403, detail="Só o Superadmin do painel pode mudar o nome, a cor e o prefixo dele.")
     painel = db.query(PainelDB).filter(PainelDB.id == painel_da_sessao(db)).first()
     if body.nome is not None:
         nome = _nome_valido(body.nome)
@@ -94,8 +99,14 @@ def alterar_painel(body: PainelAlterado, db: Session = Depends(get_db), current_
             painel.nome = nome
     if body.cor is not None:
         painel.cor = _cor_valida(body.cor)
+    if body.prefixo is not None:
+        prefixo = validar_prefixo(db, body.prefixo, painel.id)
+        if prefixo != painel.prefixo:
+            _mk_log(db, None, painel.nome, current_user.nome, "painel_prefixo_alterado", alvo_tipo="painel",
+                    alvo_id=painel.id, valor_antigo=painel.prefixo, valor_novo=prefixo)
+            painel.prefixo = prefixo
     db.commit()
-    return {"id": painel.id, "nome": painel.nome, "cor": painel.cor}
+    return {"id": painel.id, "nome": painel.nome, "cor": painel.cor, "prefixo": painel.prefixo}
 
 
 PALAVRA_PARA_EXCLUIR = "DELETAR"

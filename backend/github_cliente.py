@@ -1,8 +1,9 @@
 """Conversa com a API do GitHub: autenticação e o resumo de uma pull request.
 
 Quem usa: routers/github.py (seção GitHub do card, buscada na hora) e
-github_atualizacao.py (de 5 em 5 minutos guarda o resumo das PRs abertas em
-github_prs, pro quadro mostrar o sinal do card sem chamar o GitHub).
+github_atualizacao.py (de 5 em 5 minutos procura PRs que citam o código de
+um card e guarda o resumo das PRs abertas em github_prs, pro quadro mostrar o
+sinal do card sem chamar o GitHub).
 
 Autenticação, nesta ordem:
 1. GitHub App (GITHUB_APP_ID + a chave privada .pem): o servidor assina um JWT
@@ -302,11 +303,81 @@ def resumo_da_pr(client, dono, repo, numero, com_commits=False):
 
 
 def sinal_do_quadro(resumo):
-    """O pedaço do resumo guardado que vai junto de cada card na lista do
-    quadro (ícone e filtros "CI falhando"/"esperando revisão")."""
+    """O pedaço do resumo guardado de uma PR que o quadro usa (ícone e
+    filtros "CI falhando"/"esperando revisão")."""
     if not resumo or "sinal" not in resumo:
         return None
     return {
         "estado": resumo.get("estado"), "cor": resumo["sinal"]["cor"], "motivos": resumo["sinal"]["motivos"],
         "ci": (resumo.get("ci") or {}).get("situacao"), "revisao": (resumo.get("revisao") or {}).get("situacao"),
+        "url": resumo.get("url"), "nome": f"{resumo.get('repo')}#{resumo.get('numero')}",
     }
+
+
+# do que mais pede atenção pro que menos: a cor do ícone é a da pior PR
+GRAVIDADE_DA_COR = ["vermelho", "amarelo", "verde", "roxo", "cinza"]
+
+
+def sinal_dos_prs(resumos):
+    """Sinal do card no quadro juntando todas as PRs dele (link e código):
+    cor da pior, uma linha de motivo por PR quando há mais de uma, e o link
+    da mais urgente. None se nenhuma tem resumo guardado ainda."""
+    prs = [s for s in (sinal_do_quadro(r) for r in resumos) if s]
+    if not prs:
+        return None
+    prs.sort(key=lambda p: GRAVIDADE_DA_COR.index(p["cor"]) if p["cor"] in GRAVIDADE_DA_COR else 9)
+    if len(prs) == 1:
+        motivos = prs[0]["motivos"]
+    else:
+        motivos = [f"{p['nome']}: {', '.join(p['motivos'])}" for p in prs]
+    return {"cor": prs[0]["cor"], "motivos": motivos, "url": prs[0]["url"], "prs": prs}
+
+
+# ------------------------------------------------------------ varredura (código no PR)
+
+def repositorios_do_app(client):
+    """[(dono, repo)] de todos os repositórios que o App enxerga, em todas
+    as instalações. Só no modo App (o token pessoal não tem essa lista)."""
+    cab = {**_CABECALHOS_BASE, "Authorization": f"Bearer {_jwt_do_app()}"}
+    r = client.get(f"{GITHUB_API}/app/installations", headers=cab, params={"per_page": 100})
+    if r.status_code == 401:
+        raise SemAcessoGithub("O GitHub recusou o App (confira o GITHUB_APP_ID e a chave .pem).")
+    if r.status_code != 200:
+        raise SemAcessoGithub(f"GitHub retornou {r.status_code} ao listar as instalações do App")
+    repos = []
+    for inst in r.json() or []:
+        dono = (inst.get("account") or {}).get("login")
+        if not dono:
+            continue
+        with _trava:
+            _instalacoes[dono.lower()] = inst["id"]  # poupa a busca da instalação no token
+        r_repos = client.get(f"{GITHUB_API}/installation/repositories", headers=cabecalhos(client, dono),
+                             params={"per_page": 100})
+        if r_repos.status_code != 200:
+            log.warning("GitHub retornou %s ao listar os repositórios de %s", r_repos.status_code, dono)
+            continue
+        for repo in (r_repos.json() or {}).get("repositories") or []:
+            dono_repo = (repo.get("owner") or {}).get("login") or dono
+            if repo.get("name"):
+                repos.append((dono_repo, repo["name"]))
+    return repos
+
+
+PRS_POR_VARREDURA = 50  # as mais recém-mexidas de cada repositório
+
+
+def prs_recentes(client, dono, repo):
+    """As PRs mexidas por último no repositório (abertas ou não), com o que
+    pode citar o código do card: título e branch. Quem acabou de abrir ou
+    renomear uma PR está sempre no topo dessa lista."""
+    r = client.get(f"{GITHUB_API}/repos/{dono}/{repo}/pulls", headers=cabecalhos(client, dono),
+                   params={"state": "all", "sort": "updated", "direction": "desc", "per_page": PRS_POR_VARREDURA})
+    if r.status_code != 200:
+        log.warning("GitHub retornou %s ao listar as PRs de %s/%s", r.status_code, dono, repo)
+        return []
+    return [
+        # o link é montado aqui (vira botão na tela), não copiado da resposta
+        {"chave": chave_da_pr(dono, repo, p["number"]), "url": f"https://github.com/{dono}/{repo}/pull/{p['number']}",
+         "titulo": p.get("title") or "", "branch": (p.get("head") or {}).get("ref") or ""}
+        for p in r.json() or [] if p.get("number")
+    ]

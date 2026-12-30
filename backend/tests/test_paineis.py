@@ -33,7 +33,7 @@ def test_criar_painel_dono_e_isolamento(client, admin_token):
     pid = _painel_da(client, bia["token"])
     # quem cria é dona e Superadmin do painel novo
     meus = client.get("/paineis", headers=auth(bia["token"])).json()
-    assert {"id": pid, "nome": "Painel da Bia", "cor": "#3366ff", "dono": True} in meus
+    assert {"id": pid, "nome": "Painel da Bia", "cor": "#3366ff", "prefixo": "PAI", "dono": True} in meus
     perms = client.get("/me/permissions", headers=_no(pid, bia["token"])).json()
     assert perms["painel"]["sou_superadmin"] is True and "gerenciar_cargos" in perms["permissions"]
     # painel novo já vem com as colunas e os cargos padrão, e só ela de membro

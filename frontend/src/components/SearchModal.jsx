@@ -1,5 +1,5 @@
-// Busca rápida de cards (janela tipo "paleta de comandos"): filtra por título,
-// descrição, autor ou responsável e navega com as setas do teclado.
+// Busca rápida de cards (janela tipo "paleta de comandos"): filtra por código
+// (PRI-42), título, descrição, autor ou responsável e navega com as setas.
 import React, { useState, useEffect, useRef } from 'react';
 import { Search, X } from 'lucide-react';
 import { PRIORIDADES_BADGE, userColor } from '../constants.jsx';
@@ -17,14 +17,16 @@ export default function SearchModal({ cards, cols, onSelect, onClose }) {
 
   // filtra os cards (no máximo 30 resultados)
   const q = query.trim().toLowerCase();
+  // o código exato vem primeiro: "pri-4" mostra o PRI-4 antes do PRI-42
   const results = q.length < 1 ? [] : Object.values(cards).filter(c => {
     return (
+      c.codigo?.toLowerCase().includes(q) ||
       c.titulo?.toLowerCase().includes(q) ||
       c.descricao?.toLowerCase().includes(q) ||
       c.autor?.toLowerCase().includes(q) ||
       (c.responsaveis || []).some(r => r.toLowerCase().includes(q))
     );
-  }).slice(0, 30);
+  }).sort((a, b) => (b.codigo?.toLowerCase() === q) - (a.codigo?.toLowerCase() === q)).slice(0, 30);
 
   // mudou a busca: volta o destaque pro primeiro
   useEffect(() => { setCursor(0); }, [query]);
@@ -72,7 +74,7 @@ export default function SearchModal({ cards, cols, onSelect, onClose }) {
         <div ref={listRef} className="max-h-[60vh] overflow-y-auto custom-scrollbar py-1">
           {q.length < 1 ? (
             <p className="text-white/25 text-xs text-center py-8 font-mono">
-              Digite para buscar por título, descrição ou responsável
+              Digite para buscar por código (PRI-42), título, descrição ou responsável
             </p>
           ) : results.length === 0 ? (
             <p className="text-white/25 text-xs text-center py-8">Nenhum card encontrado</p>
@@ -88,6 +90,7 @@ export default function SearchModal({ cards, cols, onSelect, onClose }) {
 
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
+                    {card.codigo && <span className="text-[10px] font-mono font-bold text-white/40 shrink-0">{card.codigo}</span>}
                     <span className="text-white text-sm font-bold truncate">{card.titulo}</span>
                     <span className={`text-[10px] font-black px-1.5 py-0.5 rounded shrink-0 ${PRIORIDADES_BADGE[card.prioridade || 'Normal']}`}>
                       {card.prioridade || 'Normal'}

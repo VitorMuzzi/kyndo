@@ -1,9 +1,13 @@
 """Atualização das pull requests em segundo plano.
 
-De `intervalo` em `intervalo` segundos (5 min por padrão), passa por cada
-painel, busca no GitHub as PRs abertas ligadas a algum card e guarda o resumo
-em github_prs. O quadro só lê esse cache (ele se atualiza sozinho a cada 10 s
-pela lista de cards), então o sinal de PR/CI aparece sem ninguém abrir o card.
+De `intervalo` em `intervalo` segundos (5 min por padrão):
+1. (só com o GitHub App) lista as PRs mexidas por último em cada repositório
+   que o App enxerga, e liga ao card a PR que cita o código dele (PRI-42) no
+   título ou no branch (card_prs);
+2. passa por cada painel, busca no GitHub as PRs abertas ligadas a algum card
+   (pelo link ou pelo código) e guarda o resumo em github_prs.
+O quadro só lê esse cache (ele se atualiza sozinho a cada 10 s pela lista de
+cards), então o sinal de PR/CI aparece sem ninguém abrir o card.
 
 - PR fechada ou mergeada não é buscada de novo: o retrato final já ficou guardado.
 - PR que nenhum card aponta mais sai do cache.
@@ -18,8 +22,10 @@ from datetime import datetime
 import httpx
 
 import github_cliente as gh
+from audit import _mk_log
+from codigos import codigo_do_card, codigos_no_texto, prefixo_do_painel
 from database import sessao_painel
-from models import CardDB, GithubPrDB
+from models import CardDB, CardPrDB, GithubPrDB
 
 log = logging.getLogger("kyndo.github")
 
@@ -51,13 +57,73 @@ def guardar(db, chave, resumo, erro):
 
 
 def prs_ligadas(db):
-    """{chave: (dono, repo, número)} das PRs apontadas por algum card do painel."""
+    """{chave: (dono, repo, número)} das PRs de algum card do painel: o link
+    escrito no card e as que se ligaram pelo código (de card que não está na
+    lixeira e que ninguém desligou)."""
+    urls = [u for (u,) in db.query(CardDB.github_url).filter(CardDB.github_url != None, CardDB.github_url != "").all()]  # noqa: E711
+    urls += [u for (u,) in db.query(CardPrDB.url).join(CardDB, CardDB.id == CardPrDB.card_id)
+             .filter(CardPrDB.desligado_por == None).all()]  # noqa: E711
     ligadas = {}
-    for (url,) in db.query(CardDB.github_url).filter(CardDB.github_url != None, CardDB.github_url != "").all():  # noqa: E711
+    for url in urls:
         pr = gh.pr_do_link(url)
         if pr:
             ligadas[gh.chave_da_pr(*pr)] = pr
     return ligadas
+
+
+def varrer_repositorios(client):
+    """PRs mexidas por último em todos os repositórios do App. Só no modo
+    App: o token pessoal não diz quais repositórios olhar. Um repositório com
+    problema não para os outros."""
+    if gh.modo() != "app":
+        return []
+    # Exception larga de propósito: uma resposta estranha do GitHub aqui não
+    # pode impedir a atualização das PRs que já estão ligadas.
+    try:
+        repos = gh.repositorios_do_app(client)
+    except Exception:  # noqa: BLE001
+        log.exception("Não deu pra listar os repositórios do GitHub App")
+        return []
+    encontradas = []
+    for dono, repo in repos:
+        try:
+            encontradas += gh.prs_recentes(client, dono, repo)
+        except Exception:  # noqa: BLE001
+            log.exception("Não deu pra listar as PRs de %s/%s", dono, repo)
+    return encontradas
+
+
+def ligar_pelo_codigo(db, prefixo, encontradas):
+    """Liga a cada card as PRs que citam o código dele no título ou no branch.
+    Não liga de novo a que alguém desligou, nem repete a do link do card.
+    Cada ligação entra no histórico do card. Não faz commit; devolve quantas."""
+    if not prefixo or not encontradas:
+        return 0
+    citadas = {}  # número do card -> PRs que citam
+    for pr in encontradas:
+        for pre, numero in codigos_no_texto(pr["titulo"], pr["branch"]):
+            if pre == prefixo.upper():
+                citadas.setdefault(numero, []).append(pr)
+    if not citadas:
+        return 0
+    cards = db.query(CardDB).filter(CardDB.numero.in_(list(citadas))).all()
+    ja_ligadas = {(c, k) for c, k in db.query(CardPrDB.card_id, CardPrDB.chave)
+                  .filter(CardPrDB.card_id.in_([c.id for c in cards])).all()}
+    agora = datetime.now().isoformat()
+    novas = 0
+    for card in cards:
+        manual = gh.pr_do_link(card.github_url)
+        chave_manual = gh.chave_da_pr(*manual) if manual else None
+        for pr in citadas[card.numero]:
+            if (card.id, pr["chave"]) in ja_ligadas or pr["chave"] == chave_manual:
+                continue
+            db.add(CardPrDB(card_id=card.id, chave=pr["chave"], url=pr["url"], ligado_em=agora))
+            ja_ligadas.add((card.id, pr["chave"]))
+            _mk_log(db, card.id, card.titulo, "sistema", "github_pr_ligado", valor_novo=pr["url"],
+                    detalhe=f'{codigo_do_card(prefixo, card.numero)} citado em "{pr["titulo"]}" ({pr["branch"]})')
+            novas += 1
+    db.flush()  # a sessão não faz autoflush: a atualização logo abaixo precisa enxergar as novas
+    return novas
 
 
 def atualizar_painel(db, client, buscadas):
@@ -89,9 +155,11 @@ def atualizar_prs_abertas():
     buscadas = {}
     total = 0
     with gh.novo_cliente() as client:
+        encontradas = varrer_repositorios(client)  # uma vez só, vale pra todos os painéis
         for painel_id in ids_dos_paineis():
             db = sessao_painel(painel_id)
             try:
+                ligar_pelo_codigo(db, prefixo_do_painel(db), encontradas)
                 total += atualizar_painel(db, client, buscadas)
             except Exception:  # noqa: BLE001 — um painel com problema não pode parar os outros
                 db.rollback()

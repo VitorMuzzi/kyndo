@@ -41,6 +41,9 @@ class PainelDB(BaseConta):
     cor = Column(String, default="#10b981")
     dono_id = Column(String, index=True)  # quem criou (ou recebeu a posse); tem o cargo Superadmin do painel
     criado_em = Column(String)
+    # Começo do código dos cards (PRI-42): 2 a 6 letras/números, único entre os
+    # painéis — é ele que liga a PR do GitHub ao card certo (ver codigos.py).
+    prefixo = Column(String, nullable=True)
 
 
 class MembroPainelDB(BaseConta):
@@ -98,6 +101,7 @@ class CardDB(Base):
     comentarios = Column(JSON)  # [{id, texto, ...}]
     responsaveis = Column(JSON)  # lista de nomes
     github_url = Column(String, nullable=True)
+    numero = Column(Integer, nullable=True, index=True)  # número do código (PRI-42); nunca reaproveitado (codigos.py)
     ordem = Column(Integer, default=0)  # posição dentro da coluna
     updated_em = Column(String, default="")
     alteracoes = Column(Integer, default=0)  # contador de edições; comparado com card_seen pra badge de "novidade"
@@ -116,6 +120,21 @@ class GithubPrDB(Base):
     resumo = Column(JSON, nullable=True)  # resumo_da_pr sem os commits; None se nunca deu certo
     erro = Column(String, nullable=True)  # erro da última tentativa (o resumo anterior fica)
     atualizado_em = Column(String)  # ISO da última tentativa
+
+
+class CardPrDB(Base):
+    """Pull request ligada a um card sozinha, por citar o código dele (PRI-42)
+    no título ou no branch (ver github_atualizacao.py). O link escrito à mão
+    continua em CardDB.github_url; aqui fica só o que veio pelo código."""
+    __tablename__ = "card_prs"
+    card_id = Column(String, primary_key=True, index=True)
+    chave = Column(String, primary_key=True, index=True)  # "dono/repo#123", minúsculo (como em github_prs)
+    url = Column(String)
+    ligado_em = Column(String)  # ISO
+    # Alguém tirou a PR do card (o código foi citado por engano): a linha fica
+    # pra varredura não ligar de novo.
+    desligado_por = Column(String, nullable=True)
+    desligado_em = Column(String, nullable=True)
 
 
 class CardTransferidoDB(Base):

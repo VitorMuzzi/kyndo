@@ -259,15 +259,18 @@ export function ConfigPainel({ painel, user, onSalvo }) {
   const ehPrincipal = painel?.id === 'principal';
   const [nome, setNome] = useState(painel?.nome || '');
   const [cor, setCor] = useState(painel?.cor || CORES_PAINEL[0]);
+  const [prefixo, setPrefixo] = useState(painel?.prefixo || '');
   const [msg, setMsg] = useState(null);
 
   const salvar = async (e) => {
     e.preventDefault();
     setMsg(null);
-    const res = await authFetch(`${API}/painel`, { method: 'PUT', body: JSON.stringify({ nome, cor }) });
+    const corpo = { nome, cor, ...(prefixo.trim() ? { prefixo } : {}) };
+    const res = await authFetch(`${API}/painel`, { method: 'PUT', body: JSON.stringify(corpo) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { setMsg({ ok: false, texto: data.detail || 'Não foi possível salvar.' }); return; }
     setMsg({ ok: true, texto: 'Painel atualizado.' });
+    setPrefixo(data.prefixo || '');
     onSalvo?.(data);
   };
 
@@ -292,6 +295,20 @@ export function ConfigPainel({ painel, user, onSalvo }) {
               style={{ backgroundColor: c }}/>
           ))}
         </div>
+      </div>
+      {/* começo do código dos cards (PRI-42), que liga os pull requests ao card */}
+      <div>
+        <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Prefixo dos códigos</label>
+        <div className="flex items-center gap-3">
+          <input value={prefixo} onChange={e => setPrefixo(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} maxLength={6}
+            className="w-28 p-2 bg-slate-950 text-slate-100 border border-slate-700 rounded-lg outline-none focus:border-emerald-500 text-sm font-mono font-bold"/>
+          <span className="text-xs font-mono text-slate-500">ex.: {prefixo || 'PRI'}-42</span>
+        </div>
+        <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
+          Cada card tem um código ({prefixo || 'PRI'}-42). Quem cita o código no título ou no branch de um pull request
+          liga o PR ao card sozinho. De 2 a 6 letras ou números, começando por letra, e diferente dos outros painéis.
+          Mudar o prefixo muda o código de todos os cards; os PRs já ligados continuam ligados.
+        </p>
       </div>
       {msg && <p className={`text-sm font-bold ${msg.ok ? 'text-emerald-400' : 'text-red-400'}`}>{msg.texto}</p>}
       <button type="submit" disabled={!nome.trim()} className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-sm font-bold">

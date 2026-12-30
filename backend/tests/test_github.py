@@ -64,7 +64,9 @@ def test_card_without_pr_link_reports_not_linked(client, admin_token):
     card = _create_card(client, admin_token, "admin")
     r = client.get(f"/cards/{card['id']}/github", headers=auth(admin_token))
     assert r.status_code == 200
-    assert r.json() == {"linked": False}
+    body = r.json()
+    assert body["linked"] is False and body["automaticas"] == []
+    assert body["codigo"] and body["codigo"].startswith("PRI-")
 
 
 # Com link mas sem token no servidor: "não configurado".

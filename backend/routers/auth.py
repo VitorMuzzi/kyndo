@@ -96,6 +96,7 @@ def minhas_permissoes(db: Session = Depends(get_db), current_user: UserDB = Depe
     return {
         "permissions": sorted(get_user_permissions(db, current_user.id)),
         "painel": {"id": painel.id, "nome": painel.nome, "cor": painel.cor, "dono_id": painel.dono_id,
+                   "prefixo": painel.prefixo,
                    "sou_superadmin": is_superadmin(db, current_user)},
         "admin_site": eh_admin_do_site(current_user),
         # Pode ter sido renomeado por outra pessoa enquanto estava logado.

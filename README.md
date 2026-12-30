@@ -8,7 +8,7 @@ O quadro funciona no estilo kanban, com colunas configuráveis e arrastar-e-solt
 
 Desde a 3.0 o Kyndo tem vários painéis, no estilo dos servidores do Discord: cada pessoa tem uma conta só e participa dos painéis que quiser, e cada painel tem os próprios cartões, colunas e cargos.
 
-A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.1.0 (mostrada no canto da tela).
+A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.2.0 (mostrada no canto da tela).
 
 ---
 
@@ -36,6 +36,8 @@ Colunas configuráveis, com cor, ordem e a opção de arquivar. Podem ser marcad
 Colunas podem ser configuradas para alterar o status da demanda automaticamente — por exemplo mover pra "concluído" quando o checklist termina, ou pra "em andamento" quando ele começa.
 
 Cartões com prioridade, prazo, responsáveis, descrição, comentários e etapas (ver abaixo).
+
+Cada cartão tem um código curto, como PRI-42: o prefixo do painel e um número que nunca se repete (cartão excluído não devolve o número). O código aparece ao lado do título, com um botão para copiar, e a busca rápida também acha por ele. O prefixo nasce das 3 primeiras letras do nome do painel e o Superadmin troca em Configurações → Painel (de 2 a 6 letras ou números, diferente dos outros painéis).
 
 Filtros de visualização (minhas demandas, por prioridade), ordenação e busca.
 
@@ -119,15 +121,15 @@ Dashboard traz total de cartões, distribuição por coluna e por prioridade, at
 
 **Integração com GitHub**
 
-Cada cartão pode apontar para um repositório ou para um pull request (no menu "..." ao lado do campo GitHub, dentro do cartão).
+Cada cartão pode apontar para um repositório ou para um pull request (no menu "..." ao lado do campo GitHub, dentro do cartão). Além disso, o pull request que cita o código do cartão no título ou no nome do branch (por exemplo `feature/PRI-42-envio`) se liga ao cartão sozinho, em até 5 minutos, e um cartão pode ter vários assim. Se o código foi citado por engano, o X ao lado do pull request, dentro do cartão, tira ele dali, e ele não volta a se ligar sozinho.
 
 - **Pull request:** o cartão mostra a situação (aberto, rascunho, com conflito, mergeado ou fechado), quem abriu e de qual branch para qual, a revisão (quem aprovou, quem pediu alteração e quem ainda não respondeu), o CI do último commit job a job (o que falhou aparece primeiro, com link para o log) e os commits.
-- **No quadro**, o ícone do GitHub no cartão ganha a cor da situação do pull request: vermelho quando alguém precisa agir (CI falhou, alteração pedida ou conflito), amarelo quando está esperando (rascunho, CI rodando ou revisão pedida e não respondida), verde quando não há pendência, roxo quando foi mergeado e cinza quando foi fechado sem merge. Passando o mouse aparece o motivo. Os filtros do quadro ganharam "CI falhando" e "PR esperando revisão".
+- **No quadro**, o ícone do GitHub no cartão ganha a cor da situação do pull request: vermelho quando alguém precisa agir (CI falhou, alteração pedida ou conflito), amarelo quando está esperando (rascunho, CI rodando ou revisão pedida e não respondida), verde quando não há pendência, roxo quando foi mergeado e cinza quando foi fechado sem merge. Passando o mouse aparece o motivo. Com vários pull requests, o ícone fica com a cor do que mais precisa de atenção, mostra quantos são e a dica traz uma linha para cada um. Os filtros do quadro ganharam "CI falhando" e "PR esperando revisão".
 - **Repositório:** os últimos 20 commits do branch padrão.
 
-O servidor atualiza sozinho os pull requests abertos a cada 5 minutos, e abrir o cartão busca na hora. Mergeado ou fechado, o pull request não é mais consultado.
+O servidor atualiza sozinho os pull requests abertos a cada 5 minutos (e procura os que citam algum código), e abrir o cartão busca na hora. Mergeado ou fechado, o pull request não é mais consultado.
 
-Precisa do GitHub App do Kyndo instalado na organização (ver "Integração com GitHub" na configuração do backend). Ainda funciona com um `GITHUB_TOKEN` no lugar do App, mas sem o CI: a Checks API do GitHub, onde o Actions reporta, só é lida por GitHub App.
+Precisa do GitHub App do Kyndo instalado na organização (ver "Integração com GitHub" na configuração do backend). Ainda funciona com um `GITHUB_TOKEN` no lugar do App, mas sem o CI e sem a ligação pelo código: a Checks API do GitHub, onde o Actions reporta, só é lida por GitHub App, e só o App sabe quais repositórios procurar.
 
 **E-mail**
 
@@ -234,7 +236,7 @@ O `SECRET_KEY` é o que assina os tokens de login (pelo menos 32 caracteres). Se
 6. Em "Install App", instale na organização e escolha os repositórios que o Kyndo pode ler.
 7. No `.env`, ponha `GITHUB_APP_ID=<o App ID>` e reinicie o servidor.
 
-Se o `.pem` ficar em outro lugar, informe com `GITHUB_APP_CHAVE=C:\caminho\da\chave.pem`. `KYNDO_GITHUB_INTERVALO` muda de quantos em quantos segundos as PRs abertas são atualizadas (padrão 300, mínimo 60). Sem o App, um `GITHUB_TOKEN` (token *fine-grained* só de leitura, só nos repositórios necessários) também serve, mas não mostra o CI. Com o App configurado, o `GITHUB_TOKEN` não é usado.
+Se o `.pem` ficar em outro lugar, informe com `GITHUB_APP_CHAVE=C:\caminho\da\chave.pem`. `KYNDO_GITHUB_INTERVALO` muda de quantos em quantos segundos as PRs abertas são atualizadas (padrão 300, mínimo 60). Sem o App, um `GITHUB_TOKEN` (token *fine-grained* só de leitura, só nos repositórios necessários) também serve, mas não mostra o CI nem liga os pull requests pelo código do cartão. Com o App configurado, o `GITHUB_TOKEN` não é usado.
 
 A documentação automática da API (`/docs`) fica desligada; pra desenvolver, ponha `KYNDO_DOCS=1` no `.env`.
 

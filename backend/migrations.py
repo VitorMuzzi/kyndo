@@ -8,7 +8,7 @@ Ordem (run_migrations):
    "principal" — ver _converter_banco_antigo. O arquivo antigo fica intacto,
    como cópia de segurança.
 2. Banco central: tabelas e colunas novas.
-3. Cada painel: tabelas, colunas novas e acertos de cargo."""
+3. Cada painel: tabelas, colunas novas, acertos de cargo e número dos cards."""
 import os
 import shutil
 import uuid
@@ -17,7 +17,8 @@ from datetime import datetime
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session
 
-from database import (CENTRAL_PATH, LEGADO_URL, PAINEL_PRINCIPAL, Base, BaseConta, caminho_do_painel,
+from codigos import dar_prefixos, numerar_cards
+from database import (CENTRAL_PATH, LEGADO_URL, PAINEL_PRINCIPAL, Base, BaseConta, SessionCentral, caminho_do_painel,
                       engine_central, engine_do_painel, sessao_painel)
 from models import CardDB, ConfigDB, ItemSeenDB, RoleDB, UserDB, UserRoleDB
 from rbac import PERMISSIONS
@@ -52,6 +53,8 @@ ALTER_PAINEL = [
     "ALTER TABLE relatorio_envios ADD COLUMN origem VARCHAR DEFAULT 'manual'",
     "ALTER TABLE relatorio_envios ADD COLUMN lido_em VARCHAR",
     "ALTER TABLE cards ADD COLUMN secoes TEXT",
+    "ALTER TABLE cards ADD COLUMN numero INTEGER",
+    "CREATE INDEX IF NOT EXISTS ix_cards_numero ON cards (numero)",
 ]
 ALTER_CENTRAL = [
     "ALTER TABLE user_notes ADD COLUMN card_id VARCHAR",
@@ -62,6 +65,7 @@ ALTER_CENTRAL = [
     "ALTER TABLE users ADD COLUMN email VARCHAR",
     "ALTER TABLE users ADD COLUMN email_prefs TEXT",
     "ALTER TABLE notificacoes ADD COLUMN vista BOOLEAN DEFAULT 0",
+    "ALTER TABLE paineis ADD COLUMN prefixo VARCHAR",
 ]
 # Só no banco antigo, antes de converter: o que a 2.0 guardava na conta e
 # agora é do membro do painel.
@@ -319,6 +323,7 @@ def migrar_painel(painel_id):
     try:
         _backfill_ver_etapas_permission(db)
         _sync_superadmin_permissions(db)
+        numerar_cards(db)  # código dos cards (PRI-42), ver codigos.py
         db.commit()
     finally:
         db.close()
@@ -333,6 +338,11 @@ def run_migrations():
             _converter_banco_antigo(antigo)
     BaseConta.metadata.create_all(bind=engine_central)
     _alterar(engine_central, ALTER_CENTRAL + ["ALTER TABLE notificacoes ADD COLUMN painel_id VARCHAR"])
+    central = SessionCentral()
+    try:
+        dar_prefixos(central)
+    finally:
+        central.close()
     from paineis import ids_dos_paineis
     for painel_id in ids_dos_paineis():
         if os.path.exists(caminho_do_painel(painel_id)):

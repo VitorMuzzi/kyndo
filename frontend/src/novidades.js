@@ -23,6 +23,31 @@
 // é a mais nova).
 export const NOVIDADES = [
   {
+    versao: 'v3.2.0',
+    data: '2026-12-30',
+    titulo: 'Código do cartão e pull requests que se ligam sozinhos',
+    resumo: 'Cada cartão ganhou um código (PRI-42). Citando o código no título ou no branch de um pull request, o PR aparece no cartão sozinho.',
+    secoes: [
+      {
+        titulo: 'Código do cartão',
+        itens: [
+          'Todo cartão tem um código curto, como PRI-42: o prefixo do painel e um número. Ele aparece ao lado do título, com um botão para copiar.',
+          'A busca (Ctrl K) também acha pelo código.',
+          'O prefixo nasce das 3 primeiras letras do nome do painel e o Superadmin pode trocar em Configurações → Painel.',
+        ],
+      },
+      {
+        titulo: 'Pull requests ligados pelo código',
+        itens: [
+          'Um pull request que cita o código no título ou no nome do branch (por exemplo feature/PRI-42-envio) se liga ao cartão sozinho, em até 5 minutos.',
+          'Um cartão pode ter vários pull requests. No quadro, o ícone do GitHub fica com a cor do que mais precisa de atenção e mostra quantos são.',
+          'Dentro do cartão, cada pull request ligado pelo código abre com a revisão, o CI e os commits. Se o código foi citado por engano, o X tira o PR do cartão.',
+          'O link escrito à mão continua funcionando como antes.',
+        ],
+      },
+    ],
+  },
+  {
     versao: 'v3.1.0',
     data: '2026-12-14',
     titulo: 'Pull requests e CI do GitHub no cartão',

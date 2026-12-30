@@ -3,7 +3,7 @@
 // Tudo fica em rascunho aqui até o "Salvar Tudo".
 
 import { useState, useEffect } from 'react';
-import { AlertTriangle, ArrowLeft, AlignLeft, MessageSquare, Send, Calendar, ChevronDown, MoreHorizontal, FileText, PenLine, ExternalLink, Network, Repeat, Merge, ArrowRightLeft, Trash2, Bell, BellOff } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, AlignLeft, MessageSquare, Send, Calendar, ChevronDown, MoreHorizontal, FileText, PenLine, ExternalLink, Network, Repeat, Merge, ArrowRightLeft, Trash2, Bell, BellOff, Copy, Check } from 'lucide-react';
 import { PRIORIDADES_BADGE, userColor, formatarData, hasPermission, autorRoleChips, renderTextWithLinks, GitHubIcon, ehLinkGithub } from '../constants.jsx';
 import { API, authFetch } from '../api.js';
 import DrawingThumbnail from './DrawingThumbnail.jsx';
@@ -28,6 +28,44 @@ function Campo({ rotulo, children }) {
 
 // classes dos painéis (caixas) da tela
 const PAINEL = 'bg-slate-900 border border-slate-800 rounded-2xl p-4 md:p-5';
+
+// Copia pra área de transferência. Fora de https (Kyndo aberto pelo IP da
+// rede) o navegador não oferece navigator.clipboard: aí vai pelo jeito antigo.
+async function copiarTexto(texto) {
+  try {
+    await navigator.clipboard.writeText(texto);
+    return true;
+  } catch {
+    const campo = document.createElement('textarea');
+    campo.value = texto;
+    campo.style.position = 'fixed';
+    campo.style.opacity = '0';
+    document.body.appendChild(campo);
+    campo.select();
+    const ok = document.execCommand('copy');
+    campo.remove();
+    return ok;
+  }
+}
+
+// Código do card (PRI-42) ao lado do título, com botão de copiar. Citado no
+// título ou no branch de um pull request, liga o PR ao card sozinho.
+function CodigoDoCard({ codigo }) {
+  const [copiado, setCopiado] = useState(false);
+  const copiar = async () => {
+    if (await copiarTexto(codigo)) {
+      setCopiado(true);
+      setTimeout(() => setCopiado(false), 1500);
+    }
+  };
+  return (
+    <button type="button" onClick={copiar}
+      title={`Copiar ${codigo}. Cite no título ou no branch de um pull request para ligar o PR a este card.`}
+      className="shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-lg border border-slate-700 bg-slate-900 text-xs font-mono font-bold text-slate-400 hover:text-slate-100 hover:border-slate-500 transition-colors">
+      {codigo} {copiado ? <Check size={12} className="text-emerald-400"/> : <Copy size={12}/>}
+    </button>
+  );
+}
 
 // Caixa de confirmação por cima da tela do card. Esc ou clique fora fecham.
 function Dialogo({ titulo, children, acoes, onFechar }) {
@@ -295,10 +333,13 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
             cronômetro primeiro), depois o conteúdo. Do lg pra cima o grid põe
             a barra lateral à direita do conteúdo. */}
         <div className="max-w-7xl mx-auto px-3 md:px-8 py-5 md:py-8 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] gap-5 lg:gap-x-8 items-start">
-          {/* título do card, ocupando as duas colunas */}
-          <input disabled={!podeEditarDescricao} value={titulo} onChange={e => setTitulo(e.target.value)}
-            className={`lg:col-span-2 text-2xl md:text-3xl font-black w-full outline-none bg-transparent ${!podeEditarDescricao ? 'text-slate-300' : 'text-slate-100'}`}
-            placeholder="Título da demanda..."/>
+          {/* título do card e o código dele, ocupando as duas colunas */}
+          <div className="lg:col-span-2 flex items-center gap-3 min-w-0">
+            <input disabled={!podeEditarDescricao} value={titulo} onChange={e => setTitulo(e.target.value)}
+              className={`flex-1 min-w-0 text-2xl md:text-3xl font-black outline-none bg-transparent ${!podeEditarDescricao ? 'text-slate-300' : 'text-slate-100'}`}
+              placeholder="Título da demanda..."/>
+            {card?.codigo && <CodigoDoCard codigo={card.codigo}/>}
+          </div>
 
           {/* ===== barra lateral: detalhes do card + cronômetro ===== */}
           <aside className="lg:col-start-2 lg:row-start-2 space-y-5 min-w-0">

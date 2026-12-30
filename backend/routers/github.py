@@ -1,19 +1,25 @@
 """Integração com o GitHub: mostra no card a PR (situação, revisões, CI e
-commits) ou os commits do repositório ligado. Rota GET /cards/{id}/github.
+commits) ou os commits do repositório ligado, e as PRs que se ligaram pelo
+código do card. Rotas GET /cards/{id}/github e POST /cards/{id}/github/desligar.
 
 A conversa com a API (App ou token, resumo da PR) fica em github_cliente.py;
 aqui é a rota e a validação do link gravado no card. Cada consulta de PR
 também atualiza o cache do quadro (github_prs)."""
+from datetime import datetime
+
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 import github_cliente as gh
+from audit import _mk_log
+from codigos import codigo_do_card, prefixo_do_painel
 from database import get_db
 from github_atualizacao import guardar
 from github_cliente import PR_URL_RE, REPO_URL_RE  # noqa: F401 — outros módulos importam daqui
-from models import CardDB, UserDB
-from rbac import get_visible_column_ids
+from models import CardDB, CardPrDB, UserDB
+from rbac import get_user_permissions, get_visible_column_ids
 from security import get_current_user
 
 router = APIRouter()
@@ -75,7 +81,31 @@ def _info_do_repo(client, owner, repo):
     return {**dados, "commits": gh.serializa_commits(r_commits.json())}  # já vem do mais novo pro mais velho
 
 
-# dados do GitHub do link do card (PR ou repo) — qualquer logado que veja o card
+NAO_RECONHECIDO = "Link do GitHub não reconhecido. Use github.com/dono/repo ou github.com/dono/repo/pull/123"
+
+
+def _pr_ao_vivo(db, client, dono, repo, numero):
+    """Resumo de uma PR buscado agora (com commits), que também atualiza o
+    cache do quadro. Erro vira {"erro"} sem derrubar as outras PRs do card."""
+    try:
+        resumo = gh.resumo_da_pr(client, dono, repo, numero, com_commits=True)
+    except gh.SemAcessoGithub as e:
+        return {"tipo": "pr", "erro": str(e)}
+    except httpx.HTTPError:
+        return {"tipo": "pr", "erro": "Não foi possível conectar ao GitHub"}
+    guardar(db, gh.chave_da_pr(dono, repo, numero), None if "erro" in resumo else resumo, resumo.get("erro"))
+    return {"tipo": "pr", **resumo}
+
+
+def _ligadas_pelo_codigo(db, card_id, chave_manual):
+    """PRs ligadas ao card pelo código, sem repetir a do link."""
+    return [p for p in db.query(CardPrDB).filter(CardPrDB.card_id == card_id, CardPrDB.desligado_por == None)  # noqa: E711
+            .order_by(CardPrDB.ligado_em).all() if p.chave != chave_manual]
+
+
+# Dados do GitHub do card, para qualquer logado que veja o card. Os campos
+# de cima são os do link escrito no card (PR ou repositório; linked: False
+# sem link); "automaticas" traz as PRs que se ligaram pelo código (PRI-42).
 @router.get("/cards/{card_id}/github")
 def get_github_info(card_id: str, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     db_card = db.query(CardDB).filter(CardDB.id == card_id).first()
@@ -84,31 +114,67 @@ def get_github_info(card_id: str, db: Session = Depends(get_db), current_user: U
     _assert_card_visible(db, current_user, db_card)
 
     url = (db_card.github_url or "").strip()
-    if not url:
-        return {"linked": False}
-
     pr = gh.pr_do_link(url)
-    match_repo = None if pr else REPO_URL_RE.match(url)
+    match_repo = REPO_URL_RE.match(url) if url and not pr else None
+    automaticas = _ligadas_pelo_codigo(db, card_id, gh.chave_da_pr(*pr) if pr else None)
+    resp = {
+        "linked": bool(url), "automaticas": [],
+        "codigo": codigo_do_card(prefixo_do_painel(db), db_card.numero),
+        # tirar do card uma PR que citou o código por engano: quem edita o card
+        "pode_desligar": "editar_card" in get_user_permissions(db, current_user.id),
+    }
+    if not url and not automaticas:
+        return resp
     modo = gh.modo()
-    if not pr and not match_repo:
+    if url and not pr and not match_repo:
         # Link gravado antes da validação: avisa em vez de sumir com a seção.
-        return {"linked": True, "configurado": bool(modo),
-                "erro": "Link do GitHub não reconhecido. Use github.com/dono/repo ou github.com/dono/repo/pull/123"}
+        resp.update(configurado=bool(modo), erro=NAO_RECONHECIDO)
     if not modo:  # servidor sem App nem token: a tela avisa que falta configurar
-        return {"linked": True, "configurado": False, "aviso": gh.aviso_de_configuracao()}
+        resp.update(configurado=False, aviso=gh.aviso_de_configuracao())
+        return resp
 
-    base = {"linked": True, "configurado": True, "ci_disponivel": modo == "app"}
-    try:
-        with gh.novo_cliente() as client:
-            if match_repo:
-                return {**base, **_info_do_repo(client, match_repo.group(1), match_repo.group(2))}
-            resumo = gh.resumo_da_pr(client, *pr, com_commits=True)
-    except gh.SemAcessoGithub as e:
-        return {**base, "tipo": "repo" if match_repo else "pr", "erro": str(e)}
-    except httpx.HTTPError:
-        return {**base, "erro": "Não foi possível conectar ao GitHub"}
+    resp.update(configurado=True, ci_disponivel=modo == "app")
+    with gh.novo_cliente() as client:
+        if match_repo:
+            try:
+                resp.update(_info_do_repo(client, match_repo.group(1), match_repo.group(2)))
+            except gh.SemAcessoGithub as e:
+                resp.update(tipo="repo", erro=str(e))
+            except httpx.HTTPError:
+                resp.update(erro="Não foi possível conectar ao GitHub")
+        elif pr:
+            resp.update(_pr_ao_vivo(db, client, *pr))
+        for ligada in automaticas:
+            alvo = gh.pr_do_link(ligada.url)
+            dados = _pr_ao_vivo(db, client, *alvo) if alvo else {"tipo": "pr", "erro": NAO_RECONHECIDO}
+            resp["automaticas"].append({**dados, "chave": ligada.chave, "url": dados.get("url") or ligada.url,
+                                        "ligado_em": ligada.ligado_em})
+    db.commit()  # o que acabou de vir do GitHub também vale pro sinal do quadro
+    return resp
 
-    # o que acabou de vir do GitHub também vale pro sinal do quadro
-    guardar(db, gh.chave_da_pr(*pr), None if "erro" in resumo else resumo, resumo.get("erro"))
+
+class PrDesligada(BaseModel):
+    chave: str = Field(..., max_length=300)
+
+
+# tira do card uma PR que se ligou pelo código (citado por engano). A
+# varredura não liga de novo; pra voltar, é só pôr o link dela no card.
+# Mesma permissão de mudar o link do GitHub: editar_card.
+@router.post("/cards/{card_id}/github/desligar")
+def desligar_pr(card_id: str, body: PrDesligada, db: Session = Depends(get_db),
+                current_user: UserDB = Depends(get_current_user)):
+    db_card = db.query(CardDB).filter(CardDB.id == card_id).first()
+    if not db_card:
+        raise HTTPException(status_code=404, detail="Card não encontrado")
+    _assert_card_visible(db, current_user, db_card)
+    if "editar_card" not in get_user_permissions(db, current_user.id):
+        raise HTTPException(status_code=403, detail="Sem permissão para mudar o GitHub deste card")
+    ligada = db.query(CardPrDB).filter(CardPrDB.card_id == card_id, CardPrDB.chave == body.chave,
+                                       CardPrDB.desligado_por == None).first()  # noqa: E711
+    if not ligada:
+        raise HTTPException(status_code=404, detail="Esse pull request não está ligado ao card")
+    ligada.desligado_por = current_user.nome
+    ligada.desligado_em = datetime.now().isoformat()
+    _mk_log(db, card_id, db_card.titulo, current_user.nome, "github_pr_desligado", valor_antigo=ligada.url)
     db.commit()
-    return {**base, "tipo": "pr", **resumo}
+    return {"ok": True}

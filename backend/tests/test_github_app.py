@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 import github_atualizacao
 import github_cliente as gh
 from database import sessao_principal
-from models import CardDB, GithubPrDB
+from models import CardDB, CardPrDB, GithubPrDB
 from tests.conftest import auth
 from tests.test_github import _FakeClient, _FakeResponse, _create_card, _mock_github_api
 
@@ -22,6 +22,7 @@ def _limpa_estado():
     gh._tokens.clear()
     db = sessao_principal()
     db.query(GithubPrDB).delete()
+    db.query(CardPrDB).delete()
     db.query(CardDB).update({"github_url": None})
     db.commit()
     db.close()
@@ -67,6 +68,7 @@ def _respostas_pr(pr=None, reviews=None, runs=None, instalacao=True):
         "/users/acme/installation": _FakeResponse(404, {}),
         "/app/installations/99/access_tokens": _FakeResponse(201, {"token": "tok-da-instalacao",
                                                                    "expires_at": "2099-01-01T00:00:00Z"}),
+        "/app/installations": _FakeResponse(200, []),  # varredura por código: nenhum repositório
         "/pulls/42/reviews": _FakeResponse(200, reviews or []),
         "/pulls/42/commits": _FakeResponse(200, []),
         "/check-runs": _FakeResponse(200, {"total_count": len(runs or []), "check_runs": runs or []}),
@@ -199,7 +201,9 @@ def test_quadro_mostra_o_sinal_guardado_sem_chamar_o_github(client, admin_token,
     # a lista do quadro não pode chamar o GitHub
     monkeypatch.setattr(gh.httpx, "Client", lambda *a, **kw: pytest.fail("o quadro chamou o GitHub"))
     sinal = _sinal_no_quadro(client, admin_token, card["id"])
-    assert sinal == {"estado": "aberta", "cor": "vermelho", "motivos": ["CI falhou"], "ci": "falha", "revisao": "sem"}
+    assert sinal["cor"] == "vermelho" and sinal["motivos"] == ["CI falhou"] and sinal["url"] == PR_URL
+    assert sinal["prs"] == [{"estado": "aberta", "cor": "vermelho", "motivos": ["CI falhou"], "ci": "falha",
+                             "revisao": "sem", "url": PR_URL, "nome": "kyndo#42"}]
 
 
 def test_card_com_link_de_repositorio_nao_tem_sinal(client, admin_token):
@@ -218,6 +222,7 @@ def test_atualizacao_guarda_as_prs_abertas_e_pula_as_mergeadas(client, admin_tok
         "/pulls/7": _FakeResponse(200, _pr(state="closed", merged=True)),
     }
     respostas = {k: respostas[k] for k in ["/orgs/acme/installation", "/app/installations/99/access_tokens",
+                                            "/app/installations",
                                             "/pulls/42/reviews", "/pulls/7/reviews", "/check-runs",
                                             "/pulls/42", "/pulls/7"]}
     chamadas = _usa_respostas(monkeypatch, respostas)

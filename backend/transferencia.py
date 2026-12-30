@@ -24,10 +24,11 @@ from fastapi import HTTPException
 
 from attachment_storage import caminho_do_anexo, pasta_de_anexos
 from audit import _mk_log
+from codigos import proximo_numero
 from database import sessao_painel
 from lixeira import excluir_card
 from membros import eh_membro, membros_q, painel_da_sessao
-from models import AttachmentDB, CardDB, CardTransferidoDB, ColumnDB, PainelDB, TimeEntryDB
+from models import AttachmentDB, CardDB, CardPrDB, CardTransferidoDB, ColumnDB, PainelDB, TimeEntryDB
 from rbac import get_user_permissions, get_visible_column_ids
 
 MODOS = ("clonar", "transferir")
@@ -152,6 +153,7 @@ def enviar_card(db, user, card, painel_id, coluna_id, modo):
             id=f"card-{uuid.uuid4().hex[:8]}",
             titulo=card.titulo, descricao=card.descricao, status=coluna_id, prioridade=card.prioridade,
             prazo=card.prazo, github_url=card.github_url, checklist=checklist,
+            numero=proximo_numero(destino),  # código do painel de destino (codigos.py)
             secoes=copy.deepcopy(card.secoes or []),  # ids de seção são do card: vão iguais
             ordem=destino.query(CardDB).filter(CardDB.status == coluna_id).count(),  # fim da coluna
             updated_em=agora.isoformat(), alteracoes=0, recorrente=False,
@@ -169,6 +171,10 @@ def enviar_card(db, user, card, painel_id, coluna_id, modo):
         novo_id = novo.id  # a sessão do destino fecha antes do fim
         destino.add(novo)
         arquivos = _copiar_anexos(db, destino, card.id, novo_id, user.nome)
+        # PRs que se ligaram pelo código vão junto (o código muda no destino,
+        # então a varredura não as acharia de novo pelo texto da PR)
+        for pr in db.query(CardPrDB).filter(CardPrDB.card_id == card.id, CardPrDB.desligado_por == None).all():  # noqa: E711
+            destino.add(CardPrDB(card_id=novo_id, chave=pr.chave, url=pr.url, ligado_em=agora.isoformat()))
         de_onde = f'{"Transferido" if transferir else "Clonado"} do painel "{painel_origem.nome}"'
         _mk_log(destino, novo_id, card.titulo, user.nome, "card_recebido", detalhe=de_onde)
         destino.commit()

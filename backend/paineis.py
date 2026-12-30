@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime
 
 from attachment_storage import UPLOAD_DIR, pasta_de_anexos
+from codigos import sugerir_prefixo
 from database import (DADOS_DIR, Base, SessionCentral, caminho_do_painel, engine_do_painel, esquecer_engine,
                       sessao_painel)
 from membros import entrar
@@ -61,7 +62,9 @@ def criar_painel(nome, dono_id, cor="#10b981", painel_id=None) -> str:
     painel_id = painel_id or uuid.uuid4().hex[:12]
     central = SessionCentral()
     try:
-        central.add(PainelDB(id=painel_id, nome=nome, cor=cor, dono_id=dono_id, criado_em=datetime.now().isoformat()))
+        usados = [p for (p,) in central.query(PainelDB.prefixo).all()]
+        central.add(PainelDB(id=painel_id, nome=nome, cor=cor, dono_id=dono_id, criado_em=datetime.now().isoformat(),
+                             prefixo=sugerir_prefixo(nome, usados)))
         central.commit()
     finally:
         central.close()
