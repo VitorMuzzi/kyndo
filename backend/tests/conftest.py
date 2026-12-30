@@ -29,17 +29,21 @@ os.environ["KYNDO_BACKUP"] = os.path.join(tempfile.gettempdir(), f"kyndo_test_ba
 import pytest
 from fastapi.testclient import TestClient
 
+import github_cliente
 import security
 from main import app
 
 
-# Zera o limite de tentativas de login antes de cada teste.
+# Zera o limite de tentativas de login antes de cada teste, e o cache curto
+# e as pausas por limite de uso do GitHub (a mesma PR falsa, acme/kyndo#42,
+# responde diferente em cada teste).
 @pytest.fixture(autouse=True)
 def _reset_rate_limit():
     security._login_attempts.clear()
     security._falhas_conta.clear()
     security._falhas_total.clear()
     security._ips_que_entraram.clear()
+    github_cliente.limpar_caches()
     yield
 
 

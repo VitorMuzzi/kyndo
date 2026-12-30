@@ -9,7 +9,7 @@ import re
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -21,7 +21,8 @@ from membros import membro, membros_q, painel_da_sessao
 from models import MembroPainelDB, PainelDB, PedidoSenhaDB, TimeEntryDB, RoleDB, TokenSenhaDB, UserDB, UserRoleDB
 from paineis import CARGO_SUPERADMIN, NOME_MAXIMO, criar_painel, excluir_painel
 from rbac import is_superadmin
-from security import create_access_token, definir_senha, get_conta, get_current_user, validar_senha_nova, verify_password
+from security import (conferir_senha_atual, create_access_token, definir_senha, get_conta, get_current_user,
+                      validar_senha_nova)
 import notificacoes
 
 router = APIRouter()
@@ -145,7 +146,8 @@ class NovaPosse(BaseModel):
 # esquecida aberta não basta para entregar o painel). Quem recebe ganha o
 # cargo Superadmin; quem passou continua no painel com os cargos que tinha.
 @router.post("/painel/posse")
-def passar_posse(body: NovaPosse, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
+def passar_posse(body: NovaPosse, request: Request, db: Session = Depends(get_db),
+                 current_user: UserDB = Depends(get_current_user)):
     painel = db.query(PainelDB).filter(PainelDB.id == painel_da_sessao(db)).first()
     if painel.dono_id != current_user.id:
         raise HTTPException(status_code=403, detail="Só o dono do painel pode passar a posse.")
@@ -154,8 +156,7 @@ def passar_posse(body: NovaPosse, db: Session = Depends(get_db), current_user: U
         raise HTTPException(status_code=404, detail="Essa pessoa não participa deste painel.")
     if novo.id == current_user.id:
         raise HTTPException(status_code=400, detail="Você já é o dono deste painel.")
-    if not body.senha or not verify_password(body.senha, current_user.senha):
-        raise HTTPException(status_code=400, detail="Senha incorreta.")
+    conferir_senha_atual(request, current_user, body.senha, "Senha incorreta.")  # com a trava de tentativas do login
     cargo = db.query(RoleDB).filter(RoleDB.protegido == True).first()  # noqa: E712
     cargo_id = cargo.id if cargo else CARGO_SUPERADMIN
     if not db.query(UserRoleDB).filter(UserRoleDB.user_id == novo.id, UserRoleDB.role_id == cargo_id).first():
@@ -197,11 +198,13 @@ class SenhaDaConta(BaseModel):
 
 # troca a própria senha fora de painel (ex.: senha temporária de quem ainda não está em painel nenhum)
 @router.put("/conta/senha")
-def trocar_minha_senha(body: SenhaDaConta, db: Session = Depends(get_db_central), conta: UserDB = Depends(get_conta)):
+def trocar_minha_senha(body: SenhaDaConta, request: Request, db: Session = Depends(get_db_central),
+                       conta: UserDB = Depends(get_conta)):
     validar_senha_nova(body.nova_senha)
-    # A temporária acabou de ser digitada no login; fora isso, pede a atual.
-    if not conta.senha_temporaria and (not body.senha_atual or not verify_password(body.senha_atual, conta.senha)):
-        raise HTTPException(status_code=400, detail="A senha atual está incorreta.")
+    # A temporária acabou de ser digitada no login; fora isso, pede a atual
+    # (com a trava de tentativas do login).
+    if not conta.senha_temporaria:
+        conferir_senha_atual(request, conta, body.senha_atual)
     definir_senha(conta, body.nova_senha)
     conta.senha_temporaria = False
     db.query(PedidoSenhaDB).filter(PedidoSenhaDB.user_id == conta.id).delete()

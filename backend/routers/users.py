@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime
 from typing import Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
@@ -26,8 +26,8 @@ from equipe import chefe_cria_ciclo, equipe_visivel
 from rbac import PERMISSIONS, get_user_permissions, is_superadmin, permissoes_dos_cargos, require_permission
 from renomear import propagar_renomeacao, renomear_usuario, validar_nome
 from schemas import PasswordUpdate, UserCreate, UserRename
-from security import (create_access_token, definir_senha, eh_admin_do_site, get_current_user, get_password_hash,
-                      validar_senha_nova, verify_password)
+from security import (conferir_senha_atual, create_access_token, definir_senha, eh_admin_do_site, get_current_user,
+                      get_password_hash, validar_senha_nova)
 
 router = APIRouter()
 
@@ -147,7 +147,8 @@ def delete_user(user_id: str, db: Session = Depends(get_db), current_user: UserD
 
 # troca senha: a própria (pede a atual) ou de outro (trocar_senha_outros, vira temporária)
 @router.put("/users/{user_id}/password")
-def update_password(user_id: str, req: PasswordUpdate, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
+def update_password(user_id: str, req: PasswordUpdate, request: Request, db: Session = Depends(get_db),
+                    current_user: UserDB = Depends(get_current_user)):
     if current_user.id != user_id and "trocar_senha_outros" not in get_user_permissions(db, current_user.id):
         raise HTTPException(status_code=403, detail="Sem permissão para alterar senha de outro usuário")
     user = current_user if current_user.id == user_id else membro(db, user_id)
@@ -164,9 +165,9 @@ def update_password(user_id: str, req: PasswordUpdate, db: Session = Depends(get
     # Sessão esquecida aberta ou token vazado não bastam pra tomar a conta:
     # trocar a própria senha pede a atual. A temporária do primeiro login
     # acabou de ser digitada, então dispensa.
+    # Com a trava de tentativas do login (token vazado não testa senhas à vontade).
     if propria and not user.senha_temporaria:
-        if not req.senha_atual or not verify_password(req.senha_atual, user.senha):
-            raise HTTPException(status_code=400, detail="A senha atual está incorreta.")
+        conferir_senha_atual(request, user, req.senha_atual)
     definir_senha(user, req.nova_senha)
     # Senha definida por outra pessoa é conhecida por ela — o dono troca no próximo login.
     user.senha_temporaria = not propria

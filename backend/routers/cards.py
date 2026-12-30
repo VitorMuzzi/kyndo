@@ -71,15 +71,57 @@ def _merge_comentarios_for_permission(old_comentarios, new_comentarios, can_edit
     return guardados + novos
 
 
-def _carimbar_comentarios(old_comentarios, new_comentarios, usuario):
-    """O autor de um comentário nunca vem do cliente: comentário novo é de
-    quem está logado, e os que já existiam mantêm o autor gravado — senão
-    dava pra comentar "como" outra pessoa, ou reescrever quem disse o quê."""
-    autores = {c.get("id"): c.get("autor") for c in (old_comentarios or []) if isinstance(c, dict)}
+def _data_do_comentario(agora=None):
+    """Mesmo formato que o front gravava (toLocaleDateString('pt-BR') com hora
+    e minuto): "30/12/2026, 14:05"."""
+    return (agora or datetime.now()).strftime("%d/%m/%Y, %H:%M")
+
+
+def _comentarios_recebidos(comentarios):
+    """Só comentários de verdade seguem adiante: dict com id em texto (ou sem
+    id, como os antigos). Um id lista/dict dava TypeError (500) ao procurar o
+    comentário nos já gravados."""
     return [
-        {**c, "autor": autores[c.get("id")] if c.get("id") in autores else usuario} if isinstance(c, dict) else c
-        for c in (new_comentarios or [])
+        c for c in (comentarios or [])
+        if isinstance(c, dict) and (c.get("id") is None or isinstance(c.get("id"), str))
     ]
+
+
+def _checklist_recebido(checklist):
+    """Etapas e sub-etapas sem id em texto caem fora antes de qualquer
+    comparação por id (um id lista/dict dava TypeError, 500). A limpeza
+    completa (sanitize_checklist) já descartava essas etapas mesmo; aqui só
+    acontece antes, pra cobrir também o caminho de quem só conclui etapas."""
+    limpo = []
+    for item in checklist if isinstance(checklist, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            continue
+        subs = item.get("subetapas")
+        subs = [s for s in subs if isinstance(s, dict) and isinstance(s.get("id"), str)] if isinstance(subs, list) else []
+        limpo.append({**item, "subetapas": subs})
+    return limpo
+
+
+def _carimbar_comentarios(old_comentarios, new_comentarios, usuario, agora=None):
+    """Autor e data de um comentário nunca vêm do cliente: comentário novo é
+    de quem está logado e tem a data de agora; os que já existiam mantêm o
+    autor e a data gravados — senão dava pra comentar "como" outra pessoa,
+    reescrever quem disse o quê ou pôr qualquer data na conversa."""
+    gravados = {c.get("id"): c for c in (old_comentarios or []) if isinstance(c, dict)}
+    data_nova = _data_do_comentario(agora)
+    resultado = []
+    for c in _comentarios_recebidos(new_comentarios):
+        antigo = gravados.get(c.get("id"))
+        if antigo is None:
+            resultado.append({**c, "autor": usuario, "data": data_nova})
+            continue
+        c = {**c, "autor": antigo.get("autor")}
+        if "data" in antigo:
+            c["data"] = antigo["data"]
+        else:
+            c.pop("data", None)  # comentário antigo sem data continua sem
+        resultado.append(c)
+    return resultado
 
 
 def _revert_unauthorized_fields(db, db_card, card, current_user):
@@ -129,14 +171,14 @@ def _revert_unauthorized_fields(db, db_card, card, current_user):
     # inteira, e diff_comentarios só registra adições — sumia sem log nenhum.
     card.comentarios = _carimbar_comentarios(
         db_card.comentarios,
-        _merge_comentarios_for_permission(db_card.comentarios, card.comentarios, can_edit="editar_card" in perms,
-                                          usuario=current_user.nome),
+        _merge_comentarios_for_permission(db_card.comentarios, _comentarios_recebidos(card.comentarios),
+                                          can_edit="editar_card" in perms, usuario=current_user.nome),
         current_user.nome,
     )
 
     # etapas: gerenciar_etapas cria/edita/apaga, concluir_etapas só marca feito
     card.checklist = filter_checklist_for_permission(
-        db_card.checklist, card.checklist,
+        db_card.checklist, _checklist_recebido(card.checklist),
         can_manage="gerenciar_etapas" in perms, can_complete="concluir_etapas" in perms,
     )
 

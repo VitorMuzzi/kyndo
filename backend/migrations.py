@@ -9,6 +9,7 @@ Ordem (run_migrations):
    como cópia de segurança.
 2. Banco central: tabelas e colunas novas.
 3. Cada painel: tabelas, colunas novas, acertos de cargo e número dos cards."""
+import logging
 import os
 import shutil
 import uuid
@@ -22,6 +23,8 @@ from database import (CENTRAL_PATH, LEGADO_URL, PAINEL_PRINCIPAL, Base, BaseCont
                       engine_central, engine_do_painel, sessao_painel)
 from models import CardDB, ConfigDB, ItemSeenDB, RoleDB, UserDB, UserRoleDB
 from rbac import PERMISSIONS
+
+logger = logging.getLogger("kyndo.migracoes")
 
 # Colunas que chegaram depois que a tabela já existia (o create_all não
 # adiciona coluna em tabela existente). Coluna nova de model = linha nova aqui.
@@ -297,6 +300,43 @@ def _converter_banco_antigo(antigo):
         engine.dispose()
 
 
+# ------------------------------------------------------------ banco central
+
+INDICE_GITHUB_UNICO = "ux_users_github_login"
+
+
+def _github_login_unico(engine):
+    """Índice único do usuário do GitHub (sem diferenciar maiúsculas): a rota
+    confere antes de gravar, mas dois pedidos ao mesmo tempo passavam os dois.
+
+    Banco que já tem o mesmo login em mais de uma conta (corrida antiga, ou
+    maiúsculas de antes da normalização): não dá pra saber qual conta é a
+    dona de verdade (o Kyndo não verifica o login e a tabela não guarda
+    quando cada um foi cadastrado), então o login sai de TODAS elas e fica
+    no log. Ninguém fica com os avisos de revisão de outra pessoa; quem é
+    dono cadastra de novo em Minha conta. Idempotente: com o índice criado,
+    não faz nada."""
+    with engine.connect() as conn:
+        if conn.execute(text("SELECT 1 FROM sqlite_master WHERE type='index' AND name=:n"),
+                        {"n": INDICE_GITHUB_UNICO}).fetchone():
+            return
+        repetidos = conn.execute(text(
+            "SELECT lower(github_login), COUNT(*) FROM users WHERE github_login IS NOT NULL "
+            "GROUP BY lower(github_login) HAVING COUNT(*) > 1")).fetchall()
+        for login, contas in repetidos:
+            conn.execute(text("UPDATE users SET github_login = NULL WHERE lower(github_login) = :l"), {"l": login})
+            logger.warning("Usuário do GitHub %r estava em %d contas: tirado de todas (cada pessoa cadastra o seu "
+                           "de novo em Minha conta).", login, contas)
+        conn.commit()
+        try:
+            conn.execute(text(f"CREATE UNIQUE INDEX IF NOT EXISTS {INDICE_GITHUB_UNICO} ON users (lower(github_login)) "
+                              "WHERE github_login IS NOT NULL"))
+            conn.commit()
+        except Exception:  # noqa: BLE001 — sem o índice a rota ainda confere antes de gravar; não para a subida
+            conn.rollback()
+            logger.exception("Não deu pra criar o índice único do usuário do GitHub")
+
+
 # ------------------------------------------------------------ cada painel
 
 MARCA_VER_ETAPAS = "ver_etapas_preenchido"
@@ -354,6 +394,7 @@ def run_migrations():
             _converter_banco_antigo(antigo)
     BaseConta.metadata.create_all(bind=engine_central)
     _alterar(engine_central, ALTER_CENTRAL + ["ALTER TABLE notificacoes ADD COLUMN painel_id VARCHAR"])
+    _github_login_unico(engine_central)
     central = SessionCentral()
     try:
         dar_prefixos(central)

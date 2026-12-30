@@ -21,6 +21,9 @@ CAMPOS_DA_ETAPA = {
     "prazo_alterado": "prazo",
 }
 
+# teto do texto de etapa/sub-etapa (a sugestão que muda uma etapa segue o mesmo)
+TETO_TEXTO_ETAPA = 500
+
 # prazo de etapa só vale no formato AAAA-MM-DD
 _DATA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -108,7 +111,7 @@ def _limpar_atribuicao(no):
     if isinstance(prazo, str) and _DATA_ISO.match(prazo):
         no["prazo"] = prazo
     # Texto e descrição também chegam do cliente: sempre texto, com teto.
-    for campo, teto in (("texto", 500), ("notas", 20_000)):
+    for campo, teto in (("texto", TETO_TEXTO_ETAPA), ("notas", 20_000)):
         if campo in no:
             no[campo] = str(no[campo] or "")[:teto]
 
@@ -141,8 +144,10 @@ def _sanitize_subetapas(raw_subetapas, antigos):
 # limpa uma etapa (e as sub-etapas dela)
 def _sanitize_item(raw_item, antigos, secoes_validas):
     item = {k: raw_item.get(k) for k in CHECKLIST_ITEM_FIELDS if k in raw_item}
-    # seção que não existe no card não é guardada (a etapa fica "sem seção")
-    if item.get("secao") not in secoes_validas:
+    # seção que não existe no card não é guardada (a etapa fica "sem seção");
+    # id de seção que não é texto (lista, dict) também cai fora — testar ele
+    # contra o conjunto dava TypeError (500).
+    if not isinstance(item.get("secao"), str) or item["secao"] not in secoes_validas:
         item.pop("secao", None)
     _limpar_atribuicao(item)
     item["subetapas"] = _sanitize_subetapas(raw_item.get("subetapas"), antigos)

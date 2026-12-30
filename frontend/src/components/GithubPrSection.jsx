@@ -152,6 +152,14 @@ const DetalhesPr = ({ pr, ciDisponivel, comTitulo = true }) => {
   );
 };
 
+// O GitHub está no limite de uso: o que aparece é o último resultado guardado.
+const AvisoDeLimite = ({ texto }) => (
+  <div className="flex items-start gap-2 text-amber-300/90 bg-amber-500/10 border border-amber-500/25 rounded-lg p-2.5">
+    <AlertTriangle size={14} className="shrink-0 mt-0.5"/>
+    <p className="text-[11px] leading-relaxed">{texto}</p>
+  </div>
+);
+
 // o link escrito no card: repositório ou pull request
 const LinkDoCard = ({ info }) => {
   // Erro sem nenhum dado: link irreconhecível, repo/PR inexistente, rede fora.
@@ -184,6 +192,7 @@ const LinkDoCard = ({ info }) => {
             </span>
           )}
         </div>
+        {info.aviso_limite && <AvisoDeLimite texto={info.aviso_limite}/>}
 
         {/* Dados existem mas os commits falharam — mostra os dois, senão a
             seção parece dizer que o repositório não tem commit nenhum. */}
@@ -207,6 +216,7 @@ const LinkDoCard = ({ info }) => {
           #{info.numero} <ExternalLink size={11}/>
         </a>
       </Cabecalho>
+      {info.aviso_limite && <AvisoDeLimite texto={info.aviso_limite}/>}
       <DetalhesPr pr={info} ciDisponivel={info.ci_disponivel}/>
     </div>
   );
@@ -239,6 +249,7 @@ const PrLigada = ({ pr, ciDisponivel, aberta: abertaNoInicio, onDesligar }) => {
       </div>
       {aberta && (
         <div className="px-3 pb-3">
+          {pr.aviso_limite && <AvisoDeLimite texto={pr.aviso_limite}/>}
           {pr.erro && !pr.titulo ? <p className="text-xs text-red-400">{pr.erro}</p> : <DetalhesPr pr={pr} ciDisponivel={ciDisponivel} comTitulo={false}/>}
         </div>
       )}

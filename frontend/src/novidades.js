@@ -23,6 +23,38 @@
 // é a mais nova).
 export const NOVIDADES = [
   {
+    versao: 'v3.3.2',
+    data: '2026-12-30',
+    titulo: 'Mais correções de segurança',
+    resumo: 'A senha atual ganhou a mesma trava do login, o Kyndo poupa a cota do GitHub, Sair limpa a tela e o servidor passou a conferir datas e tamanhos que antes vinham do navegador.',
+    secoes: [
+      {
+        titulo: 'Contas',
+        itens: [
+          'Errar a senha atual ao trocar a senha, trocar o e-mail ou passar a posse de um painel conta como tentativa de login: depois de 10 erros, aquele lugar fica 15 minutos sem tentar.',
+          'O usuário do GitHub em Minha conta não pode ser repetido entre contas, e o aviso de usuário já cadastrado não diz mais de quem ele é.',
+          'Sair limpa a tela na hora e recarrega a página: quem usa o computador depois não vê os cartões de quem saiu.',
+        ],
+      },
+      {
+        titulo: 'Cartões',
+        itens: [
+          'A data dos comentários é marcada pelo servidor.',
+          'Sugestões não passam mais dos tamanhos máximos do cartão (título, descrição, etapas).',
+          'Colunas com identificador repetido, colunas inexistentes e dados malformados dão um aviso, em vez de erro no servidor.',
+        ],
+      },
+      {
+        titulo: 'GitHub',
+        itens: [
+          'Abrir o mesmo cartão várias vezes seguidas não consulta o GitHub de novo por 90 segundos, para não gastar a cota de uso.',
+          'Se o GitHub atingir o limite de uso, o Kyndo espera antes de consultar de novo e mostra o último resultado, com um aviso.',
+          'O aviso de chave do App não encontrada não mostra mais a pasta do servidor.',
+        ],
+      },
+    ],
+  },
+  {
     versao: 'v3.3.1',
     data: '2026-12-30',
     titulo: 'Correções de segurança',

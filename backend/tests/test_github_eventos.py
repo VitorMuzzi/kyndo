@@ -137,6 +137,7 @@ def test_abrir_o_card_tambem_registra_o_que_mudou(client, admin_token, monkeypat
     card = _create_card(client, admin_token, "admin", github_url=PR_URL)
     _usa_respostas(monkeypatch, _respostas_pr())
     client.get(f"/cards/{card['id']}/github", headers=auth(admin_token))
+    gh.limpar_caches()  # passou o tempo do cache curto da seção (v3.3.2)
     _usa_respostas(monkeypatch, _respostas_pr(pr=_pr(state="closed", merged=True)))
     d = client.get(f"/cards/{card['id']}/github", headers=auth(admin_token)).json()
     assert [e["texto"] for e in d["eventos"]] == ["kyndo#42 foi mergeado"]
@@ -156,6 +157,7 @@ def test_usuario_do_github_valida_e_e_unico(client, admin_token):
         assert client.put("/me/github", json={"login": ruim}, headers=auth(a["token"])).status_code == 400, ruim
     assert client.put("/me/github", json={"login": "Unico-Login"}, headers=auth(a["token"])).status_code == 200
     r = client.put("/me/github", json={"login": "unico-login"}, headers=auth(b["token"]))
-    assert r.status_code == 400 and "outra pessoa" in r.json()["detail"]
+    # a mensagem não diz de quem é o login (v3.3.2)
+    assert r.status_code == 400 and "já está cadastrado" in r.json()["detail"] and "gh_login_a" not in r.json()["detail"]
     assert client.get("/me/conta", headers=auth(a["token"])).json()["github_login"] == "unico-login"
     assert client.put("/me/github", json={"login": ""}, headers=auth(a["token"])).json()["github_login"] is None

@@ -7,13 +7,13 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from audit import SIMPLE_CARD_FIELDS_MAP, _mk_log
+from audit import SIMPLE_CARD_FIELDS_MAP, TETO_TEXTO_ETAPA, _mk_log
 from database import get_db
 from lixeira import excluir_linha
 import notificacoes
 from models import CardDB, CardSeenDB, SuggestionDB, UserDB
 from rbac import get_visible_column_ids, require_permission
-from schemas import SuggestionCreate, SuggestionDecision
+from schemas import CardSchema, SuggestionCreate, SuggestionDecision
 from security import get_current_user
 
 router = APIRouter()
@@ -26,6 +26,30 @@ ALLOWED_SUGGESTION_FIELDS = ("titulo", "descricao", "prioridade", "prazo", "gith
 PRIORIDADES_VALIDAS = ("Baixa", "Normal", "Alta", "Urgente")
 
 
+def _teto_no_card(campo):
+    """Teto de tamanho do campo no CardSchema (o mesmo que salvar o card
+    cobra), lido do próprio schema pra nunca ficar diferente dele."""
+    campo_do_schema = CardSchema.model_fields.get(campo)
+    for regra in (campo_do_schema.metadata if campo_do_schema else []):
+        if getattr(regra, "max_length", None) is not None:
+            return regra.max_length
+    return None
+
+
+def _teto_do_campo_alvo(campo_alvo):
+    """Até quantos caracteres o valor proposto pode ter: aceitar a sugestão
+    grava esse valor no card, que nunca pode passar do próprio teto."""
+    if campo_alvo.startswith("etapa:"):
+        return TETO_TEXTO_ETAPA
+    return _teto_no_card(campo_alvo)
+
+
+def _exigir_dentro_do_teto(campo_alvo, valor_proposto):
+    teto = _teto_do_campo_alvo(campo_alvo)
+    if teto is not None and len(valor_proposto or "") > teto:
+        raise HTTPException(status_code=400, detail=f"valor_proposto passa do limite do campo ({teto} caracteres)")
+
+
 # valida o campo alvo da sugestão: um da lista, ou "etapa:<id>"; sem alvo = sugestão só de texto
 def _validate_campo_alvo(campo_alvo, valor_proposto):
     if campo_alvo is None:
@@ -33,9 +57,11 @@ def _validate_campo_alvo(campo_alvo, valor_proposto):
     if not valor_proposto:
         raise HTTPException(status_code=400, detail="valor_proposto é obrigatório quando campo_alvo é informado")
     if campo_alvo.startswith("etapa:"):
+        _exigir_dentro_do_teto(campo_alvo, valor_proposto)
         return
     if campo_alvo not in ALLOWED_SUGGESTION_FIELDS:
         raise HTTPException(status_code=400, detail=f"campo_alvo inválido: {campo_alvo}")
+    _exigir_dentro_do_teto(campo_alvo, valor_proposto)
     if campo_alvo == "prioridade" and valor_proposto not in PRIORIDADES_VALIDAS:
         raise HTTPException(status_code=400, detail="valor_proposto inválido para prioridade")
     if campo_alvo == "github_url":
@@ -241,6 +267,10 @@ def decide_suggestion(card_id: str, suggestion_id: str, body: SuggestionDecision
     if not db_card:
         raise HTTPException(status_code=404, detail="Card não encontrado")
     _assert_card_visible(db, current_user, db_card)
+    # Sugestão gravada antes do teto (ou por fora da API) não pode levar o
+    # card acima do limite dele: aceitar é recusado antes de mexer em nada.
+    if body.status == "aceita" and sugestao.status != "aceita" and sugestao.campo_alvo:
+        _exigir_dentro_do_teto(sugestao.campo_alvo, sugestao.valor_proposto)
 
     status_anterior = sugestao.status
     decisao_antes = decisao_de(sugestao)

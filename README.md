@@ -8,7 +8,7 @@ O quadro funciona no estilo kanban, com colunas configuráveis e arrastar-e-solt
 
 Desde a 3.0 o Kyndo tem vários painéis, no estilo dos servidores do Discord: cada pessoa tem uma conta só e participa dos painéis que quiser, e cada painel tem os próprios cartões, colunas e cargos.
 
-A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.3.1 (mostrada no canto da tela).
+A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.3.2 (mostrada no canto da tela).
 
 ---
 
@@ -131,9 +131,9 @@ Cada cartão pode apontar para um repositório ou para um pull request (no menu 
 - **No quadro**, o ícone do GitHub no cartão ganha a cor da situação do pull request: vermelho quando alguém precisa agir (CI falhou, alteração pedida ou conflito), amarelo quando está esperando (rascunho, CI rodando ou revisão pedida e não respondida), verde quando não há pendência, roxo quando foi mergeado e cinza quando foi fechado sem merge. Passando o mouse aparece o motivo. Com vários pull requests, o ícone fica com a cor do que mais precisa de atenção, mostra quantos são e a dica traz uma linha para cada um. Os filtros do quadro ganharam "CI falhando" e "PR esperando revisão".
 - **Repositório:** os últimos 20 commits do branch padrão.
 - **Atividade:** a seção GitHub do cartão lista o que aconteceu nos pull requests dele (ligado pelo código, CI que falhou ou voltou a passar, aprovação, pedido de alteração ou de revisão, merge), mais novo primeiro.
-- **Avisos:** CI falhou, aprovado, alteração pedida e mergeado viram aviso no sininho (e no e-mail, para quem tem) de quem é responsável ou segue o cartão; cada pessoa muda isso em Minha conta, no grupo GitHub. "Pediram sua revisão" vai só para a pessoa chamada, achada pelo usuário do GitHub que ela informa em Minha conta (com ele, ela também não recebe aviso do que ela mesma fez no GitHub). Os avisos chegam em até 5 minutos.
+- **Avisos:** CI falhou, aprovado, alteração pedida e mergeado viram aviso no sininho (e no e-mail, para quem tem) de quem é responsável ou segue o cartão; cada pessoa muda isso em Minha conta, no grupo GitHub. "Pediram sua revisão" vai só para a pessoa chamada, achada pelo usuário do GitHub que ela informa em Minha conta (com ele, ela também não recebe aviso do que ela mesma fez no GitHub). Cada usuário do GitHub só pode estar em uma conta do Kyndo. Os avisos chegam em até 5 minutos.
 
-O servidor atualiza sozinho os pull requests abertos a cada 5 minutos (e procura os que citam algum código), e abrir o cartão busca na hora. Mergeado ou fechado, o pull request não é mais consultado.
+O servidor atualiza sozinho os pull requests abertos a cada 5 minutos (e procura os que citam algum código), e abrir o cartão busca na hora (abrir de novo em menos de 90 segundos mostra o que já foi buscado). Mergeado ou fechado, o pull request não é mais consultado. Se o GitHub atingir o limite de uso da API, o Kyndo espera antes de consultar de novo e o cartão mostra o último resultado, com um aviso.
 
 Precisa do GitHub App do Kyndo instalado na organização (ver "Integração com GitHub" na configuração do backend). Ainda funciona com um `GITHUB_TOKEN` no lugar do App, mas sem o CI e sem a ligação pelo código: a Checks API do GitHub, onde o Actions reporta, só é lida por GitHub App, e só o App sabe quais repositórios procurar.
 
@@ -307,8 +307,9 @@ O script pede a nova senha duas vezes, sem mostrar na tela. Ele só roda na máq
 Regras de acesso:
 - entra-se com o nome de usuário ou com o e-mail cadastrado;
 - senha com pelo menos 8 caracteres;
-- o login vale 12 horas, e o "Sair" encerra a sessão no servidor;
+- o login vale 12 horas, e o "Sair" encerra a sessão no servidor e limpa a tela (a página é recarregada);
 - depois de 10 senhas erradas em 15 minutos vindas do mesmo lugar (IP), esse lugar fica 15 minutos sem poder tentar aquele usuário, e o dono continua entrando de outro; com 30 erros vindos de lugares diferentes, o usuário trava para todo lugar de onde ainda não tinha entrado, menos a rede interna da empresa;
+- errar a senha atual ao trocar a senha, trocar o e-mail ou passar a posse de um painel conta como senha errada do login, com a mesma trava;
 - quem está com senha temporária só consegue trocar a própria senha;
 - nomes de usuário não se repetem, nem com outras maiúsculas ("Admin" não passa se existe "admin"), e o nome de alguém que está na lixeira de qualquer painel fica reservado;
 - usuário sem nenhum cargo não vê nenhuma coluna.

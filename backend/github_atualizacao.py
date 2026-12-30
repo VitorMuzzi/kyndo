@@ -32,7 +32,10 @@ log = logging.getLogger("kyndo.github")
 
 
 def buscar(client, dono, repo, numero):
-    """(resumo, erro) de uma PR, sem levantar exceção."""
+    """(resumo, erro) de uma PR, sem levantar exceção. Sempre do GitHub, nunca
+    do cache curto da seção do card (gh.cache_ao_vivo): é com este resumo que
+    os eventos são decididos. Com a cota da API estourada não chama (erro, e
+    o último resumo bom continua guardado)."""
     try:
         resumo = gh.resumo_da_pr(client, dono, repo, numero)
     except gh.SemAcessoGithub as e:
@@ -45,6 +48,8 @@ def buscar(client, dono, repo, numero):
         return None, "Resposta inesperada do GitHub"
     if "erro" in resumo:
         return None, resumo["erro"]
+    # o card aberto depois desta busca mostra o que acabou de vir, não o guardado antes
+    gh.cache_ao_vivo.descartar(gh.chave_da_pr(dono, repo, numero))
     return resumo, None
 
 

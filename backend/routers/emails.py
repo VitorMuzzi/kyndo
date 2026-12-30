@@ -4,9 +4,10 @@ Rotas: /me/conta, /me/preferencias, /me/github, /users/{id}/email e /config/emai
 import re
 from typing import Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import email_envio
@@ -16,7 +17,7 @@ from database import get_db
 from membros import membro
 from models import TokenSenhaDB, UserDB
 from rbac import get_user_permissions, is_superadmin, require_permission
-from security import get_current_user, verify_password
+from security import conferir_senha_atual, get_current_user
 
 router = APIRouter()
 
@@ -97,34 +98,45 @@ class GithubLoginUpdate(BaseModel):
     login: Optional[str] = None  # vazio/nulo = tirar
 
 
+# Login do GitHub já usado: a mensagem não diz de quem é (senão servia pra
+# descobrir quem cadastrou cada login).
+GITHUB_JA_USADO = "Esse usuário do GitHub já está cadastrado no Kyndo. Se ele é seu, fale com a administração."
+
+
 # Usuário do GitHub da própria pessoa — qualquer logado. Serve pro aviso
 # "pediram sua revisão" e pra não receber aviso do que ela mesma fez no
-# GitHub (github_eventos.py). Único entre as contas.
+# GitHub (github_eventos.py). Único entre as contas: conferido aqui e pelo
+# índice único do banco (migrations.py), que segura dois pedidos ao mesmo tempo.
+# Não há verificação de que o login é mesmo da pessoa (OAuth do GitHub).
 @router.put("/me/github")
 def meu_github(body: GithubLoginUpdate, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     login = (body.login or "").strip().lstrip("@").lower()
     if login and not _FORMATO_GITHUB.match(login):
         raise HTTPException(status_code=400, detail="Usuário do GitHub inválido (só letras, números e hífen, até 39).")
     if login:
-        outro = db.query(UserDB).filter(UserDB.github_login == login, UserDB.id != current_user.id).first()
+        outro = db.query(UserDB.id).filter(func.lower(UserDB.github_login) == login, UserDB.id != current_user.id).first()
         if outro:
-            raise HTTPException(status_code=400, detail="Esse usuário do GitHub já está na conta de outra pessoa.")
+            raise HTTPException(status_code=400, detail=GITHUB_JA_USADO)
     current_user.github_login = login or None
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # outro pedido gravou o mesmo login entre a conferência e o commit
+        db.rollback()
+        raise HTTPException(status_code=400, detail=GITHUB_JA_USADO)
     return {"github_login": current_user.github_login}
 
 
 # troca e-mail: o próprio (com senha atual) ou de outro (trocar_senha_outros)
 @router.put("/users/{user_id}/email")
-def alterar_email(user_id: str, body: EmailUpdate, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
+def alterar_email(user_id: str, body: EmailUpdate, request: Request, db: Session = Depends(get_db),
+                  current_user: UserDB = Depends(get_current_user)):
     user = current_user if user_id == current_user.id else membro(db, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
     if user.id == current_user.id:
         # Com o e-mail dá pra redefinir a senha: uma sessão esquecida aberta
-        # não pode bastar pra tomar a conta.
-        if not body.senha_atual or not verify_password(body.senha_atual, user.senha):
-            raise HTTPException(status_code=400, detail="A senha atual está incorreta.")
+        # não pode bastar pra tomar a conta (nem testar senhas sem limite).
+        conferir_senha_atual(request, user, body.senha_atual)
     else:
         # Pôr o próprio e-mail na conta de outra pessoa e pedir "esqueci a
         # senha" é o mesmo que trocar a senha dela — exige a mesma permissão.

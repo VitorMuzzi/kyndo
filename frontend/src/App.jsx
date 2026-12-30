@@ -388,6 +388,27 @@ export default function App() {
     setCurrentScreen('login');
   };
 
+  // Botão Sair: além de encerrar a sessão, nada do painel pode ficar na
+  // memória da aba (em máquina compartilhada, quem entrasse depois via os
+  // cards do anterior, até de colunas privadas, até o primeiro sync). Zera o
+  // que é do painel na hora e, depois que a tela de login aparece, recarrega
+  // a página: isso também descarta sync em andamento, timers (título de
+  // coluna) e o estado das telas filhas. Não serve pro handleLogout da carga
+  // da página, que recarregaria sem fim.
+  const [saindo, setSaindo] = useState(false);
+  const sair = () => {
+    setCards({}); cardsRef.current = {};
+    setCols([]); setAllUsers([]); setColOrder({});
+    setModal(null); setActiveMenu(null); setShowSearch(false);
+    setActiveView('board'); setPendingOpenItem(null); setRelatorioDoLink(null);
+    setPedidosSenha(0); setRelatoriosNaoLidos(0); setAvisosNovos(0); setNaoLidosPorPainel({});
+    handleLogout();
+    setSaindo(true);
+  };
+  // Só depois do render: o card aberto já saiu da tela e não segura a saída
+  // com o "tem alteração não salva". replace() tira da URL ?card=, ?painel=...
+  useEffect(() => { if (saindo) window.location.replace(window.location.pathname); }, [saindo]);
+
   // ============================================================ salvar card e arrastar
   // Resolve true quando o servidor aceitou e o card fechou; false se não salvou.
   // Antes de mandar, move o card conforme o % das etapas: 100% vai pra coluna
@@ -573,7 +594,7 @@ export default function App() {
   if (!user || currentScreen === 'login') return <LoginScreen onLogin={handleLogin} />;
   if (currentScreen === 'change_password') return <ChangePasswordScreen user={user} onPasswordChanged={handlePasswordChanged} />;
   if (paineis === null) return <div className="h-[100dvh] bg-slate-950"/>;  // carregando os painéis
-  if (paineis.length === 0) return <SemPainel user={user} onCriado={aoCriarPainel} onSair={handleLogout}/>;
+  if (paineis.length === 0) return <SemPainel user={user} onCriado={aoCriarPainel} onSair={sair}/>;
 
   // ============================================================ dados derivados pra renderizar
   const canManageColumns = hasPermission(user, 'gerenciar_colunas');
@@ -608,7 +629,7 @@ export default function App() {
   const fecharNovidades = () => setNovidadesAbertas(null);
   // props do menu lateral (o mesmo no desktop e na gaveta do celular)
   const propsMenu = {
-    telas, ativa: activeView, onSelecionar: selecionarTela, user, pedidosSenha, onSair: handleLogout,
+    telas, ativa: activeView, onSelecionar: selecionarTela, user, pedidosSenha, onSair: sair,
     pontos: { relatorios: relatoriosNaoLidos },
     recolhido: menuRecolhido, onAlternarRecolhido: () => setMenuRecolhido(r => !r),
     painel: painel || paineis.find(p => p.id === lerPainel()),

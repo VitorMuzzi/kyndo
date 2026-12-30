@@ -1,5 +1,6 @@
 """Autenticação: hash de senha (bcrypt), token JWT de login, limite de
-tentativas no /login e as dependências que descobrem quem está chamando."""
+tentativas no /login (e onde se confere a senha atual) e as dependências que
+descobrem quem está chamando."""
 import logging
 import os
 import re
@@ -219,6 +220,23 @@ def limpar_falhas_conta(nome: str, ip: str):
     with _trava_limites:
         _falhas_conta.pop((nome, ip), None)
         _ips_que_entraram[nome].add(ip)
+
+
+def conferir_senha_atual(request: Request, user, senha: str, mensagem: str = "A senha atual está incorreta."):
+    """Confere a senha de quem já está logado (trocar a senha ou o e-mail,
+    passar a posse do painel) com a mesma trava do /login: com um token
+    vazado não dá pra testar senhas sem limite e depois trocar o e-mail.
+    Senha errada conta como erro da conta (por IP e no total, a mesma chave
+    do login); a certa zera os erros desse IP. 400 com `mensagem` se errou,
+    429 se a conta está travada pra esse IP. Campo vazio não conta como erro."""
+    ip = ip_do_cliente(request)
+    checar_conta_travada(user.nome, ip)
+    if not senha:
+        raise HTTPException(status_code=400, detail=mensagem)
+    if not verify_password(senha, user.senha):
+        registrar_falha_conta(user.nome, ip)
+        raise HTTPException(status_code=400, detail=mensagem)
+    limpar_falhas_conta(user.nome, ip)
 
 
 # ------------------------------------------------------------ token

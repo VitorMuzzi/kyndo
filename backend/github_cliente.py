@@ -11,12 +11,18 @@ Autenticação, nesta ordem:
    e é renovado sozinho. Só o App lê o CI (a Checks API, onde o GitHub
    Actions reporta, não aceita token pessoal).
 2. GITHUB_TOKEN (token pessoal fine-grained, só leitura): tudo menos o CI.
-Sem nenhum dos dois a integração fica desligada."""
+Sem nenhum dos dois a integração fica desligada.
+
+Limite de uso: com a cota da API estourada, as chamadas daquela cota param
+até o GitHub liberar (pausado/limite_estourado), e a seção do card usa um
+cache curto em memória (CacheCurto) em vez de chamar a cada abertura."""
+import copy
 import logging
 import os
 import re
 import threading
 import time
+from collections import OrderedDict
 from datetime import datetime
 
 import httpx
@@ -59,10 +65,19 @@ def modo():
     return "token" if GITHUB_TOKEN else ""
 
 
+_chaves_ja_avisadas = set()  # caminhos do .pem que já foram pro log (uma vez por caminho)
+
+
 def aviso_de_configuracao():
-    """Explica por que a integração está desligada, quando dá pra saber."""
+    """Explica por que a integração está desligada, quando dá pra saber. Vai
+    pra qualquer pessoa que abre um card com link: o caminho da chave no
+    servidor fica só no log."""
     if GITHUB_APP_ID and not os.path.isfile(_caminho_da_chave()):
-        return f"GITHUB_APP_ID está no .env, mas a chave do App não foi encontrada em {_caminho_da_chave()}."
+        caminho = _caminho_da_chave()
+        if caminho not in _chaves_ja_avisadas:
+            _chaves_ja_avisadas.add(caminho)
+            log.warning("GITHUB_APP_ID está no .env, mas a chave do GitHub App não foi encontrada em %s", caminho)
+        return "GITHUB_APP_ID está no .env, mas a chave do App não foi encontrada no servidor."
     return "Integração com GitHub não configurada no servidor (falta o GitHub App ou o GITHUB_TOKEN)."
 
 
@@ -268,15 +283,155 @@ def _limite_de_uso(resposta):
     return isinstance(corpo, dict) and "rate limit" in str(corpo.get("message") or "").lower()
 
 
+# ------------------------------------------------------------ limite de uso da API
+#
+# Cada instalação do App (e o token pessoal) tem uma cota por hora. Quando o
+# GitHub responde que ela acabou, as chamadas dessa cota param até o horário
+# que ele informa (no máximo 1h): repetir a cada abertura de card só gastaria
+# a cota que volta e atrasaria a volta pra todo mundo.
+
+PAUSA_PADRAO = 60  # segundos, quando o GitHub não diz até quando
+PAUSA_MAXIMA = 3600
+_pausas = {}  # cota -> epoch até quando não chamar
+_trava_limite = threading.Lock()
+
+
+def _cota(dono):
+    """De quem é o limite: com o App, de cada instalação (dono); com o token pessoal, um só."""
+    return (dono or "").lower() if modo() == "app" else "*token*"
+
+
+def _segundos_de_pausa(resposta):
+    cab = getattr(resposta, "headers", None) or {}
+    try:
+        if cab.get("retry-after"):  # limite secundário (muitas chamadas seguidas)
+            espera = float(cab["retry-after"])
+        elif cab.get("x-ratelimit-reset") and cab.get("x-ratelimit-remaining") == "0":
+            # cota da hora esgotada: epoch em que ela volta. Limite secundário
+            # sem retry-after também traz esse cabeçalho, mas da cota que ainda
+            # sobra: aí vale a pausa padrão, não esperar a hora inteira.
+            espera = float(cab["x-ratelimit-reset"]) - time.time()
+        else:
+            espera = PAUSA_PADRAO
+    except (TypeError, ValueError):
+        espera = PAUSA_PADRAO
+    return min(max(espera, 10), PAUSA_MAXIMA)
+
+
+def limite_estourado(resposta, dono):
+    """True se a resposta é de limite de uso estourado (403 de limite ou
+    429); aí as chamadas dessa cota ficam pausadas (ver pausado)."""
+    if resposta.status_code != 429 and not (resposta.status_code == 403 and _limite_de_uso(resposta)):
+        return False
+    espera = _segundos_de_pausa(resposta)
+    with _trava_limite:
+        cota = _cota(dono)
+        _pausas[cota] = max(_pausas.get(cota, 0), time.time() + espera)
+    log.warning("Limite de uso da API do GitHub atingido (%s, cota de %s): pausa de %d s",
+                resposta.status_code, dono, espera)
+    return True
+
+
+def pausado(dono):
+    """Segundos que faltam da pausa por limite de uso da cota de `dono` (0 = pode chamar)."""
+    with _trava_limite:
+        resta = _pausas.get(_cota(dono), 0) - time.time()
+    return resta if resta > 0 else 0
+
+
+def msg_limite(status=None):
+    """Erro de quando a cota acabou (com o código, se veio de uma resposta)."""
+    origem = f" (GitHub retornou {status})" if status else ""
+    return f"Limite de uso da API do GitHub atingido{origem}; os dados voltam em alguns minutos."
+
+
+def _erro_de_limite(status=None):
+    return {"erro": msg_limite(status), "limite_de_uso": True}
+
+
+# ------------------------------------------------------------ cache curto (seção do card)
+
+class CacheCurto:
+    """Respostas recentes do GitHub em memória, pra seção GitHub do card não
+    chamar a API (4 chamadas por PR) a cada abertura. Até `validade`
+    segundos a resposta é usada no lugar da chamada; depois disso só serve
+    como "último resultado" enquanto a cota está estourada (até `velho`
+    segundos). No máximo `maximo` itens: sai o mais antigo. Só a rota do
+    card usa: a atualização em segundo plano sempre busca de novo, porque é
+    ela que compara com o resumo anterior e gera os avisos."""
+
+    def __init__(self, validade=90, velho=3600, maximo=300):
+        self.validade, self.velho, self.maximo = validade, velho, maximo
+        self._itens = OrderedDict()  # chave -> (quando guardou, valor)
+        self._trava = threading.Lock()
+
+    def _pegar(self, chave, idade_maxima):
+        with self._trava:
+            item = self._itens.get(chave)
+            if item is None:
+                return None
+            if time.time() - item[0] >= self.velho:
+                del self._itens[chave]
+                return None
+            if time.time() - item[0] >= idade_maxima:
+                return None
+            # cópia: quem recebe pode mexer sem estragar o guardado
+            return copy.deepcopy(item[1])
+
+    def fresco(self, chave):
+        """O valor guardado há menos de `validade` segundos, ou None."""
+        return self._pegar(chave, self.validade)
+
+    def ultimo(self, chave):
+        """O último valor guardado (mesmo vencido, até `velho` segundos), ou None."""
+        return self._pegar(chave, self.velho)
+
+    def guardar(self, chave, valor):
+        agora = time.time()
+        with self._trava:
+            self._itens.pop(chave, None)
+            self._itens[chave] = (agora, copy.deepcopy(valor))
+            for velha in [k for k, (quando, _) in self._itens.items() if agora - quando >= self.velho]:
+                del self._itens[velha]
+            while len(self._itens) > self.maximo:
+                self._itens.popitem(last=False)  # o mais antigo
+
+    def descartar(self, chave):
+        with self._trava:
+            self._itens.pop(chave, None)
+
+    def limpar(self):
+        with self._trava:
+            self._itens.clear()
+
+
+cache_ao_vivo = CacheCurto()
+
+
+def limpar_caches():
+    """Esquece as respostas guardadas e as pausas por limite de uso (testes)."""
+    cache_ao_vivo.limpar()
+    with _trava_limite:
+        _pausas.clear()
+
+
+# ------------------------------------------------------------ resumo da PR (busca)
+
 def resumo_da_pr(client, dono, repo, numero, com_commits=False):
     """Busca a PR, as revisões e (com o App, PR aberta) o CI. Devolve o
-    resumo, ou {"erro": ...} se o GitHub não entregou a PR. Pode levantar
-    SemAcessoGithub e httpx.HTTPError — quem chama decide o que mostrar."""
+    resumo, ou {"erro": ...} se o GitHub não entregou a PR (com
+    "limite_de_uso": True quando a cota da API acabou: aí nem chama, até a
+    pausa passar). Pode levantar SemAcessoGithub e httpx.HTTPError — quem
+    chama decide o que mostrar. Sempre busca no GitHub (sem o cache curto)."""
+    if pausado(dono):
+        return _erro_de_limite()
     cab = cabecalhos(client, dono)
     base = f"{GITHUB_API}/repos/{dono}/{repo}"
     r = client.get(f"{base}/pulls/{numero}", headers=cab)
     if r.status_code == 404:
         return {"erro": msg_nao_encontrado("Pull request não encontrada")}
+    if limite_estourado(r, dono):
+        return _erro_de_limite(r.status_code)
     if r.status_code != 200:
         return {"erro": f"GitHub retornou {r.status_code}"}
     pr = r.json()
@@ -287,6 +442,8 @@ def resumo_da_pr(client, dono, repo, numero, com_commits=False):
     # fosse verdade mostrava o sinal errado no quadro e, na rodada seguinte,
     # repetia os avisos de aprovado e de CI falhou como se fossem novos.
     r_rev = client.get(f"{base}/pulls/{numero}/reviews", headers=cab, params={"per_page": 100})
+    if limite_estourado(r_rev, dono):
+        return _erro_de_limite(r_rev.status_code)
     if r_rev.status_code != 200:
         return {"erro": f"GitHub retornou {r_rev.status_code} nas revisões"}
     revisao = _resumo_das_revisoes(pr, r_rev.json())
@@ -300,7 +457,9 @@ def resumo_da_pr(client, dono, repo, numero, com_commits=False):
         # organização ainda não aprovou). Fica sem CI, como era antes, em vez
         # de toda PR aberta virar erro em toda rodada. 403 de limite de uso
         # estourado continua erro (o último resumo bom fica guardado).
-        if r_ci.status_code == 403 and not _limite_de_uso(r_ci):
+        if limite_estourado(r_ci, dono):
+            return _erro_de_limite(r_ci.status_code)
+        if r_ci.status_code == 403:
             ci = None
         elif r_ci.status_code != 200:
             return {"erro": f"GitHub retornou {r_ci.status_code} no CI"}
@@ -322,9 +481,12 @@ def resumo_da_pr(client, dono, repo, numero, com_commits=False):
     resumo["sinal"] = calcular_sinal(resumo)
     if com_commits:
         r_commits = client.get(f"{base}/pulls/{numero}/commits", headers=cab, params={"per_page": 100})
+        limite_estourado(r_commits, dono)  # só pausa as próximas: a PR já veio, fica sem a lista de commits
         # Nesse endpoint o GitHub devolve do mais antigo pro mais novo.
         resumo["commits"] = serializa_commits(r_commits.json() if r_commits.status_code == 200 else [],
                                               mais_recente_primeiro=False)
+        if r_commits.status_code != 200:
+            resumo["commits_incompletos"] = True  # não vai pro cache curto (ver routers/github.py)
     return resumo
 
 
@@ -396,8 +558,12 @@ def prs_recentes(client, dono, repo):
     """As PRs mexidas por último no repositório (abertas ou não), com o que
     pode citar o código do card: título e branch. Quem acabou de abrir ou
     renomear uma PR está sempre no topo dessa lista."""
+    if pausado(dono):  # cota estourada: este repositório espera a próxima rodada
+        return []
     r = client.get(f"{GITHUB_API}/repos/{dono}/{repo}/pulls", headers=cabecalhos(client, dono),
                    params={"state": "all", "sort": "updated", "direction": "desc", "per_page": PRS_POR_VARREDURA})
+    if limite_estourado(r, dono):
+        return []
     if r.status_code != 200:
         log.warning("GitHub retornou %s ao listar as PRs de %s/%s", r.status_code, dono, repo)
         return []

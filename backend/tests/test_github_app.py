@@ -117,14 +117,18 @@ def test_app_nao_instalado_na_organizacao_explica(client, admin_token, monkeypat
     assert "não está instalado" in d["erro"] and "acme" in d["erro"]
 
 
-def test_app_id_sem_a_chave_avisa_onde_procurou(client, admin_token, monkeypatch, tmp_path):
+# O aviso diz que a chave falta; o caminho dela no servidor fica só no log (v3.3.2).
+def test_app_id_sem_a_chave_avisa_sem_mostrar_o_caminho(client, admin_token, monkeypatch, tmp_path, caplog):
     monkeypatch.setattr(gh, "GITHUB_APP_ID", "123")
     monkeypatch.setattr(gh, "GITHUB_APP_CHAVE", str(tmp_path / "nao-existe.pem"))
     monkeypatch.setattr(gh, "GITHUB_TOKEN", "")
     card = _create_card(client, admin_token, "admin", github_url=PR_URL)
-    d = _github_do_card(client, admin_token, card["id"])
+    with caplog.at_level("WARNING", logger="kyndo.github"):
+        d = _github_do_card(client, admin_token, card["id"])
     assert d["configurado"] is False
-    assert "nao-existe.pem" in d["aviso"]
+    assert "chave do App não foi encontrada" in d["aviso"]
+    assert "nao-existe.pem" not in d["aviso"] and str(tmp_path) not in d["aviso"]
+    assert "nao-existe.pem" in caplog.text
 
 
 def test_token_pessoal_nao_tenta_ler_o_ci(client, admin_token, monkeypatch):

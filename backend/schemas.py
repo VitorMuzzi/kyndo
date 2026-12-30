@@ -8,6 +8,9 @@ from pydantic import BaseModel, Field, field_validator
 # que ia inteiro pra memória, pro banco e pra cada GET /cards de todo mundo.
 TEXTO_CURTO = 300
 TEXTO_LONGO = 100_000
+# `ordem` (de card e de coluna) é a posição na lista: o front manda o índice.
+# Sem teto, um inteiro maior que 2^63 não cabia no SQLite e dava 500.
+ORDEM_MAXIMA = 1_000_000
 
 
 # corpo do POST /login
@@ -44,10 +47,11 @@ class EsqueciSenha(BaseModel):
 
 # coluna do quadro (criar/editar) — campos explicados em models.ColumnDB
 class ColSchema(BaseModel):
-    id: str
-    titulo: str
-    cor: str
-    ordem: int
+    # Mesmo teto do coluna_id no envio de card pra outro painel.
+    id: str = Field(max_length=100)
+    titulo: str = Field(max_length=TEXTO_CURTO)
+    cor: str = Field(max_length=50)  # "#rrggbb" na prática
+    ordem: int = Field(ge=0, le=ORDEM_MAXIMA)
     publica: bool = False
     auto_andamento: bool = False
     auto_concluido: bool = False
@@ -70,7 +74,7 @@ class CardSchema(BaseModel):
     comentarios: List[Dict[str, Any]] = Field([], max_length=5000)
     responsaveis: List[str] = Field([], max_length=100)
     github_url: Optional[str] = Field("", max_length=TEXTO_CURTO)
-    ordem: int = 0
+    ordem: int = Field(0, ge=0, le=ORDEM_MAXIMA)
     recorrente: bool = False
     # Sem limite, um valor <= 0 punha _apply_due_recurrences em loop infinito
     # (o próximo vencimento nunca passava de agora) e travava o GET /cards.
@@ -80,7 +84,7 @@ class CardSchema(BaseModel):
 # nova posição de um card ao arrastar
 class CardReorderItem(BaseModel):
     id: str
-    ordem: int
+    ordem: int = Field(ge=0, le=ORDEM_MAXIMA)
 
 
 # juntar um card em outro (destino_id fica, o da URL some)
@@ -137,8 +141,8 @@ class SuggestionCreate(BaseModel):
 # aceitar ou recusar uma sugestão
 class SuggestionDecision(BaseModel):
     status: str  # 'aceita' | 'rejeitada'
-    prazo_entrega: Optional[str] = None  # obrigatório quando status == 'aceita'
-    motivo_recusa: Optional[str] = None  # obrigatório quando status == 'rejeitada'
+    prazo_entrega: Optional[str] = Field(None, max_length=TEXTO_CURTO)  # obrigatório quando status == 'aceita'
+    motivo_recusa: Optional[str] = Field(None, max_length=10_000)  # obrigatório quando status == 'rejeitada'; mesmo teto do texto da sugestão
 
 
 # criar cargo

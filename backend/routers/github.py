@@ -53,12 +53,44 @@ def _assert_card_visible(db, current_user, db_card):
         raise HTTPException(status_code=404, detail="Card não encontrado")
 
 
+AVISO_DE_LIMITE = ("Dados de alguns minutos atrás: o GitHub atingiu o limite de uso da API e "
+                   "a atualização volta sozinha em alguns minutos.")
+
+
+def _no_limite(chave, sem_cache):
+    """Cota da API estourada: o último resultado guardado (com o aviso de que
+    é antigo) ou, sem ele, `sem_cache` (o erro amigável). Não chama o GitHub
+    nem mexe no cache do quadro."""
+    ultimo = gh.cache_ao_vivo.ultimo(chave)
+    if ultimo is not None:
+        return {**ultimo, "aviso_limite": AVISO_DE_LIMITE}
+    return {k: v for k, v in sem_cache.items() if k != "limite_de_uso"}
+
+
+def _repo_ao_vivo(client, owner, repo):
+    """_info_do_repo com o cache curto e a pausa por limite de uso."""
+    chave = f"repo:{owner}/{repo}".lower()
+    guardado = gh.cache_ao_vivo.fresco(chave)
+    if guardado is not None:
+        return guardado  # aberto há pouco: não chama o GitHub de novo
+    if gh.pausado(owner):
+        return _no_limite(chave, {"tipo": "repo", "erro": gh.msg_limite()})
+    info = _info_do_repo(client, owner, repo)
+    if info.get("limite_de_uso"):
+        return _no_limite(chave, info)
+    if "erro" not in info:
+        gh.cache_ao_vivo.guardar(chave, info)
+    return info
+
+
 def _info_do_repo(client, owner, repo):
     """Card apontando pro repositório: commits recentes do branch padrão."""
     cab = gh.cabecalhos(client, owner)
     r = client.get(f"{gh.GITHUB_API}/repos/{owner}/{repo}", headers=cab)
     if r.status_code == 404:
         return {"tipo": "repo", "erro": gh.msg_nao_encontrado("Repositório não encontrado")}
+    if gh.limite_estourado(r, owner):
+        return {"tipo": "repo", "erro": gh.msg_limite(r.status_code), "limite_de_uso": True}
     if r.status_code != 200:
         return {"tipo": "repo", "erro": f"GitHub retornou {r.status_code}"}
     info = r.json()
@@ -74,7 +106,9 @@ def _info_do_repo(client, owner, repo):
                            params={"sha": branch, "per_page": COMMITS_NO_REPO})
     # Ler commits do repo exige a permissão "Contents"; ler commits de uma PR
     # não. Engolir o 403 numa lista vazia faria parecer que o repositório não
-    # tem commit nenhum.
+    # tem commit nenhum. 403 de limite de uso não é falta de permissão.
+    if gh.limite_estourado(r_commits, owner):
+        return {**dados, "erro": gh.msg_limite(r_commits.status_code), "limite_de_uso": True}
     if r_commits.status_code == 403:
         return {**dados, "erro": "Falta a permissão de leitura de Conteúdo (Contents) neste repositório, "
                                  "que é o que a API exige pra listar commits. Alternativa: aponte o card "
@@ -90,7 +124,16 @@ NAO_RECONHECIDO = "Link do GitHub não reconhecido. Use github.com/dono/repo ou 
 def _pr_ao_vivo(db, client, dono, repo, numero, acontecimentos):
     """Resumo de uma PR buscado agora (com commits), que também atualiza o
     cache do quadro. Erro vira {"erro"} sem derrubar as outras PRs do card.
-    O que mudou desde o resumo guardado entra em `acontecimentos`."""
+    O que mudou desde o resumo guardado entra em `acontecimentos`.
+
+    PR aberta há pouco (cache curto, gh.cache_ao_vivo) não chama o GitHub de
+    novo, e aí também não compara nem grava nada: quem compara é a busca que
+    veio do GitHub (aqui ou na atualização em segundo plano). Com a cota da
+    API estourada, mostra o último resultado guardado ou um erro amigável."""
+    chave = gh.chave_da_pr(dono, repo, numero)
+    guardado = gh.cache_ao_vivo.fresco(chave)
+    if guardado is not None:
+        return {"tipo": "pr", **guardado}
     try:
         resumo = gh.resumo_da_pr(client, dono, repo, numero, com_commits=True)
     except gh.SemAcessoGithub as e:
@@ -100,7 +143,11 @@ def _pr_ao_vivo(db, client, dono, repo, numero, acontecimentos):
     except Exception:  # noqa: BLE001 — resposta fora do esperado: erro só desta PR, não 500 no card
         log.exception("Resposta inesperada do GitHub para %s/%s#%s", dono, repo, numero)
         return {"tipo": "pr", "erro": "Resposta inesperada do GitHub"}
-    chave = gh.chave_da_pr(dono, repo, numero)
+    if resumo.get("limite_de_uso"):
+        return _no_limite(chave, {"tipo": "pr", **resumo})
+    # PR cuja lista de commits falhou não fica 90 s no cache aparecendo sem commits.
+    if "erro" not in resumo and not resumo.pop("commits_incompletos", False):
+        gh.cache_ao_vivo.guardar(chave, resumo)
     eventos = guardar(db, chave, None if "erro" in resumo else resumo, resumo.get("erro"))
     if eventos:
         acontecimentos.append((chave, eventos, resumo.get("titulo")))
@@ -161,7 +208,7 @@ def get_github_info(card_id: str, db: Session = Depends(get_db), current_user: U
     with gh.novo_cliente() as client:
         if match_repo:
             try:
-                resp.update(_info_do_repo(client, match_repo.group(1), match_repo.group(2)))
+                resp.update(_repo_ao_vivo(client, match_repo.group(1), match_repo.group(2)))
             except gh.SemAcessoGithub as e:
                 resp.update(tipo="repo", erro=str(e))
             except httpx.HTTPError:
