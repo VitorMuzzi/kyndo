@@ -299,12 +299,27 @@ def _converter_banco_antigo(antigo):
 
 # ------------------------------------------------------------ cada painel
 
+MARCA_VER_ETAPAS = "ver_etapas_preenchido"
+
+
 def _backfill_ver_etapas_permission(db):
-    """'ver_etapas' chegou depois dos cargos: cargo que nunca teve a chave ganha True."""
-    for role in db.query(RoleDB).all():
-        perms = role.permissoes or {}
-        if "ver_etapas" not in perms:
-            role.permissoes = {**perms, "ver_etapas": True}
+    """'ver_etapas' chegou depois dos cargos: cargo antigo, que nunca teve a
+    chave, ganha True.
+
+    Roda uma vez só por painel (marca no ConfigDB): a tela cria cargo só com
+    as chaves marcadas, e um cargo novo sem "Ver etapas" não pode ganhar a
+    permissão sozinho no reinício seguinte. E só preenche num banco de antes
+    da permissão, em que NENHUM cargo tem a chave: se algum já tem (cargos
+    semeados num painel novo, ou banco que já passou por aqui antes da
+    marca existir), quem está sem a chave é cargo criado depois, e fica sem."""
+    if db.query(ConfigDB).filter(ConfigDB.chave == MARCA_VER_ETAPAS).first():
+        return
+    roles = db.query(RoleDB).all()
+    if not any("ver_etapas" in (r.permissoes or {}) for r in roles):
+        for role in roles:
+            role.permissoes = {**(role.permissoes or {}), "ver_etapas": True}
+    db.add(ConfigDB(chave=MARCA_VER_ETAPAS, valor=True))
+    db.flush()  # sem autoflush: uma segunda chamada na mesma sessão precisa achar a marca
 
 
 def _sync_superadmin_permissions(db):

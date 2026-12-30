@@ -7,7 +7,7 @@ export const API = `http://${window.location.hostname}:8095`;
 // Onde a sessão fica (sessionStorage: some quando a aba fecha).
 export const CHAVE_TOKEN = 'kyndo_token';
 export const CHAVE_USUARIO = 'kyndo_user';
-// Painel aberto (3.0): fica no navegador, pra voltar no mesmo da última vez.
+// Painel aberto (3.0): um por aba; o último aberto fica no navegador (ver lerPainel).
 const CHAVE_PAINEL = 'kyndo_painel';
 
 // Nome antigo do projeto: quem estava logado antes da troca não cai, a sessão
@@ -33,14 +33,31 @@ export const limparSessao = () => {
   sessionStorage.removeItem(CHAVE_TOKEN);
 };
 
-// painel aberto: o servidor sabe por este cabeçalho em que painel cada chamada mexe
+// painel aberto: o servidor sabe por este cabeçalho em que painel cada chamada mexe.
+// Cada aba tem o SEU (sessionStorage, como o login): se ficasse só no
+// localStorage, que é um para todas as abas, abrir outro painel numa aba fazia
+// a aba antiga salvar, excluir ou renomear no painel errado. O localStorage
+// guarda só o último aberto, pra aba nova começar nele.
+let painelDaCarga = '';  // reserva se o storage estiver bloqueado
+try {
+  if (!sessionStorage.getItem(CHAVE_PAINEL)) {
+    const ultimo = localStorage.getItem(CHAVE_PAINEL);
+    if (ultimo) sessionStorage.setItem(CHAVE_PAINEL, ultimo);
+  }
+} catch { /* storage bloqueado: fica só nesta carga */ }
 export const lerPainel = () => {
-  try { return localStorage.getItem(CHAVE_PAINEL) || ''; } catch { return ''; }
+  try { return sessionStorage.getItem(CHAVE_PAINEL) || ''; } catch { return painelDaCarga; }
 };
 export const escolherPainel = (id) => {
+  painelDaCarga = id || '';
   try {
-    if (id) localStorage.setItem(CHAVE_PAINEL, id);
-    else localStorage.removeItem(CHAVE_PAINEL);
+    if (id) {
+      sessionStorage.setItem(CHAVE_PAINEL, id);
+      localStorage.setItem(CHAVE_PAINEL, id);
+    } else {
+      sessionStorage.removeItem(CHAVE_PAINEL);
+      localStorage.removeItem(CHAVE_PAINEL);
+    }
   } catch { /* storage bloqueado: fica só nesta carga */ }
 };
 // troca de painel: grava e recarrega a página (tudo da tela é do painel)

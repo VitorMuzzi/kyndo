@@ -24,7 +24,7 @@ from lixeira import (
     excluir_usuario, recuperar_card, recuperar_cargo, recuperar_linha, recuperar_usuario,
 )
 from models import (
-    AttachmentDB, AuditLogDB, CardDB, CardSeenDB, ColumnDB, DrawingDB, ItemSeenDB, LixeiraDB,
+    AttachmentDB, AuditLogDB, CardDB, CardPrDB, CardSeenDB, CardSeguidorDB, ColumnDB, DrawingDB, ItemSeenDB, LixeiraDB,
     RoleDB, SuggestionDB, TimeEntryDB, UserDB, UserNoteDB, UserRoleDB,
 )
 from rbac import PERMISSIONS, get_user_permissions, get_visible_column_ids, is_superadmin
@@ -221,8 +221,10 @@ def _desfazer_reinicio(ctx):
     mexeu = ctx.por_quem(card.id, filtro=lambda l: l.acao.startswith(ACOES_DE_ETAPA) or l.acao == "status_alterado")
     if mexeu or _sem_versao(card.checklist) != _sem_versao(depois["checklist"]) or card.status != depois["status"]:
         raise Conflito(f"As etapas ou a coluna do card mudaram depois do reinício{mexeu} — desfazer apagaria essas mudanças.")
-    if card.status != antes["status"] and not _coluna_ativa(ctx.db, antes["status"]):
-        raise Conflito("A coluna de antes do reinício foi arquivada ou não existe mais.")
+    if card.status != antes["status"]:
+        if not _coluna_ativa(ctx.db, antes["status"]):
+            raise Conflito("A coluna de antes do reinício foi arquivada ou não existe mais.")
+        _exigir_coluna_visivel(ctx, antes["status"])
     atual = {"checklist": card.checklist, "status": card.status}
     card.checklist = _copia(antes["checklist"])
     card.status = antes["status"]
@@ -604,9 +606,15 @@ def _desfazer_fusao(ctx):
             ctx.db.query(model).filter(model.id.in_(m[chave]), model.card_id == destino.id).update(
                 {model.card_id: origem.id}, synchronize_session=False)
     if m.get("logs"):
-        # Desmarca: os registros voltaram pro card deles e podem ser desfeitos de novo.
-        ctx.db.query(AuditLogDB).filter(AuditLogDB.id.in_(m["logs"])).update(
+        # Desmarca: os registros voltaram pro card deles e podem ser desfeitos
+        # de novo. O que já tinha vindo de uma fusão anterior volta à marca
+        # que tinha (a origem verdadeira), em vez de virar histórico do card.
+        antes = r.get("logs_alvo_antes") or {}
+        ctx.db.query(AuditLogDB).filter(AuditLogDB.id.in_([i for i in m["logs"] if i not in antes])).update(
             {AuditLogDB.alvo_id: None}, synchronize_session=False)
+        for log_id, alvo in antes.items():
+            ctx.db.query(AuditLogDB).filter(AuditLogDB.id == log_id).update(
+                {AuditLogDB.alvo_id: alvo}, synchronize_session=False)
     for t in m.get("tempo") or []:
         row = ctx.db.query(TimeEntryDB).filter(TimeEntryDB.id == t["id"], TimeEntryDB.card_id == destino.id).first()
         if row:
@@ -616,6 +624,21 @@ def _desfazer_fusao(ctx):
         ctx.db.add(dict_para_linha(CardSeenDB, linha))
     for linha in r.get("item_seen") or []:
         ctx.db.add(dict_para_linha(ItemSeenDB, linha))
+    # sugestões de etapa que a fusão reapontou pro id novo voltam pro id antigo
+    for sug_id, campo_antigo in (r.get("sugestoes_campo") or {}).items():
+        ctx.db.query(SuggestionDB).filter(SuggestionDB.id == sug_id, SuggestionDB.card_id == origem.id).update(
+            {SuggestionDB.campo_alvo: campo_antigo}, synchronize_session=False)
+    # PRs ligadas pelo código e seguidores: a que foi movida volta (se ainda
+    # está no destino); a que foi descartada por repetir no destino é recriada.
+    for model, chave, campo in ((CardPrDB, "prs", "chave"), (CardSeguidorDB, "seguidores", "user_id")):
+        for item in r.get(chave) or []:
+            linha = item["linha"]
+            voltou = 0
+            if item.get("movida"):
+                voltou = ctx.db.query(model).filter(model.card_id == destino.id, getattr(model, campo) == linha[campo]).update(
+                    {model.card_id: origem.id}, synchronize_session=False)
+            if not voltou:
+                ctx.db.add(dict_para_linha(model, linha))
     _mexeu(destino)
     ctx.mensagem = f'"{origem.titulo}" voltou a ser um card separado.'
     ctx.registrar(destino.id, destino.titulo, "fusao_desfeita", detalhe=f'"{origem.titulo}" voltou a ser um card separado')
@@ -791,6 +814,14 @@ def _desfazer_existencia_usuario(ctx):
                   lixeira_id=lixeira_id, reversao={"lixeira_id": lixeira_id})
 
 
+# Nome e e-mail valem em todos os painéis da pessoa: o desfazer segue a mesma
+# regra de quem pode mexer na conta de outra pessoa (routers/users.py).
+def _exigir_conta_alcancavel(ctx, user, o_que):
+    from routers.users import pode_mexer_na_conta  # import tardio: users importa este módulo indiretamente
+    if user.id != ctx.usuario.id and not pode_mexer_na_conta(ctx.db, ctx.usuario, user):
+        raise Conflito(f"Só a administração do site pode alterar {o_que} de {user.nome}.")
+
+
 # volta o nome antigo do usuário (em todo lugar, via renomear.py)
 def _desfazer_renomeacao(ctx):
     r = ctx.r
@@ -802,6 +833,7 @@ def _desfazer_renomeacao(ctx):
         raise Conflito(f"{user.nome} foi renomeado de novo depois{quem}.")
     if is_superadmin(ctx.db, user) and not is_superadmin(ctx.db, ctx.usuario):
         raise Conflito("Só um Superadmin pode renomear outro Superadmin.")
+    _exigir_conta_alcancavel(ctx, user, "o nome")
     _regra(validar_nome, ctx.db, r["antes"], user.id)
     renomear_usuario(ctx.db, user, r["antes"])
     propagar_renomeacao(painel_da_sessao(ctx.db), user.id, r["depois"], r["antes"])
@@ -822,6 +854,7 @@ def _desfazer_email(ctx):
         raise Conflito(f"O e-mail de {user.nome} foi alterado de novo depois{quem}.")
     if is_superadmin(ctx.db, user) and not is_superadmin(ctx.db, ctx.usuario):
         raise Conflito("Só um Superadmin pode alterar o e-mail de outro Superadmin.")
+    _exigir_conta_alcancavel(ctx, user, "o e-mail")
     antes = _regra(validar_email, ctx.db, r["antes"], user.id) if r["antes"] else None
     trocar_email(ctx.db, user, antes, ctx.usuario, detalhe=f"desfez: {ctx.log.usuario} em {_fmt(ctx.log.data)}")
 

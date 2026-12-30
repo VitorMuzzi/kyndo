@@ -30,7 +30,7 @@ from models import (
 )
 from equipe import equipe_visivel
 from membros import membro, membro_por_nome, membros_q
-from rbac import get_user_permissions, get_visible_column_ids
+from rbac import get_user_permissions, get_visible_column_ids, pode_ver_etapas
 
 log = logging.getLogger("kyndo.email")
 
@@ -261,6 +261,9 @@ def avisar_card(db, card, ator, mudancas, candidatos=None, assunto_curto=None):
         # (ex.: escolheu "seguidos" e é responsável → recebe; é só "todos" → não).
         nivel = NIVEL[_relacao(u, card, segs)]
         minhas = [(tipo, linha) for tipo, linha in mudancas if NIVEL[alcance(db, u, tipo, atuais)] >= nivel]
+        # "Etapa concluída: <texto>" só pra quem enxerga as etapas do card.
+        if any(tipo == "etapa" for tipo, _ in minhas) and not pode_ver_etapas(get_user_permissions(db, u.id)):
+            minhas = [(tipo, linha) for tipo, linha in minhas if tipo != "etapa"]
         if minhas:
             linhas = [linha for _, linha in minhas]
             # o assunto fala do tipo que ESTA pessoa recebeu, não do primeiro da lista
@@ -536,7 +539,12 @@ def avisar_cronometro_desligado(db, entry):
         card, botao = None, ("Abrir o Kyndo", email_envio.link("/"))
     else:
         card = db.query(CardDB).filter(CardDB.id == entry.card_id).first()
-        onde = f'no card "{card.titulo if card else "sem nome"}"'
+        if card is not None and not _ve_card(db, u, card):
+            # O card foi pra uma coluna que a pessoa não enxerga: nem título nem link.
+            card = None
+            onde = "num card que está numa coluna que você não vê"
+        else:
+            onde = f'no card "{card.titulo if card else "sem nome"}"'
         apagar = ("Se parte desse tempo não foi trabalho de verdade, dá para apagar o período no histórico de tempo "
                   "do card (botão \"...\" da tarefa).")
         botao = ("Abrir o card", _link_card(card)) if card else None
@@ -696,19 +704,43 @@ def iniciar_agendador(intervalo=60):
     """Confere a cada `intervalo` segundos, painel por painel, se já é hora de
     algum resumo ou envio de relatório agendado (esses saem mesmo sem e-mail
     configurado: o gestor recebe no Kyndo)."""
+    # thread daemon: morre junto com o servidor
+    threading.Thread(target=laco_do_agendador, args=(intervalo,), name="kyndo-resumos", daemon=True).start()
+
+
+def volta_do_agendador():
+    """Uma volta do agendador: todos os painéis. Nada sai daqui como exceção —
+    um erro (ex.: banco central travado lendo a lista de painéis) vai pro log
+    e a próxima volta tenta de novo. Um painel que falha não pula os outros."""
     import relatorios_envio  # import tardio: relatorios_envio importa este módulo
     from database import fabrica_do_painel
     from paineis import ids_dos_paineis
 
-    def laco():
-        # thread daemon: morre junto com o servidor
-        while True:
-            for painel_id in ids_dos_paineis():
-                fabrica_sessao = fabrica_do_painel(painel_id)
-                relatorios_envio.processar_com_log(fabrica_sessao)
-                rodar_agendados(fabrica_sessao)
-            time.sleep(intervalo)
-    threading.Thread(target=laco, name="kyndo-resumos", daemon=True).start()
+    try:
+        paineis = list(ids_dos_paineis())
+    except Exception:  # noqa: BLE001
+        log.exception("Agendador: falha ao ler a lista de painéis")
+        return
+    for painel_id in paineis:
+        try:
+            fabrica_sessao = fabrica_do_painel(painel_id)
+            relatorios_envio.processar_com_log(fabrica_sessao)
+            rodar_agendados(fabrica_sessao)
+        except Exception:  # noqa: BLE001
+            log.exception("Agendador: falha no painel %s", painel_id)
+
+
+def laco_do_agendador(intervalo=60, dormir=time.sleep, voltas=None):
+    """Roda uma volta a cada `intervalo` segundos, para sempre (`voltas` limita,
+    só para teste). Uma volta que levanta exceção não mata a thread."""
+    feitas = 0
+    while voltas is None or feitas < voltas:
+        try:
+            volta_do_agendador()
+        except Exception:  # noqa: BLE001
+            log.exception("Agendador: falha numa volta")
+        feitas += 1
+        dormir(intervalo)
 
 
 # ------------------------------------------------------------- segurança

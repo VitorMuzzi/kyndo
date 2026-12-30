@@ -4,8 +4,9 @@ parte de equipe/permissões pessoais.
 Rotas /users, /users/{id}(/password|/equipe|/permissoes), /membros e /pedidos-senha.
 
 Nome, senha e e-mail são da CONTA e valem em todos os painéis da pessoa. Por
-isso mexer nisso por um painel só vale se a pessoa participa só dele (ou se
-quem mexe é a administração do site) — ver pode_mexer_na_conta."""
+isso, de outra pessoa, só a administração do site mexe (ou, no painel
+principal, quem tem a permissão, se a pessoa só participa dele) — ver
+pode_mexer_na_conta."""
 import uuid
 from datetime import datetime
 from typing import Dict, Optional
@@ -16,7 +17,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from audit import _mk_log
-from database import get_db
+from database import PAINEL_PRINCIPAL, get_db
 from lixeira import excluir_usuario
 import notificacoes
 from membros import dados_do_membro, entrar, membro, membros_q, painel_da_sessao, paineis_da_conta
@@ -33,16 +34,24 @@ router = APIRouter()
 
 def pode_mexer_na_conta(db, actor, alvo) -> bool:
     """Nome, senha e e-mail de outra pessoa valem em todos os painéis dela:
-    a administração do site sempre pode; quem administra um painel só pode
-    se a pessoa participa apenas deste painel."""
+    a administração do site sempre pode; fora ela, só no painel principal e
+    só se a pessoa participa apenas dele.
+
+    Painel criado por qualquer conta não serve: quem cria um painel vira
+    Superadmin dele e pode pôr lá uma conta que não está em painel nenhum
+    (toda conta nasce assim na administração do site), deixando a pessoa
+    "só neste painel" e tomando a conta dela pela senha."""
     if eh_admin_do_site(actor):
         return True
-    return set(paineis_da_conta(db, alvo.id)) <= {painel_da_sessao(db)}
+    if eh_admin_do_site(alvo):
+        return False
+    painel = painel_da_sessao(db)
+    return painel == PAINEL_PRINCIPAL and set(paineis_da_conta(db, alvo.id)) == {painel}
 
 
 def _checar_conta(db, actor, alvo, o_que):
     if not pode_mexer_na_conta(db, actor, alvo):
-        raise HTTPException(status_code=403, detail=f"{alvo.nome} participa de outros painéis: só a administração do site pode alterar {o_que} dessa pessoa.")
+        raise HTTPException(status_code=403, detail=f"Só a administração do site pode alterar {o_que} de {alvo.nome}.")
 
 
 # lista usuários com seus cargos — qualquer logado (e-mail só pra quem administra)
@@ -191,9 +200,11 @@ def rename_user(user_id: str, body: UserRename, db: Session = Depends(get_db), c
         raise HTTPException(status_code=400, detail="A conta admin é a de recuperação do sistema e não pode ser renomeada.")
     if is_superadmin(db, user) and not is_superadmin(db, current_user):
         raise HTTPException(status_code=403, detail="Só um Superadmin pode renomear outro Superadmin")
+    # Mesmo nome de antes: nada a validar (banco antigo pode ter "Ana" e
+    # "ana", e salvar sem mudar não pode dar erro).
+    if (body.nome or "").strip() == user.nome:
+        return {"msg": "sem alteração", "nome": user.nome}
     novo = validar_nome(db, body.nome, user.id)
-    if novo == user.nome:
-        return {"msg": "sem alteração", "nome": novo}
     antigo = renomear_usuario(db, user, novo)
     _mk_log(db, None, novo, current_user.nome, "usuario_renomeado", alvo_tipo="usuario", alvo_id=user.id,
             valor_antigo=antigo, valor_novo=novo, reversao={"user_id": user.id, "antes": antigo, "depois": novo})

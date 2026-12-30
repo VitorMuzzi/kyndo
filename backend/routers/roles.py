@@ -1,6 +1,7 @@
 """Cargos (RBAC): listar, criar, editar, excluir cargo e trocar os cargos de um
 usuário. Rotas /roles, /permissions e /users/{id}/roles. As travas contra
 alguém subir o próprio acesso ficam nos checar_* abaixo."""
+import re
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -116,6 +117,32 @@ def validar_troca_de_cargos(db, actor, user_id, novos_ids):
             raise HTTPException(status_code=400, detail="Não é possível remover o único Superadmin do sistema")
 
 
+TAMANHO_MAXIMO_NOME = 50  # nome de cargo
+_COR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")  # #rgb ou #rrggbb (o seletor de cor da tela manda #rrggbb)
+
+
+def validar_nome_cargo(db, nome, role_id=None):
+    """Nome de cargo sem espaços nas pontas, não vazio, com tamanho máximo e
+    único no painel sem diferenciar maiúsculas. Antes o nome repetido só
+    esbarrava no unique do banco e virava erro 500."""
+    nome = (nome or "").strip()
+    if not nome:
+        raise HTTPException(status_code=400, detail="O nome do cargo não pode ficar vazio.")
+    if len(nome) > TAMANHO_MAXIMO_NOME:
+        raise HTTPException(status_code=400, detail=f"O nome do cargo pode ter no máximo {TAMANHO_MAXIMO_NOME} caracteres.")
+    chave = nome.casefold()
+    for outro_id, outro_nome in db.query(RoleDB.id, RoleDB.nome).all():
+        if outro_id != role_id and (outro_nome or "").strip().casefold() == chave:
+            raise HTTPException(status_code=400, detail=f'Já existe um cargo chamado "{outro_nome}".')
+    return nome
+
+
+def validar_cor(cor):
+    if not _COR.match(cor or ""):
+        raise HTTPException(status_code=400, detail="Cor inválida: use o formato #rrggbb.")
+    return cor
+
+
 # JSON do cargo (colunas_visiveis None = vê todas)
 def _serialize_role(r: RoleDB):
     return {
@@ -142,8 +169,9 @@ def list_permissions(current_user: UserDB = Depends(get_current_user)):
 def create_role(body: RoleCreate, db: Session = Depends(get_db), current_user: UserDB = Depends(require_permission("gerenciar_cargos"))):
     checar_concessao(db, current_user, body.permissoes)
     checar_colunas(db, current_user, body.colunas_visiveis if body.colunas_restritas else None)
+    nome = validar_nome_cargo(db, body.nome)
     novo = RoleDB(
-        id=f"role-{uuid.uuid4().hex[:8]}", nome=body.nome, cor=body.cor,
+        id=f"role-{uuid.uuid4().hex[:8]}", nome=nome, cor=validar_cor(body.cor),
         permissoes=body.permissoes, protegido=False, ordem=db.query(RoleDB).count(),
         colunas_visiveis=(body.colunas_visiveis if body.colunas_restritas else None),
     )
@@ -168,11 +196,17 @@ def update_role(role_id: str, body: RoleUpdate, db: Session = Depends(get_db), c
         checar_concessao(db, current_user, body.permissoes, role.permissoes)
     if body.colunas_restritas is not None:
         checar_colunas(db, current_user, (body.colunas_visiveis or []) if body.colunas_restritas else None)
+    # O front manda nome e cor em todo PUT: o que veio igual ao gravado não é
+    # validado de novo (banco antigo pode ter "Dev" e "dev", ou cor em outro
+    # formato, e editar só as permissões não pode passar a dar erro).
+    mudou_nome = body.nome is not None and body.nome.strip() != role.nome
+    nome = validar_nome_cargo(db, body.nome, role.id) if mudou_nome else None
+    cor = validar_cor(body.cor) if body.cor is not None and body.cor != role.cor else None
     antes = cargo_de(role)
-    if body.nome is not None:
-        role.nome = body.nome
-    if body.cor is not None:
-        role.cor = body.cor
+    if nome is not None:
+        role.nome = nome
+    if cor is not None:
+        role.cor = cor
     if body.permissoes is not None:
         role.permissoes = body.permissoes
     if body.colunas_restritas is True:

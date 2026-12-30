@@ -13,7 +13,13 @@ O que vai:
 - transferir: tudo isso mais comentários e responsáveis (só quem participa
   do destino). O original vai para a lixeira da origem, mas o TEMPO
   registrado fica na origem — CardTransferidoDB dá nome a ele na Gestão.
-Recorrência não vai em nenhum dos dois (as colunas do destino são outras)."""
+Recorrência não vai em nenhum dos dois (as colunas do destino são outras).
+
+No destino valem as permissões que a pessoa tem LÁ, como no POST /cards:
+sem editar_prioridade o card chega Normal, sem editar_prazo sem prazo, sem
+gerenciar_etapas sem etapas, sem editar_card sem link do GitHub e sem PRs
+ligadas, sem gerenciar_responsaveis com ela como responsável. Senão bastava
+criar o card num painel próprio (onde ela é Superadmin) e transferir."""
 import copy
 import os
 import shutil
@@ -29,9 +35,19 @@ from database import sessao_painel
 from lixeira import excluir_card
 from membros import eh_membro, membros_q, painel_da_sessao
 from models import AttachmentDB, CardDB, CardPrDB, CardTransferidoDB, ColumnDB, PainelDB, TimeEntryDB
-from rbac import get_user_permissions, get_visible_column_ids
+from rbac import get_user_permissions, get_visible_column_ids, pode_ver_etapas
 
 MODOS = ("clonar", "transferir")
+
+
+def _link_do_github(url):
+    """O link só vai se ainda passar na validação de hoje (link antigo,
+    gravado antes dela, fica para trás em vez de travar o envio)."""
+    from routers.github import validar_github_url
+    try:
+        return validar_github_url(url)
+    except HTTPException:
+        return ""
 
 
 def pode_enviar(db, user) -> dict:
@@ -146,15 +162,27 @@ def enviar_card(db, user, card, painel_id, coluna_id, modo):
             raise HTTPException(status_code=403, detail="Você não pode criar cards nessa coluna do painel de destino.")
 
         transferir = modo == "transferir"
+        perms = get_user_permissions(destino, user.id)  # o que ela pode no DESTINO
         membros_destino = {u.nome for u in membros_q(destino).all()}
-        checklist = _ids_novos_nas_etapas(card.checklist)
-        checklist = _responsaveis_das_etapas(checklist, membros_destino if transferir else None)
+        # Etapas só vão se ela pode criá-las no destino E enxergá-las na
+        # origem: senão clonar para um painel próprio (onde é Superadmin)
+        # revelava etapas que o cargo dela na origem esconde.
+        if "gerenciar_etapas" in perms and pode_ver_etapas(get_user_permissions(db, user.id)):
+            checklist = _ids_novos_nas_etapas(card.checklist)
+            checklist = _responsaveis_das_etapas(checklist, membros_destino if transferir else None)
+            secoes = copy.deepcopy(card.secoes or [])  # ids de seção são do card: vão iguais
+        else:
+            checklist, secoes = [], []
+        leva_github = "editar_card" in perms
         novo = CardDB(
             id=f"card-{uuid.uuid4().hex[:8]}",
-            titulo=card.titulo, descricao=card.descricao, status=coluna_id, prioridade=card.prioridade,
-            prazo=card.prazo, github_url=card.github_url, checklist=checklist,
+            titulo=card.titulo, descricao=card.descricao, status=coluna_id,
+            prioridade=card.prioridade if "editar_prioridade" in perms else "Normal",
+            prazo=card.prazo if "editar_prazo" in perms else "",
+            github_url=_link_do_github(card.github_url) if leva_github else "",
+            checklist=checklist,
             numero=proximo_numero(destino),  # código do painel de destino (codigos.py)
-            secoes=copy.deepcopy(card.secoes or []),  # ids de seção são do card: vão iguais
+            secoes=secoes,
             ordem=destino.query(CardDB).filter(CardDB.status == coluna_id).count(),  # fim da coluna
             updated_em=agora.isoformat(), alteracoes=0, recorrente=False,
         )
@@ -162,7 +190,10 @@ def enviar_card(db, user, card, painel_id, coluna_id, modo):
             novo.autor = card.autor
             novo.data_criacao = card.data_criacao
             novo.comentarios = copy.deepcopy(card.comentarios or [])
-            novo.responsaveis = [n for n in (card.responsaveis or []) if n in membros_destino]
+            if "gerenciar_responsaveis" in perms:
+                novo.responsaveis = [n for n in (card.responsaveis or []) if n in membros_destino] or [user.nome]
+            else:
+                novo.responsaveis = [user.nome]
         else:
             novo.autor = user.nome
             novo.data_criacao = agora.strftime("%d/%m/%Y")
@@ -173,7 +204,8 @@ def enviar_card(db, user, card, painel_id, coluna_id, modo):
         arquivos = _copiar_anexos(db, destino, card.id, novo_id, user.nome)
         # PRs que se ligaram pelo código vão junto (o código muda no destino,
         # então a varredura não as acharia de novo pelo texto da PR)
-        for pr in db.query(CardPrDB).filter(CardPrDB.card_id == card.id, CardPrDB.desligado_por == None).all():  # noqa: E711
+        prs = db.query(CardPrDB).filter(CardPrDB.card_id == card.id, CardPrDB.desligado_por == None).all() if leva_github else []  # noqa: E711
+        for pr in prs:
             destino.add(CardPrDB(card_id=novo_id, chave=pr.chave, url=pr.url, ligado_em=agora.isoformat()))
         de_onde = f'{"Transferido" if transferir else "Clonado"} do painel "{painel_origem.nome}"'
         _mk_log(destino, novo_id, card.titulo, user.nome, "card_recebido", detalhe=de_onde)

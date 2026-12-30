@@ -39,6 +39,10 @@ def buscar(client, dono, repo, numero):
         return None, str(e)
     except httpx.HTTPError:
         return None, "Não foi possível conectar ao GitHub"
+    except Exception:  # noqa: BLE001 — resposta fora do esperado (corpo que não é JSON, campo faltando)
+        # Uma PR estranha não pode levar junto a rodada do painel inteiro.
+        log.exception("Resposta inesperada do GitHub para %s/%s#%s", dono, repo, numero)
+        return None, "Resposta inesperada do GitHub"
     if "erro" in resumo:
         return None, resumo["erro"]
     return resumo, None
@@ -171,6 +175,7 @@ def atualizar_prs_abertas():
             db = sessao_painel(painel_id)
             try:
                 ligar_pelo_codigo(db, prefixo_do_painel(db), encontradas)
+                db.commit()  # as PRs ligadas ficam, mesmo se a atualização abaixo falhar
                 total += atualizar_painel(db, client, buscadas)
             except Exception:  # noqa: BLE001 — um painel com problema não pode parar os outros
                 db.rollback()

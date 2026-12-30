@@ -48,6 +48,13 @@ def permissoes_dos_cargos(db: Session, user_id: str) -> set:
 
 
 # o que vale de verdade: cargos + permissões pessoais por cima (True libera, False bloqueia)
+def pode_ver_etapas(perms) -> bool:
+    """Quem enxerga as etapas do card. Além de `ver_etapas`, quem conclui ou
+    gerencia etapas também vê (a tela mostra a aba pra eles): sem isso,
+    quem gerencia receberia a lista vazia e, ao salvar, apagaria as etapas."""
+    return bool({"ver_etapas", "concluir_etapas", "gerenciar_etapas"} & set(perms))
+
+
 def get_user_permissions(db: Session, user_id: str) -> set:
     perms = permissoes_dos_cargos(db, user_id)
     pessoais = db.query(MembroDB.permissoes_pessoais).filter(MembroDB.user_id == user_id).scalar() or {}

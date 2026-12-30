@@ -29,17 +29,49 @@ def test_logout_kills_the_token(client, admin_token):
     assert client.get("/cards", headers=auth(login(client, "sai_de_verdade", "senha123")["token"])).status_code == 200
 
 
-# 10 senhas erradas no mesmo usuário travam ele, mesmo vindo de IPs diferentes.
-def test_account_locks_after_many_wrong_passwords_from_any_ip(client, admin_token):
+# 10 senhas erradas do mesmo IP travam esse IP pra essa conta; o dono, de
+# outro lugar, continua entrando (errar de propósito não tranca ninguém).
+def test_account_locks_for_the_ip_that_keeps_failing(client, admin_token, monkeypatch):
+    import security
+    monkeypatch.setattr(security, "_RATE_MAX", 1000)  # aqui só interessa a trava da conta
     create_user(client, admin_token, "alvo_forca_bruta")
-    for i in range(10):
-        r = client.post("/login", json={"nome": "alvo_forca_bruta", "senha": "errada"},
-                        headers={"CF-Connecting-IP": f"203.0.113.{i}"})
+    atacante = {"CF-Connecting-IP": "203.0.113.9"}
+    for _ in range(10):
+        r = client.post("/login", json={"nome": "alvo_forca_bruta", "senha": "errada"}, headers=atacante)
         assert r.status_code == 401
+    r = client.post("/login", json={"nome": "alvo_forca_bruta", "senha": "senha123"}, headers=atacante)
+    assert r.status_code == 429 and "senhas erradas" in r.json()["detail"]
     r = client.post("/login", json={"nome": "alvo_forca_bruta", "senha": "senha123"}, headers={"CF-Connecting-IP": "198.51.100.7"})
-    assert r.status_code == 429
+    assert r.status_code == 200
     # outro usuário continua entrando normalmente
     assert client.post("/login", json={"nome": "admin", "senha": "admin"}).status_code == 200
+
+
+# Força bruta espalhada por muitos IPs: com 30 erros a conta trava pra IP
+# desconhecido, mas quem já entrou de um IP continua entrando dele.
+def test_account_locks_after_many_wrong_passwords_from_many_ips(client, admin_token):
+    create_user(client, admin_token, "alvo_espalhado")
+    casa = {"CF-Connecting-IP": "198.51.100.20"}
+    assert client.post("/login", json={"nome": "alvo_espalhado", "senha": "senha123"}, headers=casa).status_code == 200
+    for i in range(30):
+        r = client.post("/login", json={"nome": "alvo_espalhado", "senha": "errada"},
+                        headers={"CF-Connecting-IP": f"203.0.113.{i}"})
+        assert r.status_code == 401
+    r = client.post("/login", json={"nome": "alvo_espalhado", "senha": "senha123"}, headers={"CF-Connecting-IP": "198.51.100.99"})
+    assert r.status_code == 429
+    assert client.post("/login", json={"nome": "alvo_espalhado", "senha": "senha123"}, headers=casa).status_code == 200
+
+
+# CF-Connecting-IP só vale vindo do túnel (localhost): chamando direto pela
+# rede, trocar o cabeçalho a cada tentativa não dribla o limite por IP.
+def test_cf_connecting_ip_from_the_network_is_ignored():
+    from fastapi.testclient import TestClient
+    from main import app
+    with TestClient(app, client=("10.1.1.99", 50000)) as de_fora:
+        codigos = [de_fora.post("/login", json={"nome": "ninguem_aqui", "senha": "errada"},
+                                headers={"CF-Connecting-IP": f"203.0.113.{i}"}).status_code for i in range(11)]
+    assert codigos[:10] == [401] * 10
+    assert codigos[10] == 429
 
 
 # Senha nova: mínimo 8 e máximo 72 bytes; senha enorme no login não vira erro 500.

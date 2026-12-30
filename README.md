@@ -8,7 +8,7 @@ O quadro funciona no estilo kanban, com colunas configuráveis e arrastar-e-solt
 
 Desde a 3.0 o Kyndo tem vários painéis, no estilo dos servidores do Discord: cada pessoa tem uma conta só e participa dos painéis que quiser, e cada painel tem os próprios cartões, colunas e cargos.
 
-A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.3.0 (mostrada no canto da tela).
+A interface é escura por padrão, com um menu lateral (recolhível só nos ícones; no celular vira uma gaveta) para trocar de tela. A versão atual é a v3.3.1 (mostrada no canto da tela).
 
 ---
 
@@ -22,7 +22,8 @@ Os painéis ficam numa barra à esquerda, e clicar num deles troca o quadro inte
 - Quem administra o painel traz pessoas que já têm conta, procurando pelo nome de usuário exato ou pelo e-mail inteiro. Tirar alguém do painel não apaga a conta.
 - Cada pessoa pode sair de um painel por conta própria: clique direito no ícone dele na barra, ou Configurações → Minha conta. A conta e os outros painéis continuam, o cronômetro ligado ali é parado, e quem administra pode trazer a pessoa de volta pelo log por 30 dias. A dona não sai sem antes passar a posse.
 - A dona passa a posse para outra pessoa do painel em Configurações → Painel, confirmando com a própria senha. Quem recebe vira dona, ganha o cargo Superadmin e é avisada no sininho; quem passou continua no painel com os cargos que tinha.
-- Contas novas só são criadas pela administração do site (a conta `admin`). O nome, a senha e o e-mail de quem participa de mais de um painel também só são alterados por ela.
+- Contas novas só são criadas pela administração do site (a conta `admin`). O nome, a senha e o e-mail de outra pessoa também só são alterados por ela; a exceção é o painel Principal, onde quem tem a permissão ainda altera os de quem participa só dele.
+- Cada aba do navegador fica no seu painel: abrir outro painel numa aba não muda o das outras (a aba nova começa no último aberto).
 - A administração do site tem uma tela própria, **Administração do site**, no rodapé do menu:
   - **Painéis:** todos os painéis, com dono, quantidade de pessoas e de cards, tamanho e última alteração. Ali ela passa a posse de qualquer painel para qualquer conta (por exemplo, quando o dono sai da empresa); quem recebe entra no painel, se ainda não estava, com o cargo Superadmin.
   - **Contas:** todas as contas, com e-mail, painéis de cada uma e pedidos de nova senha. Ali ela cria contas sem painel (quem administra um painel traz a pessoa depois) e define senhas temporárias.
@@ -52,11 +53,11 @@ Cada cartão tem uma lista de etapas, cada etapa pode ter sub-etapas, e as etapa
 
 **Fundir cartões**
 
-Quando duas pessoas abrem a mesma demanda em dois cartões, dá pra fundir um no outro. Tudo do cartão de origem vai pro destino — etapas, comentários, responsáveis, anexos, sugestões, anotações, mapas mentais, desenhos e o histórico de auditoria — e a origem é apagada.
+Quando duas pessoas abrem a mesma demanda em dois cartões, dá pra fundir um no outro. Tudo do cartão de origem vai pro destino — etapas, comentários, responsáveis, anexos, sugestões, anotações, mapas mentais, desenhos, pull requests ligados, quem segue o cartão e o histórico de auditoria — e a origem é apagada.
 
 A descrição da origem é anexada no fim da descrição do destino, junto de qualquer valor que tenha se perdido por conflito (prioridade, prazo, GitHub), pra nada sumir sem deixar registro.
 
-É restrito a administrador e exige digitar CONFIRMO. Dá para desfazer pelo log de auditoria, desde que o cartão de destino não tenha sido alterado depois da fusão.
+É restrito ao Superadmin do painel e exige digitar CONFIRMO. Dá para desfazer pelo log de auditoria, desde que o cartão de destino não tenha sido alterado depois da fusão.
 
 **Clonar e transferir para outro painel**
 
@@ -64,6 +65,7 @@ No menu "..." do cartão. Pede a permissão "Clonar e transferir cards para outr
 
 - Clonar cria uma cópia com título, descrição, prioridade, prazo, etapas e anexos — sem comentários nem responsáveis.
 - Transferir leva tudo (com os responsáveis que participam do destino); o original vai pra lixeira da origem, mas o tempo registrado continua contando na Gestão da origem, com o nome do cartão e para onde ele foi.
+- No destino valem as permissões que a pessoa tem lá, como num cartão criado ali: sem a permissão de prioridade, prazo, etapas, editar o cartão (link do GitHub) ou responsáveis, o cartão chega sem isso.
 
 **Tarefas recorrentes**
 
@@ -107,11 +109,11 @@ Também registra atividades que não são de nenhum cartão — saída de campo,
 
 **Relatórios**
 
-Cada pessoa escreve o relatório de cada dia (salva sozinho) com, ao lado, o que fez naquele dia: tempo por cartão, etapa e atividade, mais as ações registradas (etapas concluídas, cartões criados, mudanças de coluna, comentários). Cada etapa trabalhada no dia traz a observação da própria etapa e as observações escritas no cronômetro, com a hora. Um botão cola esse resumo no texto, com as observações junto (a da etapa vai cortada em 300 caracteres).
+Cada pessoa escreve o relatório de cada dia (salva sozinho; se o salvamento falhar, aparece o aviso "Não salvou", o texto fica guardado na aba do navegador e o envio só sai depois de salvar) com, ao lado, o que fez naquele dia: tempo por cartão, etapa e atividade, mais as ações registradas (etapas concluídas, cartões criados, mudanças de coluna, comentários). Cada etapa trabalhada no dia traz a observação da própria etapa e as observações escritas no cronômetro, com a hora. Um botão cola esse resumo no texto, com as observações junto (a da etapa vai cortada em 300 caracteres). Cartão que está numa coluna que a pessoa não vê aparece como "Card em coluna restrita", só com o tempo.
 
 Modelos de relatório guardam um texto pronto com campos que se preenchem sozinhos (`{data}`, `{dia_da_semana}`, `{nome}`, `{tempo_total}`, `{resumo}`).
 
-O relatório vai para um ou mais gestores (quem acessa a Gestão): na hora, agendado para uma data e hora, ou automaticamente nos dias e horário escolhidos (com a opção de mandar o resumo gerado quando nada foi escrito). O gestor recebe na aba Recebidos e, se tiver e-mail, também por e-mail; cada relatório tem uma conversa entre quem escreveu e o gestor, com aviso de lido e de resposta nova.
+O relatório vai para um ou mais gestores (quem acessa a Gestão): na hora, agendado para uma data e hora, ou automaticamente nos dias e horário escolhidos (com a opção de mandar o resumo gerado quando nada foi escrito; cada gestor recebe o seu, sem o título dos cartões que ele não vê). Ligar o envio automático, ou mudar a hora, depois do horário daquele dia faz o primeiro envio sair no dia seguinte, e trocar a hora depois de já ter enviado não manda de novo no mesmo dia. O gestor recebe na aba Recebidos e, se tiver e-mail, também por e-mail; cada relatório tem uma conversa entre quem escreveu e o gestor, com aviso de lido e de resposta nova.
 
 Na aba Recebidos, o gestor pode filtrar os relatórios por pessoa, por período (hoje, últimos 7 ou 30 dias, este mês ou duas datas escolhidas), por texto (no conteúdo e no nome de quem escreveu) e por situação (não lidos ou com resposta nova). A lista mostra os 200 relatórios mais recentes que batem com os filtros.
 
@@ -153,7 +155,7 @@ Toda alteração vira uma entrada: campo alterado, valor antigo, valor novo, que
 
 Quem tem a permissão de recuperar itens desfaz uma alteração pelo próprio log. O desfazer só acontece se ninguém mexeu na mesma coisa depois; se mexeu, nada é tocado e o Kyndo diz quem foi e quando. O próprio desfazer também entra no log e pode ser desfeito.
 
-O que é excluído (cartão, anexo, nota, desenho, usuário, cargo...) fica 30 dias na lixeira antes de sumir de vez.
+O que é excluído (cartão, anexo, nota, desenho, usuário, cargo...) fica 30 dias na lixeira antes de sumir de vez. Notas e desenhos são pessoais: não aparecem no log do painel, e quem apagou recupera pela própria lixeira.
 
 O log respeita a restrição de colunas do cargo — quem só enxerga certas colunas não lê o histórico das outras.
 
@@ -173,7 +175,7 @@ Para restaurar: pare o Kyndo (`parar.bat`), extraia o zip dentro de `backend/dad
 
 Autenticação e autorização via tokens JWT, com senhas hasheadas via Bcrypt.
 
-O controle de acesso é por cargo, e os cargos são de cada painel: a mesma pessoa pode ser Admin num painel e Usuário em outro. Cada cargo liga ou desliga 22 permissões separadas — gerenciar usuários, gerenciar cargos, ver log de auditoria, gerenciar colunas, reordenar cartões, editar cartão, excluir cartão, clonar e transferir para outros painéis, editar prioridade, editar prazo, gerenciar etapas, concluir etapas, ver etapas, gerenciar responsáveis, decidir sugestões, ver o tempo da equipe, acessar a Gestão, recuperar itens e desfazer alterações, configurar e-mails, entre outras.
+O controle de acesso é por cargo, e os cargos são de cada painel: a mesma pessoa pode ser Admin num painel e Usuário em outro. Cada cargo liga ou desliga 22 permissões separadas — gerenciar usuários, gerenciar cargos, ver log de auditoria, gerenciar colunas, reordenar cartões, editar cartão, excluir cartão, clonar e transferir para outros painéis, editar prioridade, editar prazo, gerenciar etapas, concluir etapas, ver etapas (sem nenhuma das três permissões de etapas, as etapas do cartão não aparecem), gerenciar responsáveis, decidir sugestões, ver o tempo da equipe, acessar a Gestão, recuperar itens e desfazer alterações, configurar e-mails, entre outras.
 
 Uma pessoa pode ter mais de um cargo, e as permissões somam.
 
@@ -185,7 +187,7 @@ Um cargo também pode ser restrito a colunas específicas. Nesse caso os cartõe
 
 Todo painel novo já vem com três cargos: **Superadmin** (protegido, tem tudo; é o cargo da dona do painel), **Admin** e **Usuário** (não tem nenhuma permissão marcada por padrão).
 
-Tela de administração integrada para gestão dos membros do painel e geração de senhas temporárias — quem entra com senha temporária é obrigado a trocar antes de usar o sistema.
+Tela de administração integrada para gestão dos membros do painel e geração de senhas temporárias (pela administração do site, ou no painel Principal para quem só participa dele) — quem entra com senha temporária é obrigado a trocar antes de usar o sistema.
 
 ---
 
@@ -283,6 +285,8 @@ npm run dev
 
 O frontend sobe na porta 5176 e descobre o endereço da API sozinho a partir do host que você acessou, então abrir pelo IP da máquina na rede já funciona sem editar nada.
 
+Ao atualizar o código (por exemplo com `git pull`), rode `npm install` de novo nesta pasta antes de reiniciar: o `iniciar.bat` só instala as dependências quando a pasta `node_modules` não existe, e versões novas podem trazer bibliotecas atualizadas (a v3.3.1 atualiza o Vite por causa de uma falha de segurança).
+
 ### Atalho pra subir tudo de uma vez
 
 Na raiz do projeto tem o `iniciar.bat`, que sobe backend e frontend em segundo plano (sem janela de terminal) e já abre o navegador. Pode fechar a janela que os servidores continuam rodando. Pra encerrar de verdade, use o `parar.bat`.
@@ -304,8 +308,9 @@ Regras de acesso:
 - entra-se com o nome de usuário ou com o e-mail cadastrado;
 - senha com pelo menos 8 caracteres;
 - o login vale 12 horas, e o "Sair" encerra a sessão no servidor;
-- depois de 10 senhas erradas em 15 minutos, o usuário fica travado por 15 minutos;
-- quem está com senha temporária só consegue trocar a senha;
+- depois de 10 senhas erradas em 15 minutos vindas do mesmo lugar (IP), esse lugar fica 15 minutos sem poder tentar aquele usuário, e o dono continua entrando de outro; com 30 erros vindos de lugares diferentes, o usuário trava para todo lugar de onde ainda não tinha entrado, menos a rede interna da empresa;
+- quem está com senha temporária só consegue trocar a própria senha;
+- nomes de usuário não se repetem, nem com outras maiúsculas ("Admin" não passa se existe "admin"), e o nome de alguém que está na lixeira de qualquer painel fica reservado;
 - usuário sem nenhum cargo não vê nenhuma coluna.
 
 ---

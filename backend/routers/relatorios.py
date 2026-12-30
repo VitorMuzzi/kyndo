@@ -34,8 +34,9 @@ from models import (
 )
 from routers.gestao import _sobreposicao
 from routers.tempo import _etapas_por_id
-from equipe import equipe_visivel, ve_pessoa
+from equipe import equipe_visivel
 from membros import membro, membros_q
+from rbac import get_user_permissions, get_visible_column_ids, pode_ver_etapas
 from security import get_current_user
 
 router = APIRouter()
@@ -111,11 +112,33 @@ def _observacao(e: TimeEntryDB, ini: datetime):
     return {"texto": e.observacao, "hora": max(datetime.fromisoformat(e.inicio), ini).isoformat()}
 
 
-def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
+TITULO_RESTRITO = "Card em coluna restrita"
+
+
+def _colunas_em_comum(db, pessoas):
+    """Colunas que todas essas pessoas enxergam (None = nenhuma delas tem restrição)."""
+    comum = None
+    for p in pessoas:
+        visiveis = get_visible_column_ids(db, p.id)
+        if visiveis is not None:
+            comum = set(visiveis) if comum is None else comum & visiveis
+    return comum
+
+
+def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime, leitores=()):
     """Tempo e ações da pessoa no dia, agrupados por card — o mais trabalhado
     primeiro. Cada etapa traz as observações que a pessoa escreveu no
-    cronômetro naquele dia e a observação da própria etapa (o campo `notas`)."""
+    cronômetro naquele dia e a observação da própria etapa (o campo `notas`).
+
+    Card que está numa coluna que a pessoa (ou algum dos `leitores`, ex.: o
+    gestor que vai receber o resumo) não enxerga continua somando o tempo, mas
+    aparece como TITULO_RESTRITO, sem etapas nem detalhes das ações e com
+    `existe` False — como card escondido responde 404 no resto do sistema."""
     agora = datetime.now()
+    visiveis = _colunas_em_comum(db, [user, *leitores])
+    # Leitor (gestor do resumo) sem nenhuma permissão de etapas não recebe o
+    # texto nem a nota das etapas: o tempo soma na linha do card inteiro.
+    etapas_legiveis = all(pode_ver_etapas(get_user_permissions(db, l.id)) for l in leitores)
     por_card = {}
 
     # pega/cria o grupo do card no resultado
@@ -146,6 +169,16 @@ def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
             cards[card_id] = db.query(CardDB).filter(CardDB.id == card_id).first()
         return cards[card_id]
 
+    # o card existe, mas está numa coluna que alguém que vai ler não enxerga
+    def restrito(card):
+        return card is not None and visiveis is not None and card.status not in visiveis
+
+    # título que pode aparecer: o atual, o genérico (coluna restrita) ou o de quando saiu do painel/foi excluído
+    def titulo_de(card, reserva):
+        if restrito(card):
+            return TITULO_RESTRITO
+        return card.titulo if card else reserva
+
     # 1) tempo cronometrado no dia, por card/etapa e por atividade
     em_andamento = False
     por_atividade = defaultdict(int)
@@ -163,12 +196,19 @@ def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
                 obs_atividade[e.atividade_id].append(_observacao(e, ini))
             continue
         card = card_atual(e.card_id)
-        item = card_de(e.card_id, card.titulo if card else transferidos.get(e.card_id, ""))
+        oculto = restrito(card)
+        item = card_de(e.card_id, titulo_de(card,transferidos.get(e.card_id, "")))
         item["segundos"] += seg
-        etapa = _etapas_por_id(card.checklist if card else None).get(e.item_id) if e.item_id else None
-        linha = etapa_de(item, e.item_id, etapa)
+        if oculto or not etapas_legiveis:
+            # Nem o nome da etapa sai: o tempo soma na linha do card inteiro.
+            linha = etapa_de(item, None, None)
+        else:
+            etapa = _etapas_por_id(card.checklist if card else None).get(e.item_id) if e.item_id else None
+            linha = etapa_de(item, e.item_id, etapa)
         linha["segundos"] += seg
-        if e.observacao:
+        # Observação de card escondido só vai para a própria pessoa: no resumo
+        # de um gestor ela poderia contar o assunto do card que ele não vê.
+        if e.observacao and not (oculto and leitores):
             linha["observacoes"].append(_observacao(e, ini))
         inicio = max(datetime.fromisoformat(e.inicio), ini).isoformat()
         if item["_primeiro"] is None or inicio < item["_primeiro"]:
@@ -183,8 +223,12 @@ def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
             .order_by(AuditLogDB.data).all())
     for log in logs:
         card = card_atual(log.card_id)
-        item = card_de(log.card_id, card.titulo if card else log.card_titulo)
-        if log.acao == "status_alterado":
+        item = card_de(log.card_id, titulo_de(card,log.card_titulo))
+        if restrito(card):
+            detalhe = None  # o detalhe (etapa, comentário, colunas) é do card escondido
+        elif not etapas_legiveis and log.acao.startswith(("etapa", "subetapa")):
+            detalhe = None  # o detalhe é o texto da etapa
+        elif log.acao == "status_alterado":
             detalhe = f"{colunas.get(log.valor_antigo, log.valor_antigo or '?')} → {colunas.get(log.valor_novo, log.valor_novo or '?')}"
         else:
             detalhe = log.detalhe
@@ -195,7 +239,9 @@ def atividade_do_dia(db, user: UserDB, ini: datetime, fim: datetime):
     # 3) monta a lista final: mais tempo primeiro, empate pelo que começou antes
     lista = []
     for card_id, item in por_card.items():
-        item["existe"] = card_atual(card_id) is not None
+        card = card_atual(card_id)
+        item["restrito"] = restrito(card)
+        item["existe"] = card is not None and not item["restrito"]
         # "Card inteiro" (tempo sem etapa) vai por último.
         item["etapas"] = sorted(item.pop("etapas").values(), key=lambda e: (e["texto"] is None, -e["segundos"]))
         lista.append(item)
@@ -395,15 +441,26 @@ def configurar_automatico(corpo: EnvioAutomatico, db: Session = Depends(get_db),
     if cfg is None:
         cfg = RelatorioAutomaticoDB(user_id=current_user.id)
         db.add(cfg)
+    estava_ativo = bool(cfg.ativo)
     cfg.ativo = corpo.ativo
     if corpo.ativo:
         novo_horario = cfg.hora != f"{h:02d}:{m:02d}"
         cfg.dias, cfg.hora, cfg.para, cfg.sem_texto = dias, f"{h:02d}:{m:02d}", para, corpo.sem_texto
         agora = datetime.now()
-        # Ligou (ou mudou a hora) depois do horário de hoje: começa amanhã,
-        # em vez de disparar na hora.
-        if novo_horario or cfg.ultimo_envio is None:
-            cfg.ultimo_envio = agora.date().isoformat() if (agora.hour, agora.minute) >= (h, m) else None
+        hoje = agora.date().isoformat()
+        if not estava_ativo or novo_horario:
+            if (agora.hour, agora.minute) >= (h, m):
+                # Ligou agora (ou mudou a hora) e a hora de hoje já passou:
+                # conta hoje como feito e começa no próximo dia, em vez de
+                # disparar na hora.
+                cfg.ultimo_envio = hoje
+            elif cfg.ultimo_envio == hoje and not db.query(RelatorioEnvioDB).filter(
+                    RelatorioEnvioDB.de_user_id == current_user.id, RelatorioEnvioDB.data == hoje,
+                    RelatorioEnvioDB.origem == "automatico").first():
+                # Hoje só estava marcado como "pular" (ligou depois da hora) e
+                # nada saiu: com a hora nova ainda por vir, hoje vale de novo.
+                # Se já saiu um envio automático hoje, continua enviado.
+                cfg.ultimo_envio = None
     db.commit()
     return _serializar_automatico(db, cfg)
 
@@ -489,7 +546,7 @@ def relatorio_recebido(autor_id: str, data: str, db: Session = Depends(get_db),
               .filter(RelatorioEnvioDB.de_user_id == autor_id, RelatorioEnvioDB.data == data,
                       RelatorioEnvioDB.para_user_id == current_user.id)
               .order_by(RelatorioEnvioDB.enviado_em).all())
-    if not envios or not ve_pessoa(db, current_user, autor_id):
+    if not envios or not relatorios_envio.gestor_alcanca(db, current_user, autor_id):
         raise HTTPException(status_code=404, detail="Relatório não encontrado")
     agora = datetime.now().isoformat()
     for e in envios:
@@ -520,6 +577,10 @@ def mandar_mensagem(corpo: MensagemRelatorio, db: Session = Depends(get_db),
         raise HTTPException(status_code=403, detail="Essa conversa não é sua.")
     if not relatorios_envio.participantes(db, corpo.autor_id, corpo.data, corpo.gestor_id):
         raise HTTPException(status_code=404, detail="Esse relatório não foi enviado a esse gestor.")
+    # Gestor que não alcança mais quem escreveu (limitado à própria equipe):
+    # mesma regra da lista de recebidos e de abrir o relatório — 404.
+    if current_user.id == corpo.gestor_id and not relatorios_envio.gestor_alcanca(db, current_user, corpo.autor_id):
+        raise HTTPException(status_code=404, detail="Relatório não encontrado")
     autor = membro(db, corpo.autor_id)
     gestor = membro(db, corpo.gestor_id)
     if not autor or not gestor:

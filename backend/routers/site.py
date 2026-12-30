@@ -21,10 +21,9 @@ import notificacoes
 from audit import _mk_log
 from database import caminho_do_painel, get_db_central, sessao_painel
 from membros import eh_membro, entrar
-from models import (AuditLogDB, CardDB, LixeiraDB, MembroPainelDB, PainelDB, PedidoSenhaDB, RoleDB, TokenSenhaDB,
-                    UserDB)
+from models import AuditLogDB, CardDB, MembroPainelDB, PainelDB, PedidoSenhaDB, RoleDB, TokenSenhaDB, UserDB
 from paineis import CARGO_SUPERADMIN
-from renomear import TAMANHO_MAXIMO
+from renomear import validar_nome
 from security import definir_senha, eh_admin_do_site, get_conta, get_password_hash, validar_senha_nova
 
 router = APIRouter(prefix="/site")
@@ -132,24 +131,9 @@ def listar_contas(db: Session = Depends(get_db_central), _admin: UserDB = Depend
 
 
 def _nome_livre(central, nome):
-    """Mesma regra do renomear (renomear.validar_nome), mas olhando a lixeira de todos os painéis."""
-    nome = (nome or "").strip()
-    if not nome:
-        raise HTTPException(status_code=400, detail="O nome não pode ficar vazio.")
-    if len(nome) > TAMANHO_MAXIMO:
-        raise HTTPException(status_code=400, detail=f"O nome pode ter no máximo {TAMANHO_MAXIMO} caracteres.")
-    if central.query(UserDB).filter(UserDB.nome == nome).first():
-        raise HTTPException(status_code=400, detail=f'Já existe um usuário chamado "{nome}".')
-    for (painel_id,) in central.query(PainelDB.id).all():
-        if not os.path.exists(caminho_do_painel(painel_id)):
-            continue
-        db = sessao_painel(painel_id)
-        try:
-            if db.query(LixeiraDB).filter(LixeiraDB.tipo == "usuario", LixeiraDB.titulo == nome).first():
-                raise HTTPException(status_code=400, detail=f'Há um usuário excluído chamado "{nome}" na lixeira de um painel — escolha outro nome.')
-        finally:
-            db.close()
-    return nome
+    """Mesma regra do renomear (renomear.validar_nome): nome único sem
+    diferenciar maiúsculas e fora da lixeira de todos os painéis."""
+    return validar_nome(central, nome)
 
 
 class ContaNova(BaseModel):

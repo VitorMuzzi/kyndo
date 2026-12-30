@@ -2,7 +2,7 @@
 // Quem tem acesso à Gestão também vê a aba "Recebidos".
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Clock, ClipboardPaste, RefreshCw, Timer, History, Send, Check, Mail, LayoutTemplate, ChevronDown, Settings2, Save, CalendarClock, Repeat, X, Inbox, FileText, MessageSquare } from 'lucide-react';
-import { API, authFetch } from '../api.js';
+import { API, authFetch, lerPainel } from '../api.js';
 import { formatarData, hasPermission } from '../constants.jsx';
 import { formatarDuracao } from '../cronometro.js';
 import ModelosRelatorioModal from './ModelosRelatorioModal.jsx';
@@ -56,7 +56,8 @@ function cardsEmTexto(atividade) {
       }
     }
     for (const a of c.acoes) {
-      if (a.acao === 'etapa_concluida' || a.acao === 'subetapa_concluida') linhas.push(`   - ${a.rotulo}: ${a.detalhe}`);
+      // card em coluna restrita vem sem detalhe: só o rótulo
+      if (a.acao === 'etapa_concluida' || a.acao === 'subetapa_concluida') linhas.push(`   - ${a.rotulo}${a.detalhe ? `: ${a.detalhe}` : ''}`);
     }
   }
   for (const a of atividade.atividades || []) {
@@ -122,6 +123,17 @@ function descreverAutomatico(a) {
 // gestores marcados da última vez (ficam no navegador)
 const lerParaSalvos = () => { try { return JSON.parse(localStorage.getItem('kyndo_relatorio_para') || '[]'); } catch { return []; } };
 
+// Rascunho: o texto digitado fica na aba (sessionStorage, como a sessão) até o
+// servidor confirmar que gravou. Se o salvamento falhar, trocar de dia, sair
+// da tela ou recarregar a página não perde nada: ao abrir o dia de novo, o
+// texto volta e o Kyndo tenta gravar outra vez.
+const chaveRascunho = (userId, dataIso) => `kyndo_relatorio_rascunho:${userId}:${lerPainel()}:${dataIso}`;
+const lerRascunho = (userId, dataIso) => { try { return sessionStorage.getItem(chaveRascunho(userId, dataIso)); } catch { return null; } };
+const guardarRascunho = (userId, dataIso, conteudo) => {
+  try { sessionStorage.setItem(chaveRascunho(userId, dataIso), conteudo); } catch { /* sem storage: fica só na tela */ }
+};
+const apagarRascunho = (userId, dataIso) => { try { sessionStorage.removeItem(chaveRascunho(userId, dataIso)); } catch { /* idem */ } };
+
 // Tela "Relatórios": escrever o relatório de cada dia, com o que a pessoa fez
 // naquele dia ao lado para lembrar. Salva sozinho enquanto digita e manda
 // por e-mail aos gestores escolhidos (a escolha fica lembrada).
@@ -133,6 +145,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
   const [texto, setTexto] = useState('');        // texto no editor
   const [salvo, setSalvo] = useState({ texto: '', em: null });  // última versão gravada
   const [estado, setEstado] = useState('ok');   // ok | salvando | erro
+  const [diaSemSalvar, setDiaSemSalvar] = useState(null);  // dia cujo último salvamento falhou (o texto está no rascunho)
   const [anteriores, setAnteriores] = useState([]);  // lista de relatórios já escritos
   const [gestores, setGestores] = useState(null);  // quem pode receber (null = carregando)
   const [para, setPara] = useState(lerParaSalvos);  // ids dos gestores marcados
@@ -150,19 +163,38 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
   const carregarModelos = () => authFetch(`${API}/relatorios/modelos`).then(r => (r.ok ? r.json() : [])).then(setModelos);
   const carregarLista = () => authFetch(`${API}/relatorios`).then(r => (r.ok ? r.json() : [])).then(setAnteriores);
 
-  // grava o texto de um dia no servidor (salvar automático)
+  // grava o texto de um dia no servidor (salvar automático); devolve se deu certo.
+  // Na falha o texto continua pendente (e no rascunho da aba): nada se perde.
   const gravar = async (dataAlvo, conteudo) => {
     setEstado('salvando');
     const res = await authFetch(`${API}/relatorios/dia/${dataAlvo}`, { method: 'PUT', body: JSON.stringify({ conteudo }) }).catch(() => null);
+    const r = res?.ok ? await res.json().catch(() => null) : null;
+    if (!r) {
+      setEstado('erro');
+      setDiaSemSalvar(dataAlvo);
+      return false;
+    }
     if (pendente.current?.data === dataAlvo && pendente.current?.texto === conteudo) pendente.current = null;
-    if (!res?.ok) { setEstado('erro'); return; }
-    const r = await res.json();
+    if (lerRascunho(user.id, dataAlvo) === conteudo) apagarRascunho(user.id, dataAlvo);
+    setDiaSemSalvar(d => (d === dataAlvo ? null : d));
     setEstado('ok');
     if (dataAlvo === dataAtual.current) {
       setSalvo({ texto: conteudo, em: r.atualizado_em });
       atualizarEnvio(r);
     }
     carregarLista();
+    return true;
+  };
+
+  // Enviar e agendar mandam o texto que está no servidor: grava antes o que
+  // está na tela. Se não gravar, não envia (senão sairia a versão antiga).
+  const gravarAntesDeEnviar = async () => {
+    clearTimeout(timer.current);
+    // Dia ainda não carregado (troca de dia em andamento ou que falhou): o
+    // texto na tela pode ser o do dia anterior, e não pode ir para este.
+    if (!dia || dia.data !== data) return false;
+    if (texto === salvo.texto && pendente.current?.data !== data) return true;
+    return gravar(data, texto);
   };
 
   // Envios, conversas e agendamento vêm juntos em várias respostas do servidor.
@@ -177,8 +209,18 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
     const r = await res.json();
     if (dataAlvo !== dataAtual.current) return;
     setDia(r);
-    setTexto(r.conteudo);
     setSalvo({ texto: r.conteudo, em: r.atualizado_em });
+    // Texto que ficou sem salvar neste dia (falha, troca de dia, recarga):
+    // volta pro editor e tenta gravar de novo, em vez de sumir.
+    const rascunho = lerRascunho(user.id, dataAlvo);
+    if (rascunho !== null && rascunho !== r.conteudo) {
+      setTexto(rascunho);
+      pendente.current = { data: dataAlvo, texto: rascunho };
+      gravar(dataAlvo, rascunho);
+      return;
+    }
+    if (rascunho !== null) apagarRascunho(user.id, dataAlvo);
+    setTexto(r.conteudo);
   };
 
   // ao trocar de dia: salva o pendente, carrega o novo e fica de olho nas respostas
@@ -224,9 +266,11 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
   // envia agora pros gestores marcados
   const enviar = async () => {
     setEnvio({ enviando: true, erro: '' });
-    // O servidor envia o texto salvo: grava antes o que ainda está pendente.
-    clearTimeout(timer.current);
-    if (pendente.current) await gravar(pendente.current.data, pendente.current.texto);
+    // O servidor envia o texto salvo: grava antes o que está na tela.
+    if (!(await gravarAntesDeEnviar())) {
+      setEnvio({ enviando: false, erro: 'Não foi possível salvar o texto, então ele não foi enviado. Confira a conexão e tente de novo.' });
+      return;
+    }
     const res = await authFetch(`${API}/relatorios/dia/${data}/enviar`, { method: 'POST', body: JSON.stringify({ para }) }).catch(() => null);
     const r = await res?.json().catch(() => ({}));
     if (!res?.ok) { setEnvio({ enviando: false, erro: r?.detail || 'Não foi possível enviar.' }); return; }
@@ -244,8 +288,10 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
 
   // grava o agendamento (salvando antes o texto pendente)
   const agendar = async () => {
-    clearTimeout(timer.current);
-    if (pendente.current) await gravar(pendente.current.data, pendente.current.texto);
+    if (!(await gravarAntesDeEnviar())) {
+      setEnvio({ enviando: false, erro: 'Não foi possível salvar o texto, então o envio não foi agendado. Confira a conexão e tente de novo.' });
+      return;
+    }
     const res = await authFetch(`${API}/relatorios/dia/${data}/agendamento`, {
       method: 'PUT', body: JSON.stringify({ para, enviar_em: agendando }),
     }).catch(() => null);
@@ -271,6 +317,7 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
   const digitar = (novo) => {
     setTexto(novo);
     pendente.current = { data, texto: novo };
+    guardarRascunho(user.id, data, novo);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => gravar(data, novo), 800);
   };
@@ -347,11 +394,22 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
               <h2 className="text-base font-black text-white">Relatório do dia</h2>
               {/* status do salvar + menu de modelos */}
               <div className="flex items-center gap-3">
-                <span className={`text-[11px] font-bold ${estado === 'erro' ? 'text-red-400' : 'text-slate-500'}`}>
-                  {estado === 'erro' ? 'Não foi possível salvar — tente de novo'
-                    : estado === 'salvando' || alterado ? 'Salvando…'
-                    : salvo.em ? `Salvo às ${hora(salvo.em)}` : ''}
-                </span>
+                {estado === 'erro' || (diaSemSalvar && estado !== 'salvando') ? (
+                  // Selo de "não salvou": o texto continua na tela e no rascunho da aba.
+                  <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-red-500/10 border border-red-500/40 text-[11px] font-bold text-red-300"
+                    title="O texto ficou guardado nesta aba do navegador e não se perde. Ele é gravado assim que o servidor responder.">
+                    {diaSemSalvar && diaSemSalvar !== data ? `O texto de ${formatarData(diaSemSalvar)} não foi salvo` : 'Não salvou'}
+                    {(!diaSemSalvar || diaSemSalvar === data) ? (
+                      <button onClick={() => { clearTimeout(timer.current); if (dia?.data === data) gravar(data, texto); else carregarDia(data).catch(() => {}); }} className="underline hover:text-red-200">Tentar de novo</button>
+                    ) : (
+                      <button onClick={() => setData(diaSemSalvar)} className="underline hover:text-red-200">Abrir o dia</button>
+                    )}
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-bold text-slate-500">
+                    {estado === 'salvando' || alterado ? 'Salvando…' : salvo.em ? `Salvo às ${hora(salvo.em)}` : ''}
+                  </span>
+                )}
                 <div className="relative">
                   <button onClick={() => setMenuModelos(a => !a)}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold">
@@ -422,11 +480,11 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
               )}
               {/* enviar agora / agendar */}
               <div className="flex flex-wrap items-center gap-2">
-                <button onClick={enviar} disabled={envio.enviando || !texto.trim() || para.length === 0}
+                <button onClick={enviar} disabled={!dia || envio.enviando || !texto.trim() || para.length === 0}
                   className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold disabled:opacity-40 disabled:cursor-not-allowed">
                   <Send size={14}/> {envio.enviando ? 'Enviando…' : dia?.envios?.length ? 'Enviar de novo' : 'Enviar agora'}
                 </button>
-                <button onClick={abrirAgendamento} disabled={para.length === 0 || agendando !== null}
+                <button onClick={abrirAgendamento} disabled={!dia || para.length === 0 || agendando !== null}
                   className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-sm font-bold disabled:opacity-40 disabled:cursor-not-allowed">
                   <CalendarClock size={14}/> Agendar envio
                 </button>
@@ -542,7 +600,8 @@ export default function RelatoriosView({ user, onAbrirCard, abrir, onAbrirUsado,
                             {c.existe ? (
                               <button onClick={() => onAbrirCard(c.card_id)} className="text-left text-sm font-bold text-slate-100 hover:text-emerald-300 hover:underline break-words min-w-0">{c.titulo}</button>
                             ) : (
-                              <span className="text-sm font-bold text-slate-400 break-words min-w-0" title="Este card foi excluído">{c.titulo || 'Card excluído'}</span>
+                              <span className="text-sm font-bold text-slate-400 break-words min-w-0"
+                                title={c.restrito ? 'Este card está numa coluna que você não vê' : 'Este card foi excluído'}>{c.titulo || 'Card excluído'}</span>
                             )}
                             {c.segundos > 0 && <span className="shrink-0 text-xs font-black text-emerald-300">{formatarDuracao(c.segundos)}</span>}
                           </div>

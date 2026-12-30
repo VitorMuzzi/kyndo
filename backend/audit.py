@@ -127,8 +127,10 @@ def _versionar_notas(no, antigo, sempre):
 # limpa as sub-etapas de uma etapa
 def _sanitize_subetapas(raw_subetapas, antigos):
     out = []
-    for s in raw_subetapas or []:
-        if isinstance(s, dict) and "id" in s:
+    if not isinstance(raw_subetapas, list):
+        return out
+    for s in raw_subetapas:
+        if isinstance(s, dict) and isinstance(s.get("id"), str):
             sub = {k: s.get(k) for k in SUBETAPA_FIELDS if k in s}
             _limpar_atribuicao(sub)
             _versionar_notas(sub, antigos.get(s["id"]), sempre=False)
@@ -156,8 +158,10 @@ def sanitize_checklist(raw_checklist, old_checklist, secoes_validas=frozenset())
     `secoes_validas`: ids das seções do card; `secao` fora delas é descartada."""
     antigos = {iid: no for iid, (_, no, _) in _flatten_niveis(old_checklist).items()}
     result = []
-    for raw in raw_checklist or []:
-        if isinstance(raw, dict) and "id" in raw:
+    if not isinstance(raw_checklist, list):
+        return result
+    for raw in raw_checklist:
+        if isinstance(raw, dict) and isinstance(raw.get("id"), str):
             result.append(_sanitize_item(raw, antigos, secoes_validas))
     return result
 

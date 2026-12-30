@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, text
 
 from membros import painel_da_sessao
-from models import CardDB, ConfigDB, PainelDB
+from models import CardDB, PainelDB
 
 PREFIXO_RE = re.compile(r"^[A-Z][A-Z0-9]{1,5}$")
 # Código no meio de um texto (título de PR, nome de branch). Não pode estar
@@ -74,16 +74,25 @@ def codigo_do_card(prefixo, numero):
 
 
 def proximo_numero(db):
-    """Reserva o próximo número de card do painel. Não faz commit."""
-    linha = db.query(ConfigDB).filter(ConfigDB.chave == CHAVE_CONTADOR).first()
-    if linha is None:
-        maior = db.query(func.max(CardDB.numero)).scalar() or 0
-        linha = ConfigDB(chave=CHAVE_CONTADOR, valor=maior + 1)
-        db.add(linha)
-        db.flush()  # a sessão não faz autoflush: a próxima chamada precisa achar a linha
-    numero = int(linha.valor)
-    linha.valor = numero + 1
-    return numero
+    """Reserva o próximo número de card do painel. Não faz commit.
+
+    Tudo em SQL de um comando só, sem ler-somar-gravar no Python: o UPDATE
+    pega a trava de escrita do SQLite, então duas requisições ao mesmo tempo
+    nunca saem com o mesmo número (a segunda espera a primeira terminar a
+    transação). O INSERT OR IGNORE cria o contador num painel que ainda não
+    tem, sem dar UNIQUE se duas criarem juntas. O valor fica gravado como
+    número (a coluna JSON do SQLite tem afinidade numérica)."""
+    db.execute(
+        text("INSERT OR IGNORE INTO main.config (chave, valor) "
+             "SELECT :chave, COALESCE(MAX(numero), 0) + 1 FROM main.cards"),
+        {"chave": CHAVE_CONTADOR},
+    )
+    numero = db.execute(
+        text("UPDATE main.config SET valor = CAST(valor AS INTEGER) + 1 WHERE chave = :chave "
+             "RETURNING CAST(valor AS INTEGER) - 1"),
+        {"chave": CHAVE_CONTADOR},
+    ).scalar()
+    return int(numero)
 
 
 def _dia(data_criacao):

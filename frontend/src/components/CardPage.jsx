@@ -217,8 +217,9 @@ export default function CardPage({ card, col, allColumns, user, allUsers, allCar
   const canDecideSugestoes = hasPermission(user, 'decidir_sugestoes');
   const isAuthor = card?.autor === user.nome;
   // Fundir apaga um card inteiro e mexe em sete tabelas — fica no cargo mais
-  // forte do sistema, não numa permissão de cargo. O backend revalida.
-  const isAdmin = user?.role === 'admin' || user?.role === 'superadmin' || !!user?.superadminDoPainel;  // fundir cards
+  // forte do painel (Superadmin), não numa permissão de cargo. O papel da
+  // conta (administração do site) não conta. O backend revalida.
+  const isAdmin = !!user?.superadminDoPainel;  // fundir cards
   const podeFundir = isAdmin && card?.id && (allCards || []).some(c => c.id !== card.id);
   // clonar/transferir pra outro painel (o servidor confere o destino e o resto)
   const podeEnviar = !!card?.id && hasPermission(user, 'enviar_cards_paineis');

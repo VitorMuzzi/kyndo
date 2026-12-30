@@ -17,7 +17,7 @@ import notificacoes
 from models import (
     RelatorioAgendamentoDB, RelatorioAutomaticoDB, RelatorioDB, RelatorioEnvioDB, RelatorioMensagemDB, UserDB,
 )
-from equipe import ve_pessoa
+from equipe import equipe_visivel, ve_pessoa
 from membros import membro, membros_q
 from rbac import get_user_permissions
 
@@ -33,6 +33,13 @@ def gestores(db, exceto_id=None):
     return [u for u in membros_q(db).order_by(UserDB.nome).all()
             if u.id != exceto_id and "acessar_gestao" in get_user_permissions(db, u.id)
             and (exceto_id is None or ve_pessoa(db, u, exceto_id))]
+
+
+def gestor_alcanca(db, gestor, autor_id):
+    """O gestor ainda alcança quem escreveu? Mesma regra da lista de recebidos:
+    gestor limitado à própria equipe só vê relatório de quem é da equipe dele
+    (mesmo os que recebeu antes da limitação)."""
+    return ve_pessoa(db, gestor, autor_id)
 
 
 def data_br(data):
@@ -96,7 +103,8 @@ def resumo_em_texto(data, atividade):
                 linhas += _linhas_de_observacao("   ", e)
         for a in c["acoes"]:
             if a["acao"] in ("etapa_concluida", "subetapa_concluida"):
-                linhas.append(f"   - {a['rotulo']}: {a['detalhe']}")
+                # card em coluna restrita vem sem detalhe: só o rótulo
+                linhas.append(f"   - {a['rotulo']}" + (f": {a['detalhe']}" if a["detalhe"] else ""))
     for a in atividade.get("atividades", []):
         linhas.append(f"• {a['titulo']} (atividade) — {_horas(a['segundos'])}")
         linhas += _linhas_de_observacao("   ", a)
@@ -176,6 +184,8 @@ def responder(db, autor, data, gestor, quem, texto):
                                de_user_id=quem.id, texto=texto, criado_em=datetime.now().isoformat()))
     db.commit()
     outro = gestor if quem.id == autor.id else autor
+    if outro.id == gestor.id and not gestor_alcanca(db, gestor, autor.id):
+        return  # o gestor não abre mais esse relatório: não adianta avisar (nem mostrar o texto)
     sobre = "o seu relatório" if outro.id == autor.id else f"o relatório de {autor.nome}"
     if notificacoes.alcance(db, outro, "relatorio_resposta") != "nenhum":
         notificacoes.registrar(db, outro, "relatorio_resposta", f"{quem.nome} respondeu sobre {sobre} de {data_br(data)}",
@@ -192,13 +202,17 @@ def responder(db, autor, data, gestor, quem, texto):
 
 def nao_lidos(db, user):
     """Para o pontinho no menu: relatórios recebidos ainda não abertos +
-    mensagens do outro lado ainda não lidas, nas conversas da pessoa."""
+    mensagens do outro lado ainda não lidas, nas conversas da pessoa. Como
+    gestor, só conta o que ela ainda alcança (a mesma regra da lista de
+    recebidos): o que ela não consegue abrir não pode ficar pendente pra sempre."""
+    equipe = equipe_visivel(db, user)
     recebidos = {(e.de_user_id, e.data) for e in db.query(RelatorioEnvioDB).filter(
-        RelatorioEnvioDB.para_user_id == user.id, RelatorioEnvioDB.lido_em == None).all()}  # noqa: E711
+        RelatorioEnvioDB.para_user_id == user.id, RelatorioEnvioDB.lido_em == None).all()  # noqa: E711
+        if equipe is None or e.de_user_id in equipe}
     msgs = db.query(RelatorioMensagemDB).filter(
         RelatorioMensagemDB.de_user_id != user.id, RelatorioMensagemDB.lida_em == None,  # noqa: E711
-        (RelatorioMensagemDB.autor_id == user.id) | (RelatorioMensagemDB.gestor_id == user.id)).count()
-    return len(recebidos) + msgs
+        (RelatorioMensagemDB.autor_id == user.id) | (RelatorioMensagemDB.gestor_id == user.id)).all()
+    return len(recebidos) + sum(1 for m in msgs if m.autor_id == user.id or equipe is None or m.autor_id in equipe)
 
 
 # ------------------------------------------------------- agendados/automático
@@ -223,40 +237,73 @@ def _automatico_devido(cfg, agora):
 def processar_agendados(db, agora=None):
     """Chamado pelo agendador a cada minuto: envios marcados que já venceram
     e o envio automático de quem configurou para hoje e já passou da hora."""
-    from routers.relatorios import atividade_do_dia  # import tardio: o router importa este módulo
-
     agora = agora or datetime.now()
-    # Envios marcados pra uma data/hora que já chegou.
+    # Envios marcados pra uma data/hora que já chegou. Cada um no seu try: um
+    # que falha (ex.: a pessoa remarcou no meio) não segura os outros nem o
+    # automático do painel.
     for ag in db.query(RelatorioAgendamentoDB).filter(RelatorioAgendamentoDB.status == "pendente",
                                                       RelatorioAgendamentoDB.enviar_em <= agora.isoformat()).all():
-        autor = membro(db, ag.user_id)
-        texto = _texto_do_dia(db, ag.user_id, ag.data)
-        if not autor or not texto.strip():
-            # Fica visível na tela até a pessoa agendar de novo ou dispensar.
-            ag.status = "vazio"
+        ag_id = None
+        try:
+            ag_id = ag.id  # dentro do try: depois de um rollback o objeto recarrega (e pode ter sumido)
+            autor = membro(db, ag.user_id)
+            texto = _texto_do_dia(db, ag.user_id, ag.data)
+            if not autor or not texto.strip():
+                # Fica visível na tela até a pessoa agendar de novo ou dispensar.
+                ag.status = "vazio"
+                db.commit()
+                continue
+            enviar(db, autor, ag.data, ag.para or [], texto, origem="agendado", pular_repetidos=True)
+            # Apaga pelo id: se a linha já sumiu (cancelou/remarcou), não dá erro.
+            db.query(RelatorioAgendamentoDB).filter(RelatorioAgendamentoDB.id == ag_id).delete(synchronize_session=False)
             db.commit()
-            continue
-        enviar(db, autor, ag.data, ag.para or [], texto, origem="agendado", pular_repetidos=True)
-        db.delete(ag)
-        db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            log.exception("Falha no envio agendado de relatório %s", ag_id)
 
     # Envio automático do dia, pra cada pessoa que configurou.
     hoje = agora.date().isoformat()
     for cfg in db.query(RelatorioAutomaticoDB).all():
-        if not _automatico_devido(cfg, agora):
+        dono = None
+        try:
+            dono = cfg.user_id
+            _envio_automatico(db, cfg, agora, hoje)
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            log.exception("Falha no envio automático de relatório de %s", dono)
+
+
+def _envio_automatico(db, cfg, agora, hoje):
+    """Envio automático de uma pessoa, se for a hora."""
+    from routers.relatorios import atividade_do_dia  # import tardio: o router importa este módulo
+
+    if not _automatico_devido(cfg, agora):
+        return
+    cfg.ultimo_envio = hoje  # marca antes: melhor faltar um envio do que mandar dois
+    db.commit()
+    autor = membro(db, cfg.user_id)
+    if not autor:
+        return
+    texto = _texto_do_dia(db, autor.id, hoje)
+    if texto.strip():
+        enviar(db, autor, hoje, cfg.para, texto, origem="automatico", pular_repetidos=True)
+        return
+    if cfg.sem_texto != "resumo":
+        return
+    # Não escreveu nada e pediu o resumo gerado do cronômetro: um por gestor,
+    # porque card em coluna que o gestor não enxerga sai sem o título.
+    ini = datetime.combine(agora.date(), datetime.min.time())
+    for gid in dict.fromkeys(cfg.para or []):
+        gestor = membro(db, gid)
+        if not gestor:
             continue
-        cfg.ultimo_envio = hoje  # marca antes: melhor faltar um envio do que mandar dois
-        db.commit()
-        autor = membro(db, cfg.user_id)
-        if not autor:
-            continue
-        texto = _texto_do_dia(db, autor.id, hoje)
-        # Não escreveu nada: manda o resumo gerado do cronômetro, se pediu isso.
-        if not texto.strip() and cfg.sem_texto == "resumo":
-            ini = datetime.combine(agora.date(), datetime.min.time())
-            texto = resumo_em_texto(hoje, atividade_do_dia(db, autor, ini, ini + timedelta(days=1)))
-        if texto.strip():
-            enviar(db, autor, hoje, cfg.para, texto, origem="automatico", pular_repetidos=True)
+        try:  # um gestor que falha não deixa os seguintes sem o resumo
+            resumo = resumo_em_texto(hoje, atividade_do_dia(db, autor, ini, ini + timedelta(days=1), leitores=[gestor]))
+            if resumo.strip():
+                enviar(db, autor, hoje, [gid], resumo, origem="automatico", pular_repetidos=True)
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            log.exception("Falha no resumo automático de %s para %s", autor.id, gid)
 
 
 def processar_com_log(fabrica_sessao):

@@ -4,16 +4,20 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from database import get_db
 from lixeira import expira_em, purgar_lixeira
 from models import AuditLogDB, CardDB, LixeiraDB, UserDB
-from rbac import get_user_permissions, get_visible_column_ids, require_permission
+from rbac import get_user_permissions, get_visible_column_ids, pode_ver_etapas, require_permission
 from reversao import EXCLUSOES, Conflito, desfazer, disponibilidade, permissao_extra
 from security import get_current_user
 
 router = APIRouter()
+
+# alvos pessoais (banco central): fora do log e do desfazer da auditoria do painel
+TIPOS_PESSOAIS = ("nota", "desenho")
 
 
 # lista o histórico (filtra por card ou só exclusões) — precisa ver_log_auditoria
@@ -31,6 +35,13 @@ def get_audit_log(
         q = q.filter(AuditLogDB.card_id == card_id)
     if somente == "exclusoes":
         q = q.filter(AuditLogDB.acao.in_(EXCLUSOES))
+    # Notas e desenhos são pessoais (do banco central, valem em todo painel):
+    # o registro deles fica só na lixeira pessoal (/lixeira), não no log do painel.
+    q = q.filter(or_(AuditLogDB.alvo_tipo == None, AuditLogDB.alvo_tipo.notin_(TIPOS_PESSOAIS)))  # noqa: E711
+    # Sem nenhuma permissão de etapas, o card chega sem etapas: o log não
+    # pode entregar o texto delas (criada, editada, concluída...).
+    if not pode_ver_etapas(get_user_permissions(db, current_user.id)):
+        q = q.filter(AuditLogDB.acao.notlike("etapa%"), AuditLogDB.acao.notlike("subetapa%"))
 
     # `ver_log_auditoria` diz que a pessoa pode ler o histórico, não que ela
     # pode ler o histórico de cards que a restrição de colunas do cargo dela
@@ -43,6 +54,19 @@ def get_audit_log(
             c.id for c in db.query(CardDB.id).filter(CardDB.status.in_(visible)).all()
         ]
         q = q.filter(AuditLogDB.card_id.in_(visiveis))
+        # Registros que uma fusão trouxe de outro card (alvo_id = id da origem)
+        # só aparecem se a origem estava numa coluna visível na hora da fusão:
+        # senão a fusão abria o histórico de um card escondido.
+        origens_visiveis = []
+        for (rev,) in db.query(AuditLogDB.reversao).filter(
+                AuditLogDB.acao == "card_fundido", AuditLogDB.card_id.in_(visiveis)).all():
+            origem = rev.get("origem") if isinstance(rev, dict) else None
+            if isinstance(origem, dict) and origem.get("id") and origem.get("status") in visible:
+                origens_visiveis.append(origem["id"])
+        q = q.filter(or_(
+            AuditLogDB.alvo_id == None, AuditLogDB.alvo_tipo != None,  # noqa: E711
+            AuditLogDB.alvo_id == AuditLogDB.card_id, AuditLogDB.alvo_id.in_(origens_visiveis),
+        ))
 
     rows = q.limit(max(1, min(limit, 2000))).all()  # teto: o cliente não pede a tabela inteira
     permissoes = get_user_permissions(db, current_user.id)
@@ -79,7 +103,8 @@ def get_audit_log(
 def desfazer_registro(log_id: str, db: Session = Depends(get_db),
                       current_user: UserDB = Depends(require_permission("restaurar_alteracoes"))):
     log = db.query(AuditLogDB).filter(AuditLogDB.id == log_id).first()
-    if not log:
+    # Nota e desenho são da pessoa: só ela recupera, pela própria lixeira.
+    if not log or log.alvo_tipo in TIPOS_PESSOAIS:
         raise HTTPException(status_code=404, detail="Registro não encontrado")
     # Mesma régua da listagem: quem tem colunas restritas só mexe no que
     # enxerga — card existente e numa coluna visível.

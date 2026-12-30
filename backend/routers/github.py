@@ -5,6 +5,7 @@ código do card. Rotas GET /cards/{id}/github e POST /cards/{id}/github/desligar
 A conversa com a API (App ou token, resumo da PR) fica em github_cliente.py;
 aqui é a rota e a validação do link gravado no card. Cada consulta de PR
 também atualiza o cache do quadro (github_prs)."""
+import logging
 from datetime import datetime
 
 import httpx
@@ -24,6 +25,7 @@ from rbac import get_user_permissions, get_visible_column_ids
 from security import get_current_user
 
 router = APIRouter()
+log = logging.getLogger("kyndo.github")
 
 COMMITS_NO_REPO = 20  # o suficiente pra ver o movimento recente sem virar scroll infinito
 
@@ -95,6 +97,9 @@ def _pr_ao_vivo(db, client, dono, repo, numero, acontecimentos):
         return {"tipo": "pr", "erro": str(e)}
     except httpx.HTTPError:
         return {"tipo": "pr", "erro": "Não foi possível conectar ao GitHub"}
+    except Exception:  # noqa: BLE001 — resposta fora do esperado: erro só desta PR, não 500 no card
+        log.exception("Resposta inesperada do GitHub para %s/%s#%s", dono, repo, numero)
+        return {"tipo": "pr", "erro": "Resposta inesperada do GitHub"}
     chave = gh.chave_da_pr(dono, repo, numero)
     eventos = guardar(db, chave, None if "erro" in resumo else resumo, resumo.get("erro"))
     if eventos:

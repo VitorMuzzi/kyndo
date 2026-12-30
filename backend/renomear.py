@@ -6,34 +6,73 @@ auditoria e lixeira. Trocar só o UserDB.nome faria a pessoa perder a autoria
 do que já fez (e as permissões de autor), então a troca vale em tudo — em
 TODOS os painéis (o nome é da conta, único no sistema inteiro)."""
 import logging
+import os
 
 from fastapi import HTTPException
 
-from models import AttachmentDB, AuditLogDB, CardDB, LixeiraDB, SuggestionDB, TimeEntryDB, UserDB
+from models import AttachmentDB, AuditLogDB, CardDB, LixeiraDB, PainelDB, SuggestionDB, TimeEntryDB, UserDB
 
 # Chaves, em qualquer nível de um JSON gravado, cujo valor é nome de usuário
-# (ou lista de nomes, no caso de responsaveis).
+# (ou lista de nomes, no caso de responsaveis; responsavel, no singular, é o
+# da etapa e da sub-etapa).
 CHAVES_DE_NOME = {
-    "autor", "criador", "concluidoPor", "usuario", "responsaveis",
+    "autor", "criador", "concluidoPor", "usuario", "responsaveis", "responsavel",
     "enviado_por", "decidido_por", "excluido_por", "revertido_por",
 }
 # limite de caracteres do nome de usuário
 TAMANHO_MAXIMO = 40
 
 
+def _comparavel(nome):
+    """Forma do nome usada pra ver se dois nomes são "o mesmo": sem espaços
+    nas pontas e sem diferença de maiúsculas ("Admin" = "admin", "João" = "JOÃO")."""
+    return (nome or "").strip().casefold()
+
+
+def _na_lixeira(db, chave, user_id):
+    """True se a lixeira desta sessão tem um usuário excluído com esse nome
+    (que não seja a própria conta, tirada deste painel e ainda com o nome)."""
+    for alvo_id, titulo in db.query(LixeiraDB.alvo_id, LixeiraDB.titulo).filter(LixeiraDB.tipo == "usuario").all():
+        if _comparavel(titulo) == chave and (user_id is None or alvo_id != user_id):
+            return True
+    return False
+
+
 def validar_nome(db, nome, user_id=None):
-    """Nome novo de usuário, já sem espaços nas pontas. Recusa nome em uso —
-    inclusive por usuário na lixeira, que voltaria em conflito ao ser recuperado."""
+    """Nome novo de usuário, já sem espaços nas pontas. Recusa nome em uso por
+    outra conta, sem diferenciar maiúsculas ("Admin" não passa se existe
+    "admin"), e nome de usuário na lixeira de QUALQUER painel: o nome é a
+    identidade gravada como autor, responsável etc., então quem pegasse esse
+    nome herdaria a autoria dele (e ele voltaria em conflito ao ser recuperado).
+
+    `db` pode ser a sessão central ou a de um painel (as duas enxergam as
+    contas); `user_id` é a conta sendo renomeada (None = conta nova)."""
+    from database import caminho_do_painel, sessao_painel
+    from membros import painel_da_sessao
     nome = (nome or "").strip()
     if not nome:
         raise HTTPException(status_code=400, detail="O nome não pode ficar vazio.")
     if len(nome) > TAMANHO_MAXIMO:
         raise HTTPException(status_code=400, detail=f"O nome pode ter no máximo {TAMANHO_MAXIMO} caracteres.")
-    outro = db.query(UserDB).filter(UserDB.nome == nome).first()
-    if outro and outro.id != user_id:
-        raise HTTPException(status_code=400, detail=f'Já existe um usuário chamado "{nome}".')
-    if db.query(LixeiraDB).filter(LixeiraDB.tipo == "usuario", LixeiraDB.titulo == nome).first():
-        raise HTTPException(status_code=400, detail=f'Há um usuário excluído chamado "{nome}" na lixeira — escolha outro nome.')
+    chave = _comparavel(nome)
+    # Comparado em Python: o lower() do SQLite só conhece letras sem acento.
+    for outro_id, outro_nome in db.query(UserDB.id, UserDB.nome).all():
+        if outro_id != user_id and _comparavel(outro_nome) == chave:
+            raise HTTPException(status_code=400, detail=f'Já existe um usuário chamado "{outro_nome}".')
+    painel_atual = painel_da_sessao(db)
+    for (painel_id,) in db.query(PainelDB.id).all():
+        if painel_id == painel_atual:
+            achou = _na_lixeira(db, chave, user_id)  # a própria sessão (vê o que ainda não foi gravado)
+        elif not os.path.exists(caminho_do_painel(painel_id)):
+            continue  # não cria arquivo de banco vazio pra painel sem banco
+        else:
+            outra = sessao_painel(painel_id)
+            try:
+                achou = _na_lixeira(outra, chave, user_id)
+            finally:
+                outra.close()
+        if achou:
+            raise HTTPException(status_code=400, detail=f'Há um usuário excluído chamado "{nome}" na lixeira de um painel — escolha outro nome.')
     return nome
 
 
@@ -79,6 +118,10 @@ def _atualizar_json(linha, attr, antigo, novo, funcao=trocar_nome_em):
         setattr(linha, attr, trocado)
 
 
+# registros da auditoria em que valor_antigo/valor_novo (e antes/depois do desfazer) são um nome
+ACOES_RESPONSAVEL_DA_ETAPA = ("etapa_responsavel_alterado", "subetapa_responsavel_alterado")
+
+
 # troca o nome no `reversao` de um registro da auditoria
 def _reversao_de_log(reversao, antigo, novo, acao):
     trocado = trocar_nome_em(reversao, antigo, novo)
@@ -87,6 +130,12 @@ def _reversao_de_log(reversao, antigo, novo, acao):
         for lado in ("antes", "depois"):
             if isinstance(trocado.get(lado), list):
                 trocado[lado] = _na_lista(trocado[lado], antigo, novo)
+    elif acao in ACOES_RESPONSAVEL_DA_ETAPA:
+        # Responsável da etapa: antes/depois são um nome solto. Sem trocar, o
+        # desfazer acharia que o responsável mudou de novo depois (conflito).
+        for lado in ("antes", "depois"):
+            if trocado.get(lado) == antigo:
+                trocado[lado] = novo
     return trocado
 
 
@@ -147,6 +196,9 @@ def renomear_no_painel(db, user_id, antigo, novo):
     for log in db.query(AuditLogDB).filter(AuditLogDB.acao == "responsaveis_alterados").all():
         log.valor_antigo = _no_texto_de_lista(log.valor_antigo, antigo, novo)
         log.valor_novo = _no_texto_de_lista(log.valor_novo, antigo, novo)
+    for campo in ("valor_antigo", "valor_novo"):
+        db.query(AuditLogDB).filter(AuditLogDB.acao.in_(ACOES_RESPONSAVEL_DA_ETAPA),
+                                    getattr(AuditLogDB, campo) == antigo).update({campo: novo})
 
     # lixeira: quem excluiu e as fotografias guardadas
     db.query(LixeiraDB).filter(LixeiraDB.excluido_por == antigo).update({"excluido_por": novo})

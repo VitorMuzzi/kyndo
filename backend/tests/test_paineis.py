@@ -100,8 +100,9 @@ def test_conta_de_quem_esta_em_outros_paineis_so_pelo_admin_do_site(client, admi
                        (f"/users/{fred['id']}/email", {"email": "eva@exemplo.com"})]:
         r = client.put(url, json=corpo, headers=_no(pid, eva["token"]))
         assert r.status_code == 403, (url, r.text)
-        assert "outros painéis" in r.json()["detail"]
-    # conta de quem só está num painel: quem administra esse painel pode mexer
+        assert "administração do site" in r.json()["detail"]
+    # nem de quem só está num painel criado por alguém: quem cria painel vira
+    # Superadmin dele, e isso não pode dar poder sobre a conta de ninguém
     pid_admin = _painel_da(client, admin_token, "Painel do admin com a Eva")
     r = client.post("/users", json={"nome": "gil_so_daqui", "senha": "senha123", "role_ids": [_cargo(client, pid_admin, admin_token, "Usuário")]},
                     headers=_no(pid_admin, admin_token))
@@ -109,9 +110,30 @@ def test_conta_de_quem_esta_em_outros_paineis_so_pelo_admin_do_site(client, admi
     client.post("/membros", json={"user_id": eva["id"], "role_ids": [_cargo(client, pid_admin, admin_token, "Admin")]},
                 headers=_no(pid_admin, admin_token))
     gil = next(u for u in client.get("/users", headers=_no(pid_admin, eva["token"])).json() if u["nome"] == "gil_so_daqui")
-    assert client.put(f"/users/{gil['id']}/password", json={"nova_senha": "senha456"}, headers=_no(pid_admin, eva["token"])).status_code == 200
+    assert client.put(f"/users/{gil['id']}/password", json={"nova_senha": "senha456"}, headers=_no(pid_admin, eva["token"])).status_code == 403
     # e o admin do site pode mexer na de quem está em vários (pelo painel em que os dois estão)
     assert client.put(f"/users/{fred['id']}/password", json={"nova_senha": "senha789"}, headers=auth(admin_token)).status_code == 200
+
+
+# A conta nasce sem painel na administração do site. Quem cria um painel não
+# pode trazer essa conta e tomar ela pela senha, pelo nome ou pelo e-mail.
+def test_conta_sem_painel_nao_e_tomada_por_quem_cria_painel(client, admin_token):
+    r = client.post("/site/contas", json={"nome": "conta_nova_vitima", "senha": "senha123"}, headers=auth(admin_token))
+    assert r.status_code == 200, r.text
+    vitima_id = r.json()["id"]
+    atacante = create_user(client, admin_token, "atacante_painel")
+    pid = _painel_da(client, atacante["token"], "Painel do atacante")
+    achada = client.get("/membros/procurar", params={"q": "conta_nova_vitima"}, headers=_no(pid, atacante["token"])).json()
+    assert [c["id"] for c in achada] == [vitima_id]
+    r = client.post("/membros", json={"user_id": vitima_id, "role_ids": [_cargo(client, pid, atacante["token"], "Usuário")]},
+                    headers=_no(pid, atacante["token"]))
+    assert r.status_code == 200, r.text
+    for url, corpo in [(f"/users/{vitima_id}/password", {"nova_senha": "tomada123"}),
+                       (f"/users/{vitima_id}", {"nome": "vitima_renomeada"}),
+                       (f"/users/{vitima_id}/email", {"email": "atacante@exemplo.com"})]:
+        r = client.put(url, json=corpo, headers=_no(pid, atacante["token"]))
+        assert r.status_code == 403, (url, r.text)
+    assert client.post("/login", json={"nome": "conta_nova_vitima", "senha": "tomada123"}).status_code == 401
 
 
 def test_so_admin_do_site_cria_conta(client, admin_token):

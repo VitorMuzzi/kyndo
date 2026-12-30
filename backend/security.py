@@ -4,9 +4,12 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+
+import ipaddress
 
 import bcrypt
 import jwt
@@ -109,51 +112,113 @@ _login_attempts: dict = defaultdict(list)  # ip → horários das tentativas (em
 _RATE_WINDOW = 60  # segundos
 _RATE_MAX = 10  # tentativas por janela, por IP
 
-_falhas_conta: dict = defaultdict(list)  # nome → horários das senhas erradas
+# Senhas erradas, em duas contas:
+# - por (conta, IP): com 10 erros em 15 min, AQUELE IP fica sem tentar essa
+#   conta. Quem erra de propósito não tranca o dono, que entra de outro lugar.
+# - por conta: com 30 erros em 15 min (vários IPs, força bruta espalhada) a
+#   conta trava, menos pros IPs de onde ela já entrou com a senha certa e
+#   pros da rede interna (ver _REDES_INTERNAS).
+_falhas_conta: dict = defaultdict(list)  # (nome, ip) → horários das senhas erradas
+_falhas_total: dict = defaultdict(list)  # nome → horários das senhas erradas, de qualquer IP
+_ips_que_entraram: dict = defaultdict(set)  # nome → IPs de onde a conta já entrou
 _JANELA_CONTA = 15 * 60  # olha os últimos 15 min...
-_MAX_FALHAS_CONTA = 10  # ...e com 10 erros nesse tempo a conta trava até esfriar
+_MAX_FALHAS_CONTA = 10  # ...10 erros do mesmo IP travam esse IP pra essa conta
+_MAX_FALHAS_TOTAL = 30  # ...30 de qualquer IP travam a conta pros IPs desconhecidos
+_trava_limites = threading.Lock()  # os logins rodam em threads: os dicionários são compartilhados
+
+# De onde o CF-Connecting-IP é aceito: o túnel da Cloudflare (cloudflared)
+# roda na mesma máquina e conecta pelo localhost. Quem chama direto pela rede
+# (porta 8095) poderia mandar esse cabeçalho com qualquer IP e driblar o
+# limite de tentativas; aí vale o IP da conexão.
+_PROXIES_CONFIAVEIS = {"127.0.0.1", "::1"}
+
+# Rede da empresa: quem chega por aqui não passou pelo túnel (pela internet
+# o IP é sempre o público, do CF-Connecting-IP). A trava da conta inteira
+# (30 erros de vários IPs) não vale pra esses IPs: senão um atacante de fora
+# trancava o admin até pra quem está no escritório. A trava por IP continua.
+_REDES_INTERNAS = [ipaddress.ip_network(r) for r in
+                   ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10")]
+
+
+def _ip_da_rede_interna(ip: str) -> bool:
+    try:
+        endereco = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(endereco in rede for rede in _REDES_INTERNAS if rede.version == endereco.version)
 
 
 def ip_do_cliente(request: Request) -> str:
     """IP de quem chamou. Pelo Cloudflare Tunnel toda conexão chega de
-    127.0.0.1; o IP real vem no CF-Connecting-IP, que a Cloudflare sobrescreve
-    (o visitante não consegue forjar por fora)."""
-    return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "unknown")
+    127.0.0.1 e o IP real vem no CF-Connecting-IP (a Cloudflare sobrescreve,
+    o visitante não forja por fora). Vindo de outro lugar, o cabeçalho é
+    ignorado."""
+    conexao = request.client.host if request.client else "unknown"
+    if conexao in _PROXIES_CONFIAVEIS:
+        return request.headers.get("cf-connecting-ip") or conexao
+    return conexao
 
 
 def check_rate_limit(ip: str):
     """Barra o IP com 429 se passou de _RATE_MAX tentativas no último minuto."""
     now = time.time()
-    # Faxina: IP que não tenta há mais de um minuto sai do dicionário.
-    for chave in [k for k, v in _login_attempts.items() if not v or now - v[-1] >= _RATE_WINDOW]:
-        del _login_attempts[chave]
-    tentativas = [t for t in _login_attempts.get(ip, []) if now - t < _RATE_WINDOW]
-    if len(tentativas) >= _RATE_MAX:
-        _login_attempts[ip] = tentativas
-        raise HTTPException(status_code=429, detail="Muitas tentativas. Aguarde 1 minuto.")
-    _login_attempts[ip] = tentativas + [now]
+    with _trava_limites:
+        # Faxina: IP que não tenta há mais de um minuto sai do dicionário.
+        for chave in [k for k, v in _login_attempts.items() if not v or now - v[-1] >= _RATE_WINDOW]:
+            del _login_attempts[chave]
+        tentativas = [t for t in _login_attempts.get(ip, []) if now - t < _RATE_WINDOW]
+        if len(tentativas) >= _RATE_MAX:
+            _login_attempts[ip] = tentativas
+            raise HTTPException(status_code=429, detail="Muitas tentativas. Aguarde 1 minuto.")
+        _login_attempts[ip] = tentativas + [now]
 
 
-def checar_conta_travada(nome: str):
-    """429 se esse usuário errou a senha demais nos últimos 15 min — trava a
-    força bruta mesmo vindo de muitos IPs diferentes."""
-    now = time.time()
-    falhas = [t for t in _falhas_conta.get(nome, []) if now - t < _JANELA_CONTA]
+def _recentes(dicionario, chave, now):
+    """Só os erros dos últimos 15 min (e some com a chave que esfriou)."""
+    falhas = [t for t in dicionario.get(chave, []) if now - t < _JANELA_CONTA]
     if falhas:
-        _falhas_conta[nome] = falhas
+        dicionario[chave] = falhas
     else:
-        _falhas_conta.pop(nome, None)
-    if len(falhas) >= _MAX_FALHAS_CONTA:
-        minutos = max(1, int((_JANELA_CONTA - (now - falhas[0])) // 60) + 1)
-        raise HTTPException(status_code=429, detail=f"Muitas senhas erradas para este usuário. Tente de novo em {minutos} min.")
+        dicionario.pop(chave, None)
+    return falhas
 
 
-def registrar_falha_conta(nome: str):
-    _falhas_conta[nome].append(time.time())
+def checar_conta_travada(nome: str, ip: str):
+    """429 se esse IP errou a senha dessa conta demais nos últimos 15 min, ou
+    se a conta inteira levou erros demais e o IP não é um de onde ela já
+    entrou."""
+    now = time.time()
+    with _trava_limites:
+        do_ip = _recentes(_falhas_conta, (nome, ip), now)
+        total = _recentes(_falhas_total, nome, now)
+        conhecido = ip in _ips_que_entraram.get(nome, ()) or _ip_da_rede_interna(ip)
+    if len(do_ip) >= _MAX_FALHAS_CONTA:
+        travado_desde = do_ip[0]
+    elif len(total) >= _MAX_FALHAS_TOTAL and not conhecido:
+        travado_desde = total[0]
+    else:
+        return
+    minutos = max(1, int((_JANELA_CONTA - (now - travado_desde)) // 60) + 1)
+    raise HTTPException(status_code=429, detail=f"Muitas senhas erradas para este usuário. Tente de novo em {minutos} min.")
 
 
-def limpar_falhas_conta(nome: str):
-    _falhas_conta.pop(nome, None)
+def registrar_falha_conta(nome: str, ip: str):
+    agora = time.time()
+    with _trava_limites:
+        # Faxina: nomes inventados (ou IPs) que pararam de errar há mais de
+        # 15 min saem, senão os dicionários só cresciam.
+        for dicionario in (_falhas_conta, _falhas_total):
+            for chave in [k for k, v in dicionario.items() if not v or agora - v[-1] >= _JANELA_CONTA]:
+                del dicionario[chave]
+        _falhas_conta[(nome, ip)].append(agora)
+        _falhas_total[nome].append(agora)
+
+
+def limpar_falhas_conta(nome: str, ip: str):
+    """Entrou com a senha certa: zera os erros desse IP e lembra dele."""
+    with _trava_limites:
+        _falhas_conta.pop((nome, ip), None)
+        _ips_que_entraram[nome].add(ip)
 
 
 # ------------------------------------------------------------ token
@@ -169,7 +234,19 @@ def create_access_token(user: UserDB) -> str:
 # Com senha temporária a pessoa só pode trocar a senha (e o básico da tela
 # de troca). Antes isso era só a tela que obrigava; a API deixava tudo.
 # (casam pelo fim do caminho, pra continuar valendo se a API ganhar um prefixo /api)
-_LIVRE_COM_SENHA_TEMPORARIA = (re.compile(r"/users/[^/]+/password$"), re.compile(r"/me/permissions$"), re.compile(r"/logout$"), re.compile(r"/conta/senha$"))
+_LIVRE_COM_SENHA_TEMPORARIA = (re.compile(r"/me/permissions$"), re.compile(r"/logout$"), re.compile(r"/conta/senha$"))
+# Trocar senha pelo painel (/users/{id}/password) só vale para a PRÓPRIA:
+# senão quem conhece a temporária (quem a definiu) entrava como a pessoa e
+# usava o trocar_senha_outros dela antes da troca obrigatória.
+_SENHA_PELO_PAINEL = re.compile(r"/users/([^/]+)/password$")
+
+
+def _livre_com_senha_temporaria(caminho: str, user) -> bool:
+    """O que quem está com senha temporária ainda pode chamar."""
+    if any(p.search(caminho) for p in _LIVRE_COM_SENHA_TEMPORARIA):
+        return True
+    senha = _SENHA_PELO_PAINEL.search(caminho)
+    return senha is not None and senha.group(1) == user.id
 
 
 def _conta_do_token(request: Request, credentials: HTTPAuthorizationCredentials, db: Session):
@@ -193,7 +270,7 @@ def _conta_do_token(request: Request, credentials: HTTPAuthorizationCredentials,
         raise HTTPException(status_code=401, detail="Sessão expirada — a senha foi alterada")
     if (payload.get("ss") or 0) != (user.sessao_versao or 0):
         raise HTTPException(status_code=401, detail="Sessão encerrada — entre de novo")
-    if user.senha_temporaria and not any(p.search(request.url.path) for p in _LIVRE_COM_SENHA_TEMPORARIA):
+    if user.senha_temporaria and not _livre_com_senha_temporaria(request.url.path, user):
         raise HTTPException(status_code=403, detail="Troque a senha temporária antes de continuar.")
     return user
 

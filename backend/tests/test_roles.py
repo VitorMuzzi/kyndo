@@ -206,47 +206,55 @@ def test_create_card_requires_permission_in_private_column(client, admin_token, 
     assert r2.status_code == 200
 
 
-# Migração liga ver_etapas nos cargos antigos, mas respeita False explícito.
-def test_ver_etapas_backfill_defaults_legacy_roles_true_but_preserves_explicit_false(client, admin_token):
-    from database import sessao_principal as SessionLocal
+# Migração liga ver_etapas nos cargos de um banco de antes da permissão
+# (nenhum cargo com a chave), uma vez só: depois respeita False explícito e
+# cargo novo criado sem a chave não ganha a permissão sozinho. Num banco em
+# que algum cargo já tem a chave, quem está sem fica sem. Banco à parte (em
+# memória): o do painel dos testes já tem cargos semeados com a chave.
+def test_ver_etapas_backfill_defaults_legacy_roles_true_but_preserves_explicit_false():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from database import Base
     from models import RoleDB
     from migrations import _backfill_ver_etapas_permission
 
-    db = SessionLocal()
-    try:
-        db.add(RoleDB(
-            id="role-legacy-sem-ver-etapas", nome="LegadoSemVerEtapas", cor="#000000",
-            protegido=False, permissoes={"decidir_sugestoes": True}, ordem=99,
-        ))
+    def banco(*cargos):
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(bind=engine)
+        db = Session(bind=engine, autoflush=False)
+        for i, perms in enumerate(cargos):
+            db.add(RoleDB(id=f"r{i}", nome=f"Cargo {i}", cor="#000000", protegido=False, permissoes=perms, ordem=i))
         db.commit()
-    finally:
-        db.close()
+        return db
 
-    db = SessionLocal()
-    try:
-        _backfill_ver_etapas_permission(db)
-        db.commit()
-    finally:
-        db.close()
-    roles = _roles_by_name(client, admin_token)
-    assert roles["LegadoSemVerEtapas"]["permissoes"]["ver_etapas"] is True
+    def perms(db, rid):
+        return db.query(RoleDB).filter(RoleDB.id == rid).one().permissoes
 
-    db2 = SessionLocal()
-    try:
-        role = db2.query(RoleDB).filter(RoleDB.id == "role-legacy-sem-ver-etapas").first()
-        role.permissoes = {**role.permissoes, "ver_etapas": False}
-        db2.commit()
-    finally:
-        db2.close()
+    # banco antigo: todo cargo ganha True
+    db = banco({"decidir_sugestoes": True}, {})
+    _backfill_ver_etapas_permission(db)
+    db.commit()
+    assert perms(db, "r0") == {"decidir_sugestoes": True, "ver_etapas": True}
+    assert perms(db, "r1")["ver_etapas"] is True
 
-    db = SessionLocal()
-    try:
-        _backfill_ver_etapas_permission(db)
-        db.commit()
-    finally:
-        db.close()  # não pode sobrescrever um False explícito
-    roles2 = _roles_by_name(client, admin_token)
-    assert roles2["LegadoSemVerEtapas"]["permissoes"]["ver_etapas"] is False
+    # False explícito e cargo novo sem a chave ficam como estão no reinício seguinte
+    role = db.query(RoleDB).filter(RoleDB.id == "r0").one()
+    role.permissoes = {**role.permissoes, "ver_etapas": False}
+    db.add(RoleDB(id="r-novo", nome="Novo", cor="#000000", protegido=False, permissoes={"editar_card": True}, ordem=9))
+    db.commit()
+    _backfill_ver_etapas_permission(db)
+    db.commit()
+    assert perms(db, "r0")["ver_etapas"] is False
+    assert "ver_etapas" not in perms(db, "r-novo")
+    db.close()
+
+    # banco que já conhece a permissão: nada muda, só fica a marca
+    db = banco({"ver_etapas": False}, {"editar_card": True})
+    _backfill_ver_etapas_permission(db)
+    db.commit()
+    assert perms(db, "r0") == {"ver_etapas": False}
+    assert perms(db, "r1") == {"editar_card": True}
+    db.close()
 
 
 # ------------------------------------------------------------- sem auto-promoção

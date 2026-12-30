@@ -45,14 +45,15 @@ def _conta_do_login(db, termo):
 # entra com nome (ou e-mail) + senha e devolve o token — público
 @router.post("/login")
 def login(req: LoginRequest, request: Request, db: Session = Depends(get_db_central)):
-    check_rate_limit(ip_do_cliente(request))  # trava força bruta por IP...
+    ip = ip_do_cliente(request)
+    check_rate_limit(ip)  # trava força bruta por IP...
     user = _conta_do_login(db, req.nome)
     # ...e por conta: errar pelo nome ou pelo e-mail soma no mesmo limite
     chave_trava = user.nome if user else (req.nome or "").strip().lower()
-    checar_conta_travada(chave_trava)
+    checar_conta_travada(chave_trava, ip)
 
     if not senha_confere(user, req.senha):
-        registrar_falha_conta(chave_trava)
+        registrar_falha_conta(chave_trava, ip)
         raise HTTPException(status_code=401, detail="Credenciais inválidas")
     # admin/admin só vale se alguém pôs essa senha no .env de propósito (testes,
     # banco de demonstração). Sem SUPERADMIN_PASSWORD, qualquer um na internet
@@ -60,7 +61,7 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db_cent
     if user.nome == "admin" and req.senha == "admin" and os.getenv("SUPERADMIN_PASSWORD") != "admin":
         raise HTTPException(status_code=403, detail="O admin ainda está com a senha padrão. Defina SUPERADMIN_PASSWORD "
                                                     "no .env do servidor ou rode backend/redefinir_senha.py.")
-    limpar_falhas_conta(chave_trava)
+    limpar_falhas_conta(chave_trava, ip)
     # Lembrou a senha: o pedido de nova senha, se havia, perdeu o sentido.
     if db.query(PedidoSenhaDB).filter(PedidoSenhaDB.user_id == user.id).delete():
         db.commit()

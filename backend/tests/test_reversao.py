@@ -261,9 +261,8 @@ def test_note_owner_recovers_from_own_trash(client, admin_token):
     nota = client.post("/notes", json={"titulo": "Segredo", "conteudo": "conteudo pessoal"}, headers=auth(dono["token"])).json()
     assert client.delete(f"/notes/{nota['id']}", headers=auth(dono["token"])).status_code == 200
 
-    # No log aparece o título, nunca o conteúdo.
-    log = next(l for l in _logs(client, admin_token, acao="nota_excluida") if l["card_titulo"] == "Segredo")
-    assert "conteudo pessoal" not in str(log)
+    # Nota é pessoal: nem o título aparece no log do painel (fica só na lixeira dela).
+    assert not any(l["card_titulo"] == "Segredo" for l in _logs(client, admin_token))
 
     lixeira = client.get("/lixeira?tipo=nota", headers=auth(dono["token"])).json()
     item = next(i for i in lixeira if i["titulo"] == "Segredo")
@@ -273,8 +272,13 @@ def test_note_owner_recovers_from_own_trash(client, admin_token):
     assert client.post(f"/lixeira/{item['id']}/recuperar", headers=auth(dono["token"])).status_code == 200
     notas = client.get("/notes", headers=auth(dono["token"])).json()
     assert any(n["id"] == nota["id"] and n["conteudo"] == "conteudo pessoal" for n in notas)
-    log = next(l for l in _logs(client, admin_token, acao="nota_excluida") if l["id"] == log["id"])
-    assert log["revertido_por"] == "rev_dono_nota"
+    # o registro da exclusão (fora da listagem) fica marcado como desfeito pela dona
+    db = SessionLocal()
+    try:
+        log = db.query(AuditLogDB).filter(AuditLogDB.acao == "nota_excluida", AuditLogDB.alvo_id == nota["id"]).one()
+        assert log.revertido_por == "rev_dono_nota"
+    finally:
+        db.close()
 
 
 # ------------------------------------------------------------- usuários e cargos
@@ -455,17 +459,23 @@ def test_logs_brought_by_a_merge_cannot_be_undone_on_the_destination(client, adm
     assert _get_card(client, admin_token, destino["id"])["prioridade"] == "Alta"
 
 
-# Não desfaz a recuperação de nota editada depois.
-def test_undo_restore_blocked_if_note_was_edited(client, admin_token):
+# A recuperação de nota não aparece no log do painel nem pode ser desfeita
+# por lá (mandaria a nota pessoal de outra pessoa pra lixeira).
+def test_undo_restore_of_note_is_not_reachable_from_audit_log(client, admin_token):
     dono = create_user(client, admin_token, "rev_nota_editada")
     nota = client.post("/notes", json={"titulo": "Ed", "conteudo": "v1"}, headers=auth(dono["token"])).json()
     client.delete(f"/notes/{nota['id']}", headers=auth(dono["token"]))
     item = client.get("/lixeira?tipo=nota", headers=auth(dono["token"])).json()[0]
     client.post(f"/lixeira/{item['id']}/recuperar", headers=auth(dono["token"]))
-    client.put(f"/notes/{nota['id']}", json={"titulo": "Ed", "conteudo": "v2 depois de recuperar"}, headers=auth(dono["token"]))
 
-    restaurada = next(l for l in _logs(client, admin_token, acao="nota_restaurada") if l["card_titulo"] == "Ed")
-    assert _desfazer(client, admin_token, restaurada["id"]).status_code == 409
+    assert not any(l["acao"] == "nota_restaurada" for l in _logs(client, admin_token))
+    db = SessionLocal()
+    try:
+        restaurada = db.query(AuditLogDB).filter(AuditLogDB.acao == "nota_restaurada", AuditLogDB.alvo_id == nota["id"]).one()
+        restaurada_id = restaurada.id
+    finally:
+        db.close()
+    assert _desfazer(client, admin_token, restaurada_id).status_code == 404
     assert any(n["id"] == nota["id"] for n in client.get("/notes", headers=auth(dono["token"])).json())
 
 

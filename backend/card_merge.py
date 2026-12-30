@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 
 from models import (
-    AttachmentDB, AuditLogDB, CardDB, CardSeenDB, DrawingDB,
+    AttachmentDB, AuditLogDB, CardDB, CardPrDB, CardSeenDB, CardSeguidorDB, DrawingDB,
     ItemSeenDB, SuggestionDB, TimeEntryDB, UserNoteDB,
 )
 from audit import _mk_log
@@ -173,6 +173,12 @@ def fundir_cards(db, origem: CardDB, destino: CardDB, usuario: str):
         },
         "card_seen": [linha_para_dict(r) for r in db.query(CardSeenDB).filter(CardSeenDB.card_id == origem.id).all()],
         "item_seen": [linha_para_dict(r) for r in db.query(ItemSeenDB).filter(ItemSeenDB.card_id == origem.id).all()],
+        # PRs ligadas pelo código e seguidores: cada linha da origem com a
+        # marca de se foi movida pro destino ou descartada (o destino já tinha
+        # a mesma PR / o mesmo seguidor). Desfazer usa isso pra devolver.
+        "prs": [], "seguidores": [],
+        # sugestões "etapa:<id>" cujo id de etapa foi remapeado: {sug_id: campo_alvo antigo}
+        "sugestoes_campo": {},
     }
 
     # --- campos de vaga única: destino manda, origem preenche o que está vazio
@@ -213,6 +219,30 @@ def fundir_cards(db, origem: CardDB, destino: CardDB, usuario: str):
             responsaveis.append(nome)
     destino.responsaveis = responsaveis
 
+    # --- sugestão que aponta pra etapa ("etapa:<id>") cujo id mudou acompanha
+    # o id novo — senão, aceitá-la mudaria o texto da etapa do destino.
+    for sug_id, campo_alvo in db.query(SuggestionDB.id, SuggestionDB.campo_alvo).filter(
+            SuggestionDB.card_id == origem.id, SuggestionDB.campo_alvo.like("etapa:%")).all():
+        etapa_id = campo_alvo.split(":", 1)[1]
+        if etapa_id in remap:
+            db.query(SuggestionDB).filter(SuggestionDB.id == sug_id).update(
+                {SuggestionDB.campo_alvo: f"etapa:{remap[etapa_id]}"}, synchronize_session=False)
+            reversao["sugestoes_campo"][sug_id] = campo_alvo
+
+    # --- PRs ligadas pelo código e seguidores (chave composta com card_id):
+    # vão pro destino, sem repetir o que ele já tem.
+    for model, chave, campo in ((CardPrDB, "prs", "chave"), (CardSeguidorDB, "seguidores", "user_id")):
+        ja_no_destino = {getattr(r, campo) for r in db.query(model).filter(model.card_id == destino.id).all()}
+        for row in db.query(model).filter(model.card_id == origem.id).all():
+            movida = getattr(row, campo) not in ja_no_destino
+            reversao[chave].append({"linha": linha_para_dict(row), "movida": movida})
+            if movida:
+                db.query(model).filter(model.card_id == origem.id, getattr(model, campo) == getattr(row, campo)).update(
+                    {model.card_id: destino.id}, synchronize_session=False)
+            else:
+                db.query(model).filter(model.card_id == origem.id, getattr(model, campo) == getattr(row, campo)).delete(
+                    synchronize_session=False)
+
     # --- tabelas que referenciam card_id
     n_anexos = db.query(AttachmentDB).filter(AttachmentDB.card_id == origem.id).update(
         {AttachmentDB.card_id: destino.id}, synchronize_session=False)
@@ -226,8 +256,17 @@ def fundir_cards(db, origem: CardDB, destino: CardDB, usuario: str):
     # hora do evento, e reescrever isso falsificaria o histórico.
     # alvo_id guarda de qual card o registro veio: reversao.py não deixa
     # desfazê-lo no destino (aplicaria o histórico da origem em outro card).
+    # Registro que já veio de uma fusão anterior (alvo_id preenchido) guarda
+    # a origem verdadeira: sobrescrever com a origem desta fusão fazia o
+    # histórico de um card escondido aparecer numa cadeia A->B->C. O valor de
+    # antes fica na reversão, pro desfazer devolver em vez de zerar.
+    reversao["logs_alvo_antes"] = {
+        i: a for i, a in db.query(AuditLogDB.id, AuditLogDB.alvo_id).filter(
+            AuditLogDB.card_id == origem.id, AuditLogDB.alvo_id != None).all()}  # noqa: E711
+    db.query(AuditLogDB).filter(AuditLogDB.card_id == origem.id, AuditLogDB.alvo_id == None).update(  # noqa: E711
+        {AuditLogDB.alvo_id: origem.id}, synchronize_session=False)
     n_log = db.query(AuditLogDB).filter(AuditLogDB.card_id == origem.id).update(
-        {AuditLogDB.card_id: destino.id, AuditLogDB.alvo_id: origem.id}, synchronize_session=False)
+        {AuditLogDB.card_id: destino.id}, synchronize_session=False)
 
     # --- estado de "lido" por etapa acompanha a etapa (com o id já remapeado)
     for row in db.query(ItemSeenDB).filter(ItemSeenDB.card_id == origem.id).all():

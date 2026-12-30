@@ -92,7 +92,7 @@ def _jwt_do_app():
         agora = int(time.time())
         # iat 60s no passado: tolera o relógio do servidor um pouco adiantado
         return jwt.encode({"iat": agora - 60, "exp": agora + 9 * 60, "iss": str(GITHUB_APP_ID)}, chave, algorithm="RS256")
-    except (OSError, ValueError, TypeError) as e:
+    except (OSError, ValueError, TypeError, jwt.PyJWTError) as e:  # PyJWTError: arquivo que não é chave privada
         raise SemAcessoGithub("A chave do GitHub App não pôde ser lida (confira o arquivo .pem).") from e
 
 
@@ -257,6 +257,17 @@ def calcular_sinal(resumo):
     return {"cor": "verde", "motivos": ["Aberta, sem pendências"]}
 
 
+def _limite_de_uso(resposta):
+    """403 do GitHub por limite de uso estourado (e não por falta de permissão)."""
+    if (getattr(resposta, "headers", None) or {}).get("x-ratelimit-remaining") == "0":
+        return True
+    try:
+        corpo = resposta.json()
+    except Exception:  # noqa: BLE001
+        return False
+    return isinstance(corpo, dict) and "rate limit" in str(corpo.get("message") or "").lower()
+
+
 def resumo_da_pr(client, dono, repo, numero, com_commits=False):
     """Busca a PR, as revisões e (com o App, PR aberta) o CI. Devolve o
     resumo, ou {"erro": ...} se o GitHub não entregou a PR. Pode levantar
@@ -271,15 +282,29 @@ def resumo_da_pr(client, dono, repo, numero, com_commits=False):
     pr = r.json()
     estado = "mergeada" if pr.get("merged") else ("fechada" if pr.get("state") == "closed" else "aberta")
 
+    # Revisões ou CI que não vieram (limite da API, GitHub instável) são erro
+    # da rodada inteira: um resumo "sem revisão"/"sem CI" gravado como se
+    # fosse verdade mostrava o sinal errado no quadro e, na rodada seguinte,
+    # repetia os avisos de aprovado e de CI falhou como se fossem novos.
     r_rev = client.get(f"{base}/pulls/{numero}/reviews", headers=cab, params={"per_page": 100})
-    revisao = _resumo_das_revisoes(pr, r_rev.json() if r_rev.status_code == 200 else [])
+    if r_rev.status_code != 200:
+        return {"erro": f"GitHub retornou {r_rev.status_code} nas revisões"}
+    revisao = _resumo_das_revisoes(pr, r_rev.json())
 
     # CI só enquanto a PR está aberta (depois do merge não decide mais nada)
     ci = None
     sha = (pr.get("head") or {}).get("sha")
     if modo() == "app" and estado == "aberta" and sha:
         r_ci = client.get(f"{base}/commits/{sha}/check-runs", headers=cab, params={"per_page": 100})
-        if r_ci.status_code == 200:
+        # 403: o App foi instalado antes de ganhar a permissão Checks (a
+        # organização ainda não aprovou). Fica sem CI, como era antes, em vez
+        # de toda PR aberta virar erro em toda rodada. 403 de limite de uso
+        # estourado continua erro (o último resumo bom fica guardado).
+        if r_ci.status_code == 403 and not _limite_de_uso(r_ci):
+            ci = None
+        elif r_ci.status_code != 200:
+            return {"erro": f"GitHub retornou {r_ci.status_code} no CI"}
+        else:
             ci = _resumo_do_ci(r_ci.json())
 
     resumo = {

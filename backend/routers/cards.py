@@ -18,7 +18,7 @@ from models import (CardDB, CardPrDB, CardSeenDB, CardSeguidorDB, ColumnDB, Gith
 from schemas import CardMergeRequest, CardReorderItem, CardSchema
 from security import get_current_user
 from audit import (_mk_log, carimbar_autoria_checklist, log_card_created, log_card_deleted, process_card_update,
-                   sanitize_secoes)
+                   sanitize_checklist, sanitize_secoes)
 from card_merge import CONFIRMACAO, confirmacao_valida, fundir_cards
 from codigos import codigo_do_card, prefixo_do_painel, proximo_numero
 from lixeira import excluir_card
@@ -44,11 +44,24 @@ def _norm(v):
     return v or ""
 
 
-def _merge_comentarios_for_permission(old_comentarios, new_comentarios, can_edit: bool):
+def _merge_comentarios_for_permission(old_comentarios, new_comentarios, can_edit: bool, usuario=None):
     """Sem `editar_card`, comentário só entra — nunca some nem muda. Mantém a
-    lista guardada exatamente como está e deixa passar só os ids inéditos."""
+    lista guardada exatamente como está e deixa passar só os ids inéditos.
+
+    Com `editar_card` dá pra remover comentário de qualquer um (isso fica no
+    log), mas o texto de um comentário só o autor muda: diff_comentarios não
+    registra edição, então reescrever o que outra pessoa disse não deixaria
+    rastro. Comentário alheio que veio alterado volta como estava gravado."""
     if can_edit:
-        return new_comentarios
+        guardados_por_id = {c.get("id"): c for c in (old_comentarios or []) if isinstance(c, dict)}
+        resultado = []
+        for c in new_comentarios or []:
+            antigo = guardados_por_id.get(c.get("id")) if isinstance(c, dict) else None
+            if antigo is not None and antigo.get("autor") != usuario:
+                resultado.append(antigo)
+            else:
+                resultado.append(c)
+        return resultado
     guardados = [c for c in (old_comentarios or []) if isinstance(c, dict)]
     ids_guardados = {c.get("id") for c in guardados}
     novos = [
@@ -116,7 +129,8 @@ def _revert_unauthorized_fields(db, db_card, card, current_user):
     # inteira, e diff_comentarios só registra adições — sumia sem log nenhum.
     card.comentarios = _carimbar_comentarios(
         db_card.comentarios,
-        _merge_comentarios_for_permission(db_card.comentarios, card.comentarios, can_edit="editar_card" in perms),
+        _merge_comentarios_for_permission(db_card.comentarios, card.comentarios, can_edit="editar_card" in perms,
+                                          usuario=current_user.nome),
         current_user.nome,
     )
 
@@ -148,25 +162,37 @@ def _annotate_checklist(checklist, item_seen_map):
     def anotar(no):
         no = dict(no)
         versao = no.get("notas_versao", 0) or 0
-        visto = item_seen_map.get(no.get("id"), 0)
-        no["notas_nao_vista"] = bool((no.get("notas") or "").strip()) and versao > visto
+        iid = no.get("id")
+        visto = item_seen_map.get(iid, 0) if isinstance(iid, str) else 0
+        no["notas_nao_vista"] = bool(str(no.get("notas") or "").strip()) and versao > visto
         return no
 
+    # O que não for etapa de verdade (gravado antes da limpeza na criação)
+    # fica de fora: um card estragado não pode derrubar o quadro de todos.
     annotated = []
-    for item in checklist or []:
+    for item in checklist if isinstance(checklist, list) else []:
+        if not isinstance(item, dict):
+            continue
         item = anotar(item)
-        item["subetapas"] = [anotar(s) for s in item.get("subetapas") or []]
+        subs = item.get("subetapas")
+        item["subetapas"] = [anotar(s) for s in subs if isinstance(s, dict)] if isinstance(subs, list) else []
         annotated.append(item)
     return annotated
 
 
-# JSON do card pra pessoa logada (com contagem de alterações não vistas)
-def _serialize_card(c: CardDB, visto_versao, item_seen_map, sugestoes_pendentes=0):
+from rbac import pode_ver_etapas  # noqa: E402,F401  (a regra mora em rbac.py; usada aqui e na transferência)
+
+
+# JSON do card pra pessoa logada (com contagem de alterações não vistas).
+# Sem `ve_etapas`, etapas e seções saem vazias: a permissão não é só de tela.
+def _serialize_card(c: CardDB, visto_versao, item_seen_map, sugestoes_pendentes=0, ve_etapas=True):
     alteracoes_nao_vistas = max(0, (c.alteracoes or 0) - (visto_versao or 0))
     return {
         "id": c.id, "titulo": c.titulo, "descricao": c.descricao, "status": c.status,
         "prioridade": c.prioridade, "autor": c.autor, "prazo": c.prazo,
-        "data_criacao": c.data_criacao, "checklist": _annotate_checklist(c.checklist, item_seen_map), "secoes": c.secoes or [],
+        "data_criacao": c.data_criacao,
+        "checklist": _annotate_checklist(c.checklist, item_seen_map) if ve_etapas else [],
+        "secoes": (c.secoes or []) if ve_etapas else [],
         "comentarios": c.comentarios,
         "responsaveis": c.responsaveis, "github_url": c.github_url, "ordem": c.ordem, "numero": c.numero,
         "updated_em": c.updated_em,
@@ -250,8 +276,10 @@ def get_cards(db: Session = Depends(get_db), current_user: UserDB = Depends(get_
 
     # Contagem numa consulta agregada só — por card seria N+1 num board inteiro.
     # Quem não decide sugestão não recebe o aviso: não teria o que fazer com ele.
+    perms = get_user_permissions(db, current_user.id)
+    ve_etapas = pode_ver_etapas(perms)
     pendentes = {}
-    if "decidir_sugestoes" in get_user_permissions(db, current_user.id):
+    if "decidir_sugestoes" in perms:
         pendentes = dict(
             db.query(SuggestionDB.card_id, func.count(SuggestionDB.id))
             .filter(SuggestionDB.status == "pendente")
@@ -277,7 +305,7 @@ def get_cards(db: Session = Depends(get_db), current_user: UserDB = Depends(get_
         return gh.sinal_dos_prs([prs.get(k) for k in chaves])
 
     return [
-        {**_serialize_card(c, seen_map.get(c.id), item_seen_map.get(c.id, {}), pendentes.get(c.id, 0)),
+        {**_serialize_card(c, seen_map.get(c.id), item_seen_map.get(c.id, {}), pendentes.get(c.id, 0), ve_etapas),
          "codigo": codigo_do_card(prefixo, c.numero),
          "seguindo": c.id in sigo, "trabalhando_agora": c.id in rodando, "github": sinal_github(c)}
         for c in all_cards
@@ -309,12 +337,12 @@ def create_card(card: CardSchema, db: Session = Depends(get_db), current_user: U
     # card nasce com o padrão em vez do que veio no payload.
     prioridade = card.prioridade if "editar_prioridade" in perms else "Normal"
     prazo = card.prazo if "editar_prazo" in perms else ""
-    checklist = card.checklist if "gerenciar_etapas" in perms else []
     secoes = sanitize_secoes(card.secoes) if "gerenciar_etapas" in perms else []
-    ids_secoes = {s["id"] for s in secoes}
-    # etapa apontando pra seção que não veio junto fica sem seção
-    checklist = [{k: v for k, v in i.items() if k != "secao" or v in ids_secoes} if isinstance(i, dict) else i
-                 for i in checklist]
+    # Mesma limpeza da edição: só campos conhecidos, textos com teto, sub-etapas
+    # em lista e etapa apontando pra seção que não veio junto fica sem seção.
+    # Sem isso, um card criado com sub-etapas malformadas derrubava o quadro
+    # inteiro (GET /cards) de todo mundo que vê a coluna.
+    checklist = sanitize_checklist(card.checklist, None, {s["id"] for s in secoes}) if "gerenciar_etapas" in perms else []
     github_url = validar_github_url(card.github_url) if "editar_card" in perms else ""
     novo = CardDB(
         id=f"card-{uuid.uuid4().hex[:8]}",
@@ -345,6 +373,12 @@ def create_card(card: CardSchema, db: Session = Depends(get_db), current_user: U
     # zero edições, então ninguém ganha badge ainda. A linha de "visto" do
     # criador ancora a base dele em 0.
     db.add(CardSeenDB(card_id=novo.id, user_id=current_user.id, visto_em=now_iso, visto_versao=0))
+    # As notas das etapas são de quem criou: nascem vistas para ela (sem isso,
+    # o próprio autor via o aviso de nota nova na etapa que acabou de escrever).
+    for item in _nos_do_checklist(novo.checklist or []):
+        if "notas_versao" in item:
+            db.add(ItemSeenDB(card_id=novo.id, item_id=item["id"], user_id=current_user.id,
+                              visto_versao=item.get("notas_versao", 0) or 0))
     db.commit()
     db.refresh(novo)
     notificacoes.card_criado(db, novo, current_user)
@@ -369,6 +403,8 @@ def reorder_cards(reorders: List[CardReorderItem], db: Session = Depends(get_db)
 @router.put("/cards/{card_id}")
 def update_card(card_id: str, card: CardSchema, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     db_card = db.query(CardDB).filter(CardDB.id == card_id).first()
+    if db_card is None:  # card de outro painel (aba desatualizada) ou apagado: não fingir que salvou
+        raise HTTPException(status_code=404, detail="Card não encontrado")
     if db_card:
         _assert_card_visible(db, current_user, db_card)
         # Pros avisos por e-mail depois do commit: o que mudou neste salvamento.
@@ -430,8 +466,10 @@ def update_card(card_id: str, card: CardSchema, db: Session = Depends(get_db), c
         else:
             db.add(CardSeenDB(card_id=card_id, user_id=current_user.id, visto_em=now_iso, visto_versao=db_card.alteracoes))
         # Quem editou acabou de ver as notas de todas as etapas no modal — ancora
-        # a base por etapa pra ela não ver badge da própria edição.
-        for item in _nos_do_checklist(sanitized_checklist):
+        # a base por etapa pra ela não ver badge da própria edição. Quem não vê
+        # etapas não viu nada delas: fica de fora.
+        ve_etapas = pode_ver_etapas(get_user_permissions(db, current_user.id))
+        for item in _nos_do_checklist(sanitized_checklist if ve_etapas else []):
             if "notas_versao" not in item:
                 continue  # sub-etapa que nunca teve descrição
             versao = item.get("notas_versao", 0) or 0
@@ -468,6 +506,8 @@ def seguir_card(card_id: str, body: dict, db: Session = Depends(get_db), current
 @router.delete("/cards/{card_id}")
 def delete_card(card_id: str, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     db_card = db.query(CardDB).filter(CardDB.id == card_id).first()
+    if db_card is None:  # card de outro painel (aba desatualizada) ou apagado: não fingir que salvou
+        raise HTTPException(status_code=404, detail="Card não encontrado")
     if db_card:
         _assert_card_visible(db, current_user, db_card)
         perms = get_user_permissions(db, current_user.id)
@@ -519,21 +559,24 @@ def enviar_card(card_id: str, body: EnvioDeCard, db: Session = Depends(get_db), 
 @router.post("/cards/{card_id}/merge")
 def merge_card(card_id: str, req: CardMergeRequest, db: Session = Depends(get_db), current_user: UserDB = Depends(get_current_user)):
     """Funde `card_id` (a origem, que desaparece) no card `destino_id`.
-    Restrito ao Superadmin do painel (ou papel admin antigo) e protegido por
-    confirmação digitada — a validação da palavra é feita aqui, não só na UI,
-    porque a UI é só o primeiro portão."""
-    if current_user.role not in ("admin", "superadmin") and not is_superadmin(db, current_user):
-        raise HTTPException(status_code=403, detail="Acesso restrito a administradores")
+    Restrito ao Superadmin do painel e protegido por confirmação digitada — a
+    validação da palavra é feita aqui, não só na UI, porque a UI é só o
+    primeiro portão. O `role` da conta (administração do site ou papel
+    legado) não conta: ele não manda em painel nenhum por si só."""
+    if not is_superadmin(db, current_user):
+        raise HTTPException(status_code=403, detail="Acesso restrito ao Superadmin do painel")
     if not confirmacao_valida(req.confirmacao):
         raise HTTPException(status_code=400, detail=f'Digite "{CONFIRMACAO}" para confirmar a fusão')
     if card_id == req.destino_id:
         raise HTTPException(status_code=400, detail="Não dá para fundir um card nele mesmo")
 
+    # Card em coluna que a pessoa não vê não existe pra ela (404), nas duas pontas.
+    visible = get_visible_column_ids(db, current_user.id)
     origem = db.query(CardDB).filter(CardDB.id == card_id).first()
-    if not origem:
+    if not origem or (visible is not None and origem.status not in visible):
         raise HTTPException(status_code=404, detail="Card de origem não encontrado")
     destino = db.query(CardDB).filter(CardDB.id == req.destino_id).first()
-    if not destino:
+    if not destino or (visible is not None and destino.status not in visible):
         raise HTTPException(status_code=404, detail="Card de destino não encontrado")
 
     titulo_origem = origem.titulo

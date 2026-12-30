@@ -23,6 +23,59 @@
 // é a mais nova).
 export const NOVIDADES = [
   {
+    versao: 'v3.3.1',
+    data: '2026-12-30',
+    titulo: 'Correções de segurança',
+    resumo: 'Ajustes de segurança em contas, login, cartões, relatórios e na integração com o GitHub, e cada aba do navegador agora fica no seu painel.',
+    secoes: [
+      {
+        titulo: 'Contas e login',
+        itens: [
+          'Senha, nome e e-mail de outra pessoa agora só são alterados pela administração do site. No painel Principal, quem tem a permissão continua podendo, para quem participa só dele.',
+          'Senhas erradas travam só o lugar de onde vieram: quem erra de propósito não impede mais o dono de entrar, e quem está na rede da empresa não é travado por tentativas vindas de fora.',
+          'Quem entra com senha temporária só consegue trocar a própria senha até definir uma nova.',
+          'Nomes de conta não podem mais repetir com outras maiúsculas (ninguém vira "Admin" se já existe "admin"), nem pegar o nome de alguém que está na lixeira de qualquer painel.',
+          'Renomear uma pessoa agora troca também o responsável das etapas e sub-etapas.',
+          'Cargo com nome repetido ou vazio dá um aviso, em vez de erro.',
+          'Envios grandes demais são recusados mesmo quando chegam sem informar o tamanho.',
+        ],
+      },
+      {
+        titulo: 'Painéis e cartões',
+        itens: [
+          'Cada aba do navegador fica no seu painel. Antes, abrir outro painel numa aba fazia a outra aba salvar no painel errado.',
+          'Ao clonar ou transferir um cartão, valem as permissões que você tem no painel de destino, como num cartão criado lá.',
+          'Salvar um cartão que não existe mais (apagado ou de outro painel) agora avisa, em vez de parecer que salvou.',
+          'Um cartão com etapas malformadas não impede mais o quadro de abrir.',
+          'Fundir cartões fica só com o Superadmin do painel, e a fusão agora leva junto os pull requests ligados e quem segue o cartão (o desfazer devolve tudo).',
+          'Sem nenhuma permissão de etapas (ver, concluir ou gerenciar), as etapas não aparecem nem pela API, e salvar o cartão não mexe nelas. A permissão "Ver etapas" não volta mais sozinha nos cargos a cada reinício.',
+          'Só o autor muda o texto do próprio comentário.',
+          'Dois cartões criados ao mesmo tempo não recebem mais o mesmo código.',
+          'Desfazer o reinício de uma tarefa recorrente não leva mais o cartão para uma coluna que você não vê.',
+          'Notas e desenhos saem do log de auditoria do painel: eles são pessoais e ficam só na sua lixeira.',
+        ],
+      },
+      {
+        titulo: 'Relatórios',
+        itens: [
+          'Um gestor limitado à própria equipe não lê nem responde mais a conversa de quem está fora dela.',
+          'Cartão numa coluna que você (ou o gestor que recebe) não vê aparece como "Card em coluna restrita" no relatório do dia e no resumo automático, sem título nem etapas.',
+          'Quando o salvamento automático do relatório falha, aparece o aviso "Não salvou", o texto fica guardado na aba e "Enviar" só envia depois de salvar.',
+          'Envio automático: ligar ou mudar a hora depois do horário do dia não envia na hora, e trocar a hora depois de já ter enviado não manda de novo no mesmo dia.',
+          'Os envios agendados, os resumos e o desligamento do cronômetro não param mais de funcionar depois de uma falha.',
+        ],
+      },
+      {
+        titulo: 'GitHub',
+        itens: [
+          'Uma falha momentânea do GitHub não faz mais os avisos de aprovado e de CI falhou chegarem de novo.',
+          'Um pull request com resposta estranha do GitHub não atrapalha mais a atualização dos outros.',
+          'Sem a permissão de Checks no App, o pull request fica sem CI em vez de mostrar erro.',
+        ],
+      },
+    ],
+  },
+  {
     versao: 'v3.3.0',
     data: '2026-12-30',
     titulo: 'Avisos do GitHub no sininho e filtros nos relatórios',

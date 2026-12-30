@@ -38,6 +38,8 @@ from main import app
 def _reset_rate_limit():
     security._login_attempts.clear()
     security._falhas_conta.clear()
+    security._falhas_total.clear()
+    security._ips_que_entraram.clear()
     yield
 
 
@@ -46,10 +48,12 @@ PAINEL = "principal"
 
 
 # Cliente HTTP da API, um só pra sessão inteira. Toda chamada já vai com o
-# painel principal no cabeçalho, como a tela faz.
+# painel principal no cabeçalho, como a tela faz, e chega do localhost como
+# pelo túnel da Cloudflare (aí o CF-Connecting-IP vale: os testes usam ele
+# pra simular IPs diferentes).
 @pytest.fixture(scope="session")
 def client():
-    with TestClient(app, headers={"X-Painel": PAINEL}) as c:
+    with TestClient(app, headers={"X-Painel": PAINEL}, client=("127.0.0.1", 50000)) as c:
         yield c
 
 

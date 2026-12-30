@@ -54,7 +54,7 @@ def test_email_and_name_share_the_lockout(client, admin_token):
     r = client.post("/users", json={"nome": "trava_compartilhada", "senha": "senha123", "email": "trava@email.teste",
                                     "role_ids": cargo_base(client, admin_token)}, headers=auth(admin_token))
     assert r.status_code == 200
-    for i in range(10):
+    for i in range(30):
         termo = "trava@email.teste" if i % 2 else "trava_compartilhada"
         client.post("/login", json={"nome": termo, "senha": "errada"}, headers={"CF-Connecting-IP": f"203.0.113.{i}"})
     r = client.post("/login", json={"nome": "trava@email.teste", "senha": "senha123"}, headers={"CF-Connecting-IP": "198.51.100.1"})

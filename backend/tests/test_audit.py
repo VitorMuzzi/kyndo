@@ -12,6 +12,17 @@ def _create_card(client, token, autor, **overrides):
     return r.json()
 
 
+# Pessoa com cargo que vê etapas (o cargo Usuário não vê: a API manda a lista vazia).
+def _leitor_de_etapas(client, admin_token, nome):
+    from tests.conftest import login
+    pessoa = create_user(client, admin_token, nome)
+    cargo = client.post("/roles", json={"nome": f"Ve etapas {nome}", "permissoes": {"ver_etapas": True}}, headers=auth(admin_token))
+    assert cargo.status_code == 200, cargo.text
+    r = client.put(f"/users/{pessoa['id']}/roles", json={"role_ids": [cargo.json()["id"]]}, headers=auth(admin_token))
+    assert r.status_code == 200, r.text
+    return login(client, nome, "senha123")
+
+
 # Busca um card na lista, como o usuário do token vê.
 def _get_card(client, token, card_id):
     r = client.get("/cards", headers=auth(token))
@@ -124,10 +135,11 @@ def test_audit_log_requires_superadmin(client, admin_token, maria):
 
 
 # Nota nova da etapa acende aviso; marcar visto apaga; quem editou não vê.
-def test_item_seen_clears_badge_and_editor_never_sees_own(client, admin_token, maria, joao):
+def test_item_seen_clears_badge_and_editor_never_sees_own(client, admin_token, maria):
     # Mesma observação de RBAC de cima: o checklist é editado com o admin_token,
     # então o "quem editou nunca vê o próprio aviso" lá embaixo vale
     # pro admin_token, não pra maria.
+    joao = _leitor_de_etapas(client, admin_token, "leitor_etapas_1")
     card = _create_card(client, maria["token"], maria["nome"])
     step = {"id": "sub-notas-1", "texto": "Etapa com nota", "concluido": False, "criador": maria["nome"], "notas": "observação importante"}
     card = _put_card(client, admin_token, card, checklist=[step])
@@ -149,7 +161,8 @@ def test_item_seen_clears_badge_and_editor_never_sees_own(client, admin_token, m
 
 
 # Mesmo aviso de nota vale pra sub-etapa, e é logado.
-def test_substep_description_badge_and_seen(client, admin_token, joao):
+def test_substep_description_badge_and_seen(client, admin_token):
+    joao = _leitor_de_etapas(client, admin_token, "leitor_etapas_2")
     sub = {"id": "s-desc", "texto": "Sub", "concluido": False}
     card = _create_card(client, admin_token, "admin", checklist=[{"id": "p", "texto": "Pai", "concluido": False, "subetapas": [sub]}])
     card = _put_card(client, admin_token, card, checklist=[
